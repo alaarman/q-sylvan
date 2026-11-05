@@ -152,8 +152,9 @@ typedef struct limdd_group {
      * A group whose scalars may be floats sets limdd_lim_float_tol, which cmp
      * reads, with limdd_lim_float_tol_init (limdd_lims_init does for Pauli).
      * The edge weight table exists already, and limdd_nodes_init_with has
-     * moved the label generation on (limdd_lim_generation); from a Lace
-     * worker, before the node table is made.
+     * moved the label generation on (limdd_lim_generation; the Pauli group's
+     * init moves it again, see gc_clear); from a Lace worker, before the node
+     * table is made.
      */
     void (*init)(size_t nqubits, size_t body_tablesize, size_t lim_tablesize,
                  size_t stab_tablesize);
@@ -168,9 +169,16 @@ typedef struct limdd_group {
      * collector has moved the label generation on just before
      * (limdd_lim_generation), so a memo of labels kept outside the tables and
      * checked against it, as the BQD's is, holds for one collection without
-     * the group doing anything. The collector then marks LIMDD_LIM_IDENTITY
-     * and LIMDD_LIM_ZERO; a group that keeps other labels or stabilisers in
-     * globals marks them here, after clearing, since no edge reaches them.
+     * the group moving it. A group may move it as well, and the Pauli group's
+     * hooks do, for callers that use its tables without a node table: its
+     * gc_clear (limdd_gc_clear_lims) and its init (limdd_lims_init). So in a
+     * Pauli or BQD session the generation moves twice at every collection
+     * and twice at every session start, and a reader may test it only for a
+     * change, as the BQD's memo does (bqd_lim_word: !=), never count its
+     * moves or compare two generations by order. The collector then marks
+     * LIMDD_LIM_IDENTITY and LIMDD_LIM_ZERO; a group that keeps other labels
+     * or stabilisers in globals marks them here, after clearing, since no
+     * edge reaches them.
      */
     void (*gc_clear)(void);
     /** SHARED. Mark a label live, and what it refers to. 0 marks nothing.

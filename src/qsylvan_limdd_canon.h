@@ -234,10 +234,11 @@ limdd_canon_count(void)
 
 /**
  * A session starts (limdd_nodes_init_with, on a Lace worker, before any
- * operation). If a policy made the work counter for another number of
- * workers than Lace runs now -- Lace was stopped and started again since --
- * it is made again, zeroed, so that every worker has its line; otherwise it
- * is left as it is.
+ * operation). Once a policy is set, the work counter is zeroed and an
+ * ADAPTIVE interval goes back to the policy's, so that the session's rebuilds
+ * are scheduled by its own work alone; if the counter was made for another
+ * number of workers than Lace runs now (Lace was stopped and started again
+ * since), it is first made again, so that every worker has its line.
  */
 void limdd_canon_new_session(void);
 

@@ -39,6 +39,9 @@ bool limdd_high_determinism = true;
 
 static limdd_canon_policy_t canon_policy = LIMDD_CANON_ALWAYS;
 static uint64_t canon_interval = 0;      /* work units between rebuilds */
+/* The interval as the policy set it; ADAPTIVE retunes canon_interval, and a
+ * session starts from this again (limdd_canon_new_session). */
+static uint64_t canon_interval_set = 0;
 static uint64_t canon_before = 0, canon_after = 0;
 
 /*
@@ -55,7 +58,9 @@ static uint64_t canon_before = 0, canon_after = 0;
  * Indexed by the worker, so it has a line for every worker Lace runs: made for
  * them, and made again when a session or a policy finds Lace running another
  * number (canon_counters_fit). Made once and kept, it was indexed past its end
- * by a session on more workers than Lace had when the policy was set.
+ * by a session on more workers than Lace had when the policy was set. Zeroed
+ * when the policy is set, at every session start and after every rebuild, so
+ * that a session never counts the work of an earlier one.
  */
 limdd_canon_counter_t *limdd_canon_counters = NULL;
 static unsigned canon_nworkers = 0;
@@ -96,10 +101,14 @@ canon_counters_fit(void)
 void
 limdd_canon_new_session(void)
 {
-    /* Before any policy there is nothing to count into. */
+    /* Before any policy there is nothing to count into, and the counter stays
+     * NULL, which makeedge tests first. */
     if (limdd_canon_counters == NULL) return;
-    const unsigned n = (unsigned)lace_workers();
-    if (canon_nworkers != (n ? n : 1)) canon_counters_fit();
+    /* The session's rebuilds are scheduled by its own work alone: the counts
+     * start from zero, whatever the number of workers, and an ADAPTIVE
+     * interval from the policy's, not from what an earlier session tuned. */
+    canon_interval = canon_interval_set;
+    canon_counters_fit();
 }
 
 void
@@ -107,6 +116,7 @@ limdd_set_canon_policy(limdd_canon_policy_t policy, uint64_t interval)
 {
     canon_policy = policy;
     canon_interval = interval ? interval : 1;
+    canon_interval_set = canon_interval;
 
     canon_counters_fit();
     limdd_prof_init();

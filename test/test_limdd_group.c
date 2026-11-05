@@ -33,7 +33,9 @@
  * normalisation, with collections and a weight-table remap along the way. On
  * four workers the indices depend on the schedule, and the counts and values
  * must agree. The first session also sets the canonical form's policy, whose
- * per-worker work counter the four-worker sessions must then remake.
+ * per-worker work counter the four-worker sessions must then remake, and
+ * every session must find that counter zeroed at its start and count its own
+ * work into it.
  */
 
 #include <stdio.h>
@@ -164,6 +166,16 @@ dot_fingerprint(LIMDD e, uint64_t *hash, size_t *len)
     return 0;
 }
 
+/* The canonical form's work counter, summed over the lines of the workers
+ * Lace runs. */
+static uint64_t
+canon_work(void)
+{
+    uint64_t work = 0;
+    for (unsigned w = 0; w < (unsigned)lace_workers(); w++) work += limdd_canon_counters[w].n;
+    return work;
+}
+
 TASK_0(int, session)
 {
     outcome_t *out = session_out;
@@ -173,7 +185,7 @@ TASK_0(int, session)
      * on one worker: its work counter is then made for one worker, and the
      * four-worker sessions after Lace restarts must make it again
      * (limdd_canon_new_session), or their workers count past its end, which
-     * the sum below reads and an ASan build reports. ALWAYS is the default,
+     * the sums below read and an ASan build reports. ALWAYS is the default,
      * so every session computes what it computes without it. */
     static bool policy_set = false;
     if (!policy_set) {
@@ -187,6 +199,12 @@ TASK_0(int, session)
     limdd_set_l2(session_l2);
     test_assert(limdd_group == session_group);
     test_assert(limdd_group_is_pauli() == (session_group == &limdd_group_pauli));
+
+    /* The session counts from zero: its start zeroed what the sessions before
+     * it counted (limdd_canon_new_session), on as many workers as they ran or
+     * on more, so that the sum after its gates is its own work alone. */
+    test_assert(limdd_canon_counters != NULL);
+    test_assert(canon_work() == 0);
 
     LIMDD e = limdd_all_zero_state(NQ);
     limdd_protect(&e);
@@ -211,11 +229,9 @@ TASK_0(int, session)
         }
     }
 
-    /* Every makeedge was counted, on the line of the worker that ran it. */
-    test_assert(limdd_canon_counters != NULL);
-    uint64_t work = 0;
-    for (unsigned w = 0; w < (unsigned)lace_workers(); w++) work += limdd_canon_counters[w].n;
-    test_assert(work > 0);
+    /* Every makeedge of this session was counted, on the line of the worker
+     * that ran it. */
+    test_assert(canon_work() > 0);
 
     out->root  = e;
     out->nodes = limdd_countnodes(e);
