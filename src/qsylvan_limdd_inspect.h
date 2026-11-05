@@ -53,6 +53,24 @@ size_t limdd_width(LIMDD e, size_t nqubits);
 size_t limdd_nodecount(LIMDD e, size_t nqubits);
 
 /**
+ * The per-level node counts of the diagram and of its quasi-reduced form,
+ * written into stored[0..nqubits-1] (unless it is NULL) and
+ * quasi[0..nqubits-1]. Returns the sum of quasi.
+ *
+ * stored[i] is the nodes at level i, as limdd_level_counts counts them.
+ * quasi[i] is the targets of the edges read at level i, the zero edges left
+ * out: those nodes, and every target, the terminal included, that an edge
+ * read at or above level i skips level i to reach. Expanding every skipped
+ * level into a node with two equal edges, one per target and level, gives a
+ * diagram that skips nothing, with quasi[i] nodes at level i. For a canonical
+ * diagram that is the quasi-reduced canonical one (the note's section 11:
+ * quasi(i) is the number of orbits of the residuals at level i, and stored(i)
+ * that of the orbits that are not skippable), and the sum is its node count,
+ * which is what the paper counts. |+>^n has no node and quasi 1 everywhere.
+ */
+size_t limdd_quasi_counts(LIMDD e, size_t *stored, size_t *quasi, size_t nqubits);
+
+/**
  * The largest bit size of any algebraic (qisq2) weight in the diagram.
  *
  * Zero when the weights are not exact, since a double has no such thing. The

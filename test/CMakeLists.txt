@@ -248,6 +248,51 @@ sylvan_test_warnings(test_limdd_wide)
 
 add_test(NAME test_limdd_wide COMMAND test_limdd_wide)
 
+# The heap copies of Pauli words above one word, against what the table holds
+# after each collection and after quit. Its name puts it in the CI's two-word
+# job, the width where the copies exist.
+add_executable(test_limdd_heap)
+target_sources(test_limdd_heap PRIVATE test_limdd_heap.c)
+target_link_libraries(test_limdd_heap PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_heap PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_heap)
+
+add_test(NAME test_limdd_heap COMMAND test_limdd_heap)
+
+# The brute-force oracle of the generalised LIMDD tests (limdd_gen_oracle.h)
+# against fixtures written by glimdd_ref.py, the theory note's reference
+# script (benchmark/glimdd/gen_oracle_fixtures.py). Needs no library state.
+add_executable(test_limdd_gen_oracle)
+target_sources(test_limdd_gen_oracle PRIVATE test_limdd_gen_oracle.c)
+target_link_libraries(test_limdd_gen_oracle PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_gen_oracle PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_gen_oracle)
+
+add_test(NAME test_limdd_gen_oracle
+         COMMAND test_limdd_gen_oracle ${CMAKE_CURRENT_SOURCE_DIR}/limdd_gen_oracle_fixtures.txt)
+
+# The label group interface (qsylvan_limdd_group.h) through its slow path: a
+# copy of the Pauli group, at another address, must compute what the Pauli
+# group computes, and every entry the shared layer uses must be called.
+add_executable(test_limdd_group)
+target_sources(test_limdd_group PRIVATE test_limdd_group.c)
+target_link_libraries(test_limdd_group PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_group PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_group)
+
+add_test(NAME test_limdd_group COMMAND test_limdd_group)
+
+# The per-level counts of a diagram and of its quasi-reduced form
+# (limdd_quasi_counts), against the orbits of limdd_gen_oracle.h and against
+# the diagram with its skipped levels expanded.
+add_executable(test_limdd_quasi)
+target_sources(test_limdd_quasi PRIVATE test_limdd_quasi.c)
+target_link_libraries(test_limdd_quasi PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_quasi PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_quasi)
+
+add_test(NAME test_limdd_quasi COMMAND test_limdd_quasi)
+
 # ── Q-Sylvan QMDD tests ──────────────────────────────────────────────────────
 
 foreach(_qmdd_test

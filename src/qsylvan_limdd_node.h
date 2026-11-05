@@ -163,12 +163,29 @@ typedef uint64_t LIMDD_TARG;
  * The edge weight table must already exist and must hold complex weights.
  * Clears the operation cache, whose entries an earlier session keyed on the
  * indices these tables hand out again. Must be called from a Lace worker.
+ *
+ * The labels are Pauli LIMs: this is limdd_nodes_init_with(&limdd_group_pauli,
+ * ...), the Pauli words being that group's body table.
  */
 void limdd_nodes_init(size_t nqubits, size_t node_tablesize,
                       size_t pauli_tablesize, size_t lim_tablesize,
                       size_t stab_tablesize);
 
-/** Destroy the node, LIM, Pauli and stabiliser tables. Weights are untouched. */
+/* qsylvan_limdd_group.h, which includes this header */
+struct limdd_group;
+
+/**
+ * As limdd_nodes_init, with the labels of `group` (qsylvan_limdd_group.h),
+ * which this installs as the session's for the life of the tables. The group
+ * makes its own tables, of `body_tablesize`, `lim_tablesize` and
+ * `stab_tablesize` buckets; `nqubits` may not exceed LIMDD_MAX_QUBITS.
+ */
+void limdd_nodes_init_with(const struct limdd_group *group, size_t nqubits,
+                           size_t node_tablesize, size_t body_tablesize,
+                           size_t lim_tablesize, size_t stab_tablesize);
+
+/** Destroy the node table and the group's tables, and put the Pauli group
+ *  back as the session's. Weights are untouched. */
 void limdd_nodes_quit(void);
 
 /** Number of nodes currently in the table, terminal excluded. */
@@ -299,9 +316,10 @@ LIMDD limdd_node_high(LIMDD_TARG p);
  * anything outside the node.
  *
  * Recorded in a spare bit when the node is interned, from the node's own
- * contents and its children's copies of the same bit, so it costs no memory
- * and no shared write. On the circuits measured 75% to 100% of nodes answer
- * true, and for those limdd_node_stab never touches the cache below.
+ * contents and its children's copies of the same bit, by the session group's
+ * trivially_trivial (qsylvan_limdd_group.h), so it costs no memory and no
+ * shared write. On the circuits measured 75% to 100% of nodes answer true,
+ * and for those limdd_node_stab never touches the cache below.
  *
  * Conservative: false means "not known trivial", not "non-trivial".
  */

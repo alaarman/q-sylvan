@@ -25,16 +25,21 @@
  *
  * TWO TABLES
  *
- * Both are ordinary Sylvan llmsset instances, because both keys are exactly
- * the 16 bytes an llmsset bucket holds:
+ * Both are ordinary Sylvan llmsset instances, because at one word per
+ * component (LIMDD_PAULI_WORDS) both keys are exactly the 16 bytes an llmsset
+ * bucket holds:
  *
  *   Pauli table:  (x mask, z mask)          -> LIMDD_PAULI_REF
  *   LIM table:    (Pauli ref, EVBDD_WGT)    -> LIMDD_LIM
  *
  * so lookup is Sylvan's existing lock-free CAS insert, with no custom leaf
- * callbacks, no side allocation and nothing to free. The scalar half reuses
- * Q-Sylvan's edge weight table, so LIMDD amplitudes and EVBDD/QMDD amplitudes
- * agree on when two weights are the same.
+ * callbacks, no side allocation and nothing to free. Above one word a Pauli
+ * key does not fit, and its bucket points at a copy on the heap that
+ * llmsset's custom hooks make, compare and free: a collection frees the
+ * copies of the words it sweeps (limdd_gc_sweep_lims), and limdd_lims_quit
+ * the rest. The scalar half reuses Q-Sylvan's edge weight table, so LIMDD
+ * amplitudes and EVBDD/QMDD amplitudes agree on when two weights are the
+ * same.
  *
  * This is what keeps a LIMDD edge the same shape as an EVBDD edge: a single
  * 64-bit [label index | node index] pair.
@@ -58,8 +63,9 @@
  * limdd_lim_t values are plain 64-bit indices and limdd_pauli_t values are
  * plain pairs of words: they are computed in registers, passed by value, and
  * never point at anything. The only shared state is the two tables and the
- * edge weight table, all of which are lock-free. Nothing here holds per-worker
- * mutable state, so there is no line for two workers to contend over.
+ * edge weight table, all of which are lock-free. The only per-worker mutable
+ * state is the count of heap copies above one word (limdd_pauli_heap_count),
+ * one line per worker, so there is no line for two workers to contend over.
  *
  * Interning requires a Lace worker, because llmsset claims its buckets from a
  * per-worker region. Call these from inside a task.
@@ -87,15 +93,6 @@ typedef uint64_t LIMDD_PAULI_REF;
 typedef uint64_t LIMDD_LIM;
 
 /**
- * The identity map, 1 * II..I. This is by far the most common label, since
- * every low edge of a normalised node carries it.
- */
-extern LIMDD_LIM LIMDD_LIM_IDENTITY;
-
-/**
- * The zero map. Every LIM whose scalar is zero collapses to this one.
- */
-/**
  * Width of the LIM index where an edge carries it, and hence the largest
  * number of LIMs the table may hold. It lives here rather than with the edge
  * layout because it bounds this table: an index at or above LIMDD_LIM_MAX
@@ -104,6 +101,25 @@ extern LIMDD_LIM LIMDD_LIM_IDENTITY;
 #define LIMDD_LIM_BITS  32
 #define LIMDD_LIM_MAX   ((uint64_t)1 << LIMDD_LIM_BITS)
 
+/*
+ * The two labels below are the SESSION's: indices into whichever LIM table
+ * the session's label group made, which assigns them when it makes that table
+ * (limdd_lims_init, for the Pauli group) and puts them back to 0 when it
+ * destroys it. They are defined with the node table (qsylvan_limdd_node.c),
+ * whose zero and one edges carry them, so that nodes, collection and the
+ * operations read them without depending on which group made them. Written
+ * only then, while no operation runs.
+ */
+
+/**
+ * The identity map, 1 * II..I. This is by far the most common label, since
+ * every low edge of a normalised node carries it.
+ */
+extern LIMDD_LIM LIMDD_LIM_IDENTITY;
+
+/**
+ * The zero map. Every LIM whose scalar is zero collapses to this one.
+ */
 extern LIMDD_LIM LIMDD_LIM_ZERO;
 
 /**
@@ -164,6 +180,16 @@ double limdd_lim_float_tol_abs(void);
 
 /** Number of distinct Pauli words interned so far. Needs a running Lace. */
 size_t limdd_pauli_table_count(void);
+
+/**
+ * The Pauli words held on the heap: above one word per component every word
+ * the table interns is copied there (see the Pauli table above), at one none
+ * is. Counted where the copies are made and freed, so after a collection it
+ * equals limdd_pauli_table_count(), and after limdd_lims_quit it is 0; more
+ * means a word the table no longer reaches was never freed. Between
+ * operations only.
+ */
+size_t limdd_pauli_heap_count(void);
 
 /** Capacity of the Pauli table, for deciding when to collect. */
 size_t limdd_pauli_table_size(void);
@@ -281,6 +307,14 @@ void limdd_gc_mark_lim(LIMDD_LIM lim);
 
 /** Forget which buckets of both tables are occupied. */
 void limdd_gc_clear_lims(void);
+
+/**
+ * Free the heap copies of the Pauli words that marking did not reach (above
+ * one word per component; nothing to free at one). Once marking is done and
+ * before the rehash: a swept bucket is handed out again, and its next
+ * occupant overwrites the only pointer to the copy.
+ */
+void limdd_gc_sweep_lims(void);
 
 /** Rebuild both hash arrays, and re-mark the reserved LIMs. */
 void limdd_gc_rehash_lims(void);

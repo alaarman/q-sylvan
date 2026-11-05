@@ -132,9 +132,17 @@ extern "C" {
  * Node stabiliser groups are not computed while this is off, so
  * limdd_node_stab will derive them on demand and its cache stays cold.
  * QolDDer calls the same switch high_determinism.
+ *
+ * This switch and the policy below live in qsylvan_limdd_policy.c, apart from
+ * the canonical form, so that every canonical form over the node table runs
+ * under one policy state.
  */
 void limdd_set_high_determinism(bool on);
 bool limdd_get_high_determinism(void);
+
+/** Read-mostly: written by the two functions above, limdd_set_canon_policy and
+ *  a rebuild (limdd_canon_rebuild_begin), read by every makeedge. */
+extern bool limdd_high_determinism;
 
 /**
  * When the canonical form is applied.
@@ -220,6 +228,20 @@ LIMDD limdd_canonize(LIMDD e);
 
 /** Nodes reached by the last limdd_canonize, before and after. */
 void limdd_canon_last(uint64_t *before, uint64_t *after);
+
+/**
+ * Bracket a rebuild of the canonical form, as limdd_canonize does, between
+ * operations. begin turns high determinism on whatever the policy says and
+ * stops the work counter, since a rebuild calls makeedge for every node it
+ * visits and counting those would schedule the next rebuild at once; `before`
+ * is the node count of what is rebuilt. end puts high determinism back,
+ * records `after`, the node count of the result, for limdd_canon_last,
+ * restarts the count and, under ADAPTIVE, retunes the interval by what the
+ * rebuild gained. Clearing the operation cache, whose entries were made under
+ * the old regime, is the caller's.
+ */
+void limdd_canon_rebuild_begin(uint64_t before);
+void limdd_canon_rebuild_end(uint64_t after);
 
 /**
  * The canonical edge denoting |0>(x)low + |1>(x)high, where both are edges

@@ -42,112 +42,8 @@ lim_times_edge(LIMDD_LIM l, LIMDD e)
     return limdd_lim_is_zero(m) ? limdd_zero_edge() : limdd_bundle(m, limdd_target(e));
 }
 
-/* Read-mostly: set once at configuration time, then only read. */
-static bool high_determinism = true;
-
-static limdd_canon_policy_t canon_policy = LIMDD_CANON_ALWAYS;
-static uint64_t canon_interval = 0;      /* work units between rebuilds */
-static uint64_t canon_before = 0, canon_after = 0;
-
-/*
- * The work counter, one cache line per worker.
- *
- * A single counter would be simpler and wrong: the natural thing to count is
- * work done -- nodes made, operations applied -- which happens inside the
- * parallel recursions, so every worker would read-modify-write one line
- * millions of times and spend more on the counting than on the canonical form
- * it is scheduling. Each worker owning a line means no invalidation at all,
- * and the sum is taken only when the driver asks, once per gate.
- */
-typedef struct {
-    uint64_t n;
-    char pad[SYLVAN_SHARING_PAD - sizeof(uint64_t)];
-} canon_counter_t;
-
-static canon_counter_t *canon_counters = NULL;
-static unsigned canon_nworkers = 0;
-/* A rebuild calls makeedge for every node it visits; counting those would
- * schedule the next rebuild immediately. */
-static bool canon_in_progress = false;
-
-static void
-canon_counters_reset(void)
-{
-    for (unsigned i = 0; i < canon_nworkers; i++) canon_counters[i].n = 0;
-}
-
-void
-limdd_canon_count(void)
-{
-    if (canon_counters == NULL || canon_in_progress) return;
-    WorkerP *w = lace_get_worker();
-    /* The thread that called lace_start is not a worker; its work is counted
-     * in slot 0, which no worker uses for anything else while it runs. */
-    canon_counters[w ? (unsigned)w->worker : 0].n++;
-}
-
-void
-limdd_set_canon_policy(limdd_canon_policy_t policy, uint64_t interval)
-{
-    canon_policy = policy;
-    canon_interval = interval ? interval : 1;
-
-    if (canon_counters == NULL) {
-        canon_nworkers = (unsigned)lace_workers();
-        if (canon_nworkers == 0) canon_nworkers = 1;
-        canon_counters = (canon_counter_t *)
-            sylvan_alloc_padded(canon_nworkers * sizeof(canon_counter_t));
-        if (canon_counters == NULL) {
-            fprintf(stderr, "sylvan: out of memory for the LIMDD work counters\n");
-            exit(1);
-        }
-    }
-    canon_counters_reset();
-    limdd_prof_init();
-    /* Deferring means operations run without the orbit search; the lazy form
-     * runs it where a comparison needs it, so it keeps it on. */
-    high_determinism = (policy == LIMDD_CANON_ALWAYS || policy == LIMDD_CANON_LAZY);
-    /* The lazy form's tables come with the node table, or now if that
-     * exists; switching it off takes effect with the next session. */
-    limdd_class_request(policy == LIMDD_CANON_LAZY);
-    limdd_nodes_attach_class();
-}
-
-bool
-limdd_canon_is_lazy(void)
-{
-    return limdd_class_on();
-}
-
-void
-limdd_canon_last(uint64_t *before, uint64_t *after)
-{
-    if (before) *before = canon_before;
-    if (after)  *after  = canon_after;
-}
-
-bool
-limdd_canon_due(void)
-{
-    if (canon_policy == LIMDD_CANON_ALWAYS || canon_policy == LIMDD_CANON_LAZY ||
-        canon_policy == LIMDD_CANON_MANUAL) return false;
-
-    uint64_t total = 0;
-    for (unsigned i = 0; i < canon_nworkers; i++) total += canon_counters[i].n;
-    return total >= canon_interval;
-}
-
-void
-limdd_set_high_determinism(bool on)
-{
-    high_determinism = on;
-}
-
-bool
-limdd_get_high_determinism(void)
-{
-    return high_determinism;
-}
+/* The policy (limdd_set_canon_policy, limdd_high_determinism and the work
+ * counter) is kept in qsylvan_limdd_policy.c. */
 
 #ifdef LIMDD_PROFILE
 
@@ -319,7 +215,7 @@ limdd_node_stab(LIMDD_TARG p)
      * small is harmless to use once, but cached it would survive into the
      * rebuild -- and there a missing X_var is a missed skip.
      */
-    if (high_determinism) limdd_node_set_stab_raw(p, s);
+    if (limdd_high_determinism) limdd_node_set_stab_raw(p, s);
     return s;
 }
 
@@ -391,17 +287,14 @@ limdd_canonize(LIMDD e)
 {
     if (limdd_edge_is_zero(e)) return e;
 
-    canon_before = limdd_countnodes(e);
-
     /*
      * makeedge has to do the full job here whatever the policy says, so the
-     * flag is flipped for the duration. The operation cache is cleared
-     * afterwards: its entries map edges to edges built under the OLD regime,
-     * and a hit would hand back a non-canonical result.
+     * flag is flipped for the duration (limdd_canon_rebuild_begin). The
+     * operation cache is cleared afterwards: its entries map edges to edges
+     * built under the OLD regime, and a hit would hand back a non-canonical
+     * result.
      */
-    const bool saved = high_determinism;
-    high_determinism = true;
-    canon_in_progress = true;
+    limdd_canon_rebuild_begin(limdd_countnodes(e));
 
     /*
      * The root's label goes back onto an edge makeedge had already reduced,
@@ -413,25 +306,8 @@ limdd_canonize(LIMDD e)
     const LIMDD res = limdd_edge_canonical(0, t == LIMDD_TERMINAL ? e
         : lim_times_edge(limdd_label(e), canonize_node(t)));
 
-    canon_in_progress = false;
-    high_determinism = saved;
     cache_clear();
-
-    canon_after = limdd_countnodes(res);
-    canon_counters_reset();
-
-    if (canon_policy == LIMDD_CANON_ADAPTIVE) {
-        /*
-         * Tune the interval by what the rebuild was worth. A big reduction
-         * means the diagram was carrying a lot that the canonical form would
-         * have merged, so go sooner; almost no reduction means the rebuild
-         * barely paid for itself, so wait longer. Bounded, so neither runs
-         * away.
-         */
-        const double gain = canon_after ? (double)canon_before / canon_after : 1.0;
-        if (gain > 2.0 && canon_interval > 1) canon_interval /= 2;
-        else if (gain < 1.2 && canon_interval < (1u << 20)) canon_interval *= 2;
-    }
+    limdd_canon_rebuild_end(limdd_countnodes(res));
     return res;
 }
 
@@ -439,7 +315,7 @@ LIMDD
 limdd_edge_canonical(uint32_t level, LIMDD e)
 {
     if (limdd_edge_is_zero(e)) return limdd_zero_edge();
-    if (!high_determinism) return e;   // no groups are maintained
+    if (!limdd_high_determinism) return e;   // no groups are maintained
 
     /* No early-out for the terminal: read above level nqubits it denotes
      * |+>^k, whose group is anything but trivial. */
@@ -564,7 +440,7 @@ intern(uint32_t var, LIMDD_TARG lo, LIMDD_LIM lab, LIMDD_TARG hi,
      * computing one here would cost exactly what that mode exists to avoid.
      * The lazy form computes groups only where a comparison asks for them
      * (limdd_node_stab, on demand). */
-    if (!high_determinism || limdd_class_on()) return t;
+    if (!limdd_high_determinism || limdd_class_on()) return t;
 
     /*
      * Nothing to record when the node already says its group is trivial: the
@@ -962,13 +838,13 @@ makeedge_canonical(uint32_t var, LIMDD low, LIMDD high)
         const LIMDD live = lz ? high : low;
         const LIMDD_TARG v = limdd_target(live);
         const LIMDD_TARG t = intern(var, v, LIMDD_LIM_ZERO, LIMDD_TERMINAL,
-                                    high_determinism && !lazy ? stab_at_level(var + 1, v)
-                                                              : LIMDD_STAB_TRIVIAL,
+                                    limdd_high_determinism && !lazy ? stab_at_level(var + 1, v)
+                                                                    : LIMDD_STAB_TRIVIAL,
                                     LIMDD_STAB_TRIVIAL, NULL);
         const LIMDD e = limdd_bundle(
             lim_with_pauli_at(limdd_label(live), var, lz, false), t);
         /* Lazily the root label is not reduced; the node is unique anyway. */
-        return high_determinism && !lazy ? limdd_edge_canonical(var, e) : e;
+        return limdd_high_determinism && !lazy ? limdd_edge_canonical(var, e) : e;
     }
 
     const LIMDD_TARG v0 = limdd_target(low);
@@ -1031,7 +907,7 @@ makeedge_canonical(uint32_t var, LIMDD low, LIMDD high)
         if (m * eps >= 1.0) return makeedge_canonical(var, limdd_zero_edge(), high);
     }
 
-    if (!high_determinism) {
+    if (!limdd_high_determinism) {
         /*
          * The other group-free case: |0>w - |1>w is (|0>-|1>)(x)w, the same
          * skip with Z at this level. Everything else keeps the label as it

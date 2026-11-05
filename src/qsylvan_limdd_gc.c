@@ -21,6 +21,7 @@
 
 #include "qsylvan_limdd_gc.h"
 #include "qsylvan_limdd_class.h"
+#include "qsylvan_limdd_group.h"
 
 /*
  * What the last collection left behind. A collection is expensive -- it
@@ -28,11 +29,11 @@
  * memoised result and redoes the work, which allocates again. If the previous
  * one freed almost nothing, running another immediately is a loop that gets
  * slower each time round rather than a garbage collector.
+ *
+ * The node and weight tables' floors; the label group keeps those of its own
+ * tables (its gc_floors and gc_wanted, qsylvan_limdd_group.h).
  */
-static _Atomic(uint64_t) limdd_gc_floor_lim   = 0;
-static _Atomic(uint64_t) limdd_gc_floor_pauli = 0;
 static _Atomic(uint64_t) limdd_gc_floor_node  = 0;
-static _Atomic(uint64_t) limdd_gc_floor_stab  = 0;
 static _Atomic(uint64_t) limdd_gc_floor_wgt   = 0;
 
 /*
@@ -44,16 +45,14 @@ static _Atomic(uint64_t) limdd_gc_floor_wgt   = 0;
  * (two families share their cache ids, and one family run twice meets its
  * own). So it is cleared here, for every arm, as a collection clears it. The
  * floors are what the last collection left in tables that no longer exist,
- * and a floor above a smaller new table would stop collection for good.
+ * and a floor above a smaller new table would stop collection for good; the
+ * group's init has reset those of its tables already.
  */
 void
 limdd_gc_new_session(void)
 {
     cache_clear();
-    limdd_gc_floor_lim   = 0;
-    limdd_gc_floor_pauli = 0;
     limdd_gc_floor_node  = 0;
-    limdd_gc_floor_stab  = 0;
     limdd_gc_floor_wgt   = 0;
 }
 
@@ -95,7 +94,7 @@ limdd_count_protected(void)
  */
 VOID_TASK_1(limdd_gc_mark_edge, LIMDD, e)
 {
-    limdd_gc_mark_lim(limdd_label(e));
+    limdd_group_gc_mark_lim(limdd_label(e));
 
     const LIMDD_TARG t = limdd_target(e);
     if (t == LIMDD_TERMINAL) return;
@@ -107,7 +106,7 @@ VOID_TASK_1(limdd_gc_mark_edge, LIMDD, e)
      * has nothing to mark.
      */
     const uint64_t s = limdd_node_stab_raw(t);
-    if (s != 0) limdd_gc_mark_stab(s);
+    if (s != 0) limdd_group_gc_mark_stab(s);
 
     SPAWN(limdd_gc_mark_edge, limdd_node_high(t));
     CALL(limdd_gc_mark_edge, limdd_node_low(t));
@@ -351,9 +350,12 @@ VOID_TASK_0(limdd_gc_go)
      */
     cache_clear();
 
+    /* The group's own tables are its labels, what they are made of, and its
+     * stabilisers: for the Pauli group the LIM, Pauli word and stabiliser
+     * tables (qsylvan_limdd_group.h). */
+    const limdd_group_t *const G = limdd_group;
     limdd_gc_clear_nodes();
-    limdd_gc_clear_stabs();
-    limdd_gc_clear_lims();
+    G->gc_clear();
 
     /*
      * The identity and the zero map sit in ordinary buckets and are held in
@@ -361,14 +363,18 @@ VOID_TASK_0(limdd_gc_go)
      * identity also covers the identity Pauli word, which every other reserved
      * value shares.
      */
-    limdd_gc_mark_lim(LIMDD_LIM_IDENTITY);
-    limdd_gc_mark_lim(LIMDD_LIM_ZERO);
+    limdd_group_gc_mark_lim(LIMDD_LIM_IDENTITY);
+    limdd_group_gc_mark_lim(LIMDD_LIM_ZERO);
 
     CALL(limdd_gc_mark_roots);
 
     /* Every worker's own stack, which is what keeps a half-finished operation
      * alive across a collection that happens underneath it. */
     CALL(limdd_refs_mark_all);
+
+    /* That was the last mark, so what is unmarked is garbage: free what its
+     * buckets keep on the heap before they are handed out again. */
+    G->gc_sweep();
 
     limdd_gc_purge_stab_cache();
 
@@ -386,14 +392,13 @@ VOID_TASK_0(limdd_gc_go)
     if (wgt_table_entries_estimate() > wgt_size / 2 &&
         getenv("LIMDD_NO_WGT_GC") == NULL) {
         const uint64_t before = wgt_table_entries_estimate();
-        const size_t kept = limdd_gc_remap_weights();
+        const size_t kept = G->gc_remap_weights();
         if (getenv("LIMDD_GC_VERBOSE"))
             fprintf(stderr, "[gc] weights: %llu -> %zu kept (table %llu)\n",
                     (unsigned long long)before, kept, (unsigned long long)wgt_size);
     }
 
-    limdd_gc_rehash_lims();
-    limdd_gc_rehash_stabs();
+    G->gc_rehash();
     limdd_gc_rehash_nodes();
 
     /* The lazy form's class table holds node indices, and buckets of dead
@@ -403,10 +408,8 @@ VOID_TASK_0(limdd_gc_go)
     /* Remember what is left, so a collection that freed nothing is not
      * immediately repeated. The weight table has also just doubled if it was
      * collected, so its floor is measured against the new size. */
-    limdd_gc_floor_lim   = limdd_lim_table_count();
-    limdd_gc_floor_pauli = limdd_pauli_table_count();
+    G->gc_floors();
     limdd_gc_floor_node  = limdd_node_table_count();
-    limdd_gc_floor_stab  = limdd_stab_table_count();
     limdd_gc_floor_wgt   = wgt_table_entries_estimate();
 }
 
@@ -456,8 +459,8 @@ VOID_TASK_IMPL_0(limdd_gc)
  * headroom below is what has to absorb a whole gate.
  */
 /** Wanted when a table is nearly full AND the last collection left room. */
-static bool
-table_wants_gc(uint64_t count, uint64_t size, uint64_t floor)
+bool
+limdd_gc_table_wants(uint64_t count, uint64_t size, uint64_t floor)
 {
     if (size == 0) return false;
     /*
@@ -486,8 +489,8 @@ table_wants_gc(uint64_t count, uint64_t size, uint64_t floor)
  * It never undercounts, so a table it calls safe is safe, and the decision is
  * the one the exact count would give.
  */
-static uint64_t
-occupancy(uint64_t floor, size_t regions, uint64_t size, size_t (*count)(void))
+uint64_t
+limdd_gc_occupancy(uint64_t floor, size_t regions, uint64_t size, size_t (*count)(void))
 {
     const uint64_t bound = floor + 512u * (uint64_t)regions;
     if (bound <= size - (size >> 2)) return bound;
@@ -502,41 +505,22 @@ limdd_gc_wanted(void)
      * other four walk an occupancy bitmap to count, which cost 17% of a run
      * on a 20-qubit Clifford+T circuit when asked every gate -- more than the
      * coset search -- so they are asked every 16th time, and then answered
-     * from a bound wherever it suffices (occupancy). The quarter of headroom
-     * in table_wants_gc is what absorbs those 16 gates.
+     * from a bound wherever it suffices (limdd_gc_occupancy). The quarter of headroom
+     * in limdd_gc_table_wants is what absorbs those 16 gates.
      */
-    if (table_wants_gc(wgt_table_entries_estimate(),
-                       sylvan_get_edge_weight_table_size(), limdd_gc_floor_wgt))
+    if (limdd_gc_table_wants(wgt_table_entries_estimate(),
+                             sylvan_get_edge_weight_table_size(), limdd_gc_floor_wgt))
         return true;
 
     static _Atomic(uint64_t) calls = 0;
     if ((atomic_fetch_add(&calls, 1) & 15u) != 0) return false;
 
-    const uint64_t lims = occupancy(limdd_gc_floor_lim, limdd_lim_table_regions(),
-                                    limdd_lim_table_size(), limdd_lim_table_count);
-    if (table_wants_gc(lims, limdd_lim_table_size(), limdd_gc_floor_lim)) return true;
+    /* The group's tables (for the Pauli group its LIMs, words and stabiliser
+     * cells), then the nodes. The answer is the same in any order: no count
+     * changes while it is asked. */
+    if (limdd_group->gc_wanted()) return true;
 
-    /*
-     * The Pauli words too. A LIMDD and the BQD's scalar family intern few of
-     * them, but in the BQD's Pauli family every label product can make a new
-     * word, at about a third of the rate of new LIMs and far above that of
-     * new nodes, and a Pauli table that fills unasked stops the run with the
-     * other tables nearly empty. Every word the table holds is the word of a
-     * LIM, since only limdd_lim_make interns one, so the table can be three
-     * quarters full only when there are as many LIMs, and until then its
-     * count, another walk of a bitmap, is not taken.
-     */
-    const uint64_t pauli_size = limdd_pauli_table_size();
-    if (lims > pauli_size - (pauli_size >> 2) &&
-        table_wants_gc(occupancy(limdd_gc_floor_pauli, limdd_pauli_table_regions(),
-                                 pauli_size, limdd_pauli_table_count),
-                       pauli_size, limdd_gc_floor_pauli))
-        return true;
-
-    return table_wants_gc(occupancy(limdd_gc_floor_node, limdd_node_table_regions(),
-                                    limdd_node_table_size(), limdd_node_table_count),
-                          limdd_node_table_size(), limdd_gc_floor_node)
-        || table_wants_gc(occupancy(limdd_gc_floor_stab, limdd_stab_table_regions(),
-                                    limdd_stab_table_size(), limdd_stab_table_count),
-                          limdd_stab_table_size(), limdd_gc_floor_stab);
+    return limdd_gc_table_wants(limdd_gc_occupancy(limdd_gc_floor_node, limdd_node_table_regions(),
+                                                   limdd_node_table_size(), limdd_node_table_count),
+                                limdd_node_table_size(), limdd_gc_floor_node);
 }

@@ -24,6 +24,7 @@
 
 #include "qsylvan_limdd_node.h"
 #include "qsylvan_limdd_class.h"
+#include "qsylvan_limdd_group.h"
 #include "qsylvan_limdd_stab.h"
 #include "sylvan_edge_weights_complex.h"
 
@@ -36,6 +37,34 @@ static size_t    limdd_nqubits = 0;
 
 /* One slot per node bucket; see limdd_node_stab_raw in the header. */
 static _Atomic(uint64_t) *node_stab = NULL;
+
+/*
+ * The session's label group (qsylvan_limdd_group.h), installed with the node
+ * table and written only with it. The Pauli group between sessions, so that a
+ * test which makes the LIM tables without a node table reads Pauli labels.
+ */
+const limdd_group_t *limdd_group = &limdd_group_pauli;
+
+/*
+ * For the Pauli group's functions below, which the fast paths call and
+ * limdd_group_pauli holds a copy of: with two callers the compiler stops
+ * inlining them into makenode, where they were inlined before there were
+ * groups.
+ */
+#if defined(__GNUC__) || defined(__clang__)
+#define PAULI_FAST_PATH static inline __attribute__((always_inline))
+#else
+#define PAULI_FAST_PATH static inline
+#endif
+
+/*
+ * The session's identity and zero labels (qsylvan_limdd_lim.h): the label
+ * group's init assigns them when it makes its LIM table (limdd_lims_init for
+ * the Pauli group), which limdd_nodes_init_with calls first, and its quit
+ * zeroes them. Defined here with the edges that carry them.
+ */
+LIMDD_LIM LIMDD_LIM_IDENTITY = 0;
+LIMDD_LIM LIMDD_LIM_ZERO     = 0;
 
 static LIMDD zero_edge = 0;
 static LIMDD one_edge  = 0;
@@ -66,7 +95,7 @@ limdd_l2_node_factor(LIMDD_TARG p)
 {
     const LIMDD_LIM h = limdd_label(limdd_node_high(p));
     if (limdd_lim_is_zero(h)) return 1.0;
-    const complex_t b = weight_as_complex(limdd_lim_weight(h));
+    const complex_t b = weight_as_complex(limdd_group_weight(h));
     /* hypot twice rather than sqrt(1 + re^2 + im^2): no squares to overflow
      * for a huge |b|, and for a tiny one the factor rounds to exactly 1,
      * which limdd_scale_real then skips. */
@@ -87,9 +116,9 @@ limdd_scale_real(LIMDD e, double f)
 {
     if (f == 1.0 || limdd_edge_is_zero(e)) return e;
     const LIMDD_LIM l = limdd_label(e);
-    const EVBDD_WGT w = wgt_times_real(limdd_lim_weight(l), f);
+    const EVBDD_WGT w = wgt_times_real(limdd_group_weight(l), f);
     if (w == EVBDD_ZERO) return zero_edge;      /* a float underflow merged with zero */
-    return limdd_bundle(limdd_lim_make(limdd_lim_pauli(l), w), limdd_target(e));
+    return limdd_bundle(limdd_group_with_weight(l, w), limdd_target(e));
 }
 
 /*
@@ -105,7 +134,8 @@ limdd_scale_real(LIMDD e, double f)
  * the bucket.
  *
  * Bit 63 of the low word is set iff this node's stabiliser group is provably
- * trivial by the cheap test in stab_trivially_trivial() below.
+ * trivial by the cheap test of the session's group: stab_trivially_trivial()
+ * below for the Pauli group.
  */
 static const uint64_t limdd_stab_triv_mask = UINT64_C(0x8000000000000000);
 static const uint64_t limdd_var_mask      = UINT64_C(0x7fff800000000000); // bits 47..62
@@ -138,7 +168,8 @@ limdd_node_stab_is_trivial(LIMDD_TARG p)
 }
 
 /**
- * Is this node's stabiliser group trivial, by a test that costs nothing?
+ * Is this node's stabiliser group trivial, by a test that costs nothing? The
+ * Pauli group's trivially_trivial (qsylvan_limdd_group.h).
  *
  * Reading limdd_stab_of_node: with neither branch dead, the only generators
  * are the diagonal part -- the elements of s0 whose word lies in s1's span --
@@ -163,7 +194,7 @@ limdd_node_stab_is_trivial(LIMDD_TARG p)
  * pure function of the node's contents, so every caller that builds the same
  * node derives the same bit and hash consing is unaffected.
  */
-static bool
+PAULI_FAST_PATH bool
 stab_trivially_trivial(uint32_t var, LIMDD low, LIMDD high)
 {
     if (limdd_lim_is_zero(limdd_label(low)) ||
@@ -188,6 +219,21 @@ stab_trivially_trivial(uint32_t var, LIMDD low, LIMDD high)
 
     return (limdd_node_stab_is_trivial(lt) && limdd_level(lt) == var + 1)
         || (limdd_node_stab_is_trivial(ht) && limdd_level(ht) == var + 1);
+}
+
+/* For limdd_group_pauli; makenode calls the function above itself. */
+bool
+limdd_pauli_group_trivially_trivial(uint32_t var, LIMDD low, LIMDD high)
+{
+    return stab_trivially_trivial(var, low, high);
+}
+
+/** The session group's trivially_trivial, the Pauli group's inline. */
+static inline bool
+group_trivially_trivial(uint32_t var, LIMDD low, LIMDD high)
+{
+    if (limdd_group_is_pauli()) return stab_trivially_trivial(var, low, high);
+    return limdd_group->trivially_trivial(var, low, high);
 }
 
 uint64_t
@@ -356,7 +402,7 @@ limdd_makenode_flags_ex(uint32_t var, LIMDD low, LIMDD high, uint32_t flags, int
     struct limddnode n;
     n.low  = ((uint64_t)var << LIMDD_VAR_SHIFT)
            | (limdd_lim_is_zero(low_lim) ? limdd_low_zero_mask : 0)
-           | (stab_trivially_trivial(var, low, high) ? limdd_stab_triv_mask : 0)
+           | (group_trivially_trivial(var, low, high) ? limdd_stab_triv_mask : 0)
            | (((uint64_t)flags << LIMDD_FLAGS_SHIFT) & limdd_flags_mask)
            | low_targ;
     n.high = ((uint64_t)high_lim << LIMDD_TARG_BITS) | high_targ;
@@ -391,8 +437,8 @@ limdd_node_table_count(void)
 }
 
 /**
- * Amplitude of basis state `b` under edge `e`, where `e` lives at `level` and
- * bit k % 64 of word k / 64 of `b` is qubit k.
+ * The Pauli group's apply_basis: the power of i that the Pauli word of `lim`
+ * puts on the basis state `c`, which it advances to c XOR x.
  *
  * Applying the edge's LIM `w * P` to the vector v that its target denotes:
  * P maps the basis state |c> to a phase times |c XOR x>, so the only c that
@@ -401,14 +447,11 @@ limdd_node_table_count(void)
  *
  *     amp(e, b) = w * i^(#Y) * (-1)^popcount(z & c) * amp(target, c)
  *
- * and the two phase factors combine into the single power of i below.
+ * and the two phase factors combine into the single power of i returned.
  */
-static EVBDD_WGT
-eval_edge(LIMDD e, const uint64_t b[LIMDD_PAULI_WORDS], uint32_t level)
+PAULI_FAST_PATH unsigned
+pauli_apply_basis(LIMDD_LIM lim, uint32_t level, uint64_t c[LIMDD_PAULI_WORDS])
 {
-    if (limdd_edge_is_zero(e)) return EVBDD_ZERO;
-
-    const LIMDD_LIM lim = limdd_label(e);
     const limdd_pauli_t p = limdd_lim_pauli(lim);
 
     /*
@@ -418,15 +461,48 @@ eval_edge(LIMDD e, const uint64_t b[LIMDD_PAULI_WORDS], uint32_t level)
      * later.
      */
     assert(!limdd_pauli_acts_below(p, level));
+    (void)level;
 
     /* i per Y, and -1 == i^2 per Z or Y meeting a set bit. This also advances
-     * `b` to the basis state that actually reaches the target. */
+     * `c` to the basis state that actually reaches the target. */
+    return limdd_pauli_apply_basis(p, c);
+}
+
+/* For limdd_group_pauli; eval_edge calls the function above itself. */
+uint32_t
+limdd_pauli_group_apply_basis(LIMDD_LIM lim, uint32_t level, uint64_t *bits)
+{
+    return pauli_apply_basis(lim, level, bits);
+}
+
+/**
+ * Amplitude of basis state `b` under edge `e`, where `e` lives at `level` and
+ * bit k % 64 of word k / 64 of `b` is qubit k.
+ *
+ * The session's group says what the label does to a basis state (its
+ * apply_basis and phase, qsylvan_limdd_group.h): it moves it to b XOR x, the
+ * only basis state of the target's vector that reaches <b|, and multiplies
+ * by its scalar and a root of unity.
+ */
+static EVBDD_WGT
+eval_edge(LIMDD e, const uint64_t b[LIMDD_PAULI_WORDS], uint32_t level)
+{
+    if (limdd_edge_is_zero(e)) return EVBDD_ZERO;
+
+    const LIMDD_LIM lim = limdd_label(e);
+
     uint64_t c[LIMDD_PAULI_WORDS];
     for (unsigned i = 0; i < LIMDD_PAULI_WORDS; i++) c[i] = b[i];
-    const unsigned k = limdd_pauli_apply_basis(p, c);
-
-    EVBDD_WGT w = limdd_lim_weight(lim);
-    if (k != 0) w = wgt_mul(w, limdd_wgt_i_pow(k));
+    EVBDD_WGT w;
+    if (limdd_group_is_pauli()) {
+        const unsigned k = pauli_apply_basis(lim, level, c);
+        w = limdd_lim_weight(lim);
+        if (k != 0) w = wgt_mul(w, limdd_wgt_i_pow(k));
+    } else {
+        const uint32_t j = limdd_group->apply_basis(lim, level, c);
+        w = limdd_group->weight(lim);
+        if (j != 0) w = wgt_mul(w, limdd_group->phase(j));
+    }
 
     const LIMDD_TARG t = limdd_target(e);
     const uint32_t lev = limdd_level(t);
@@ -442,7 +518,7 @@ eval_edge(LIMDD e, const uint64_t b[LIMDD_PAULI_WORDS], uint32_t level)
 
     /*
      * Levels level..lev-1 are skipped. Each holds |0>+|1>, whose amplitude is
-     * 1 on either branch, so beyond the phase already folded into k above --
+     * 1 on either branch, so beyond the phase already folded in above --
      * (-1)^c_j for a Z there, -i(-1)^c_j for a Y, nothing for I or X -- they
      * contribute nothing (1/sqrt(2) each under L2, folded in above), and the
      * walk resumes at the target's own level.
@@ -516,8 +592,22 @@ limdd_nodes_init(size_t nqubits, size_t node_tablesize,
                  size_t pauli_tablesize, size_t lim_tablesize,
                  size_t stab_tablesize)
 {
-    limdd_lims_init(nqubits, pauli_tablesize, lim_tablesize);
-    limdd_stab_init(stab_tablesize);
+    limdd_nodes_init_with(&limdd_group_pauli, nqubits, node_tablesize,
+                          pauli_tablesize, lim_tablesize, stab_tablesize);
+}
+
+void
+limdd_nodes_init_with(const limdd_group_t *group, size_t nqubits,
+                      size_t node_tablesize, size_t body_tablesize,
+                      size_t lim_tablesize, size_t stab_tablesize)
+{
+    limdd_group_check(group);
+
+    /* First: the group's init assigns the identity and zero labels, and
+     * refuses more than LIMDD_MAX_QUBITS qubits, and everything below reads
+     * labels through it. */
+    limdd_group = group;
+    group->init(nqubits, body_tablesize, lim_tablesize, stab_tablesize);
 
     limdd_nqubits = nqubits;
     limdd_nodes = llmsset_create(node_tablesize, node_tablesize);
@@ -585,6 +675,6 @@ limdd_nodes_quit(void)
     limdd_nqubits = 0;
     zero_edge = 0;
     one_edge = 0;
-    limdd_stab_quit();
-    limdd_lims_quit();
+    limdd_group->quit();
+    limdd_group = &limdd_group_pauli;
 }

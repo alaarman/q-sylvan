@@ -140,6 +140,22 @@ static const uint64_t CACHE_LIMDD_NORMSQ             = (88LL<<40);
 static const uint64_t CACHE_LIMDD_MINCOSET           = (89LL<<40);
 /* the lazy canonical form's canonical node of a stored node, keyed by node */
 static const uint64_t CACHE_LIMDD_CLASSKEY           = (189LL<<40);
+/* 190 and up: the generic LIMDD over a group <C^{<=k}R_q(,X)> (glimdd), whose
+ * keys hold its own labels and stabiliser handles, never a Pauli LIMDD's. Its
+ * operations, the coset minimisation (by var and mode as well) and the
+ * stabiliser lifted over skipped levels; set now, before the milestones that
+ * use them, so that work on them in parallel draws on one list. */
+static const uint64_t CACHE_GLIMDD_PLUS              = (190LL<<40);
+static const uint64_t CACHE_GLIMDD_TIMES             = (191LL<<40);
+static const uint64_t CACHE_GLIMDD_RESTRICT          = (192LL<<40);
+static const uint64_t CACHE_GLIMDD_PROJECT           = (193LL<<40);
+static const uint64_t CACHE_GLIMDD_GATE              = (194LL<<40);
+static const uint64_t CACHE_GLIMDD_CGATE             = (195LL<<40);
+static const uint64_t CACHE_GLIMDD_PHASE             = (196LL<<40);
+static const uint64_t CACHE_GLIMDD_CANONIZE          = (197LL<<40);
+static const uint64_t CACHE_GLIMDD_NORMSQ            = (198LL<<40);
+static const uint64_t CACHE_GLIMDD_MINCOSET          = (199LL<<40);
+static const uint64_t CACHE_GLIMDD_STABEXT           = (200LL<<40);
 /* 95, and not 91, which is CACHE_QMDD_CGATE below: the comment above applies
  * to every block, and test_cache_opids checks that no two ids agree. */
 static const uint64_t CACHE_BQD_PROD                 = (95LL<<40);

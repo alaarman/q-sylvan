@@ -29,6 +29,10 @@
  * everything. So marking walks from the protected roots through all four, and
  * all four are swept and rehashed in one pass.
  *
+ * Those are the Pauli group's. The node table is the collector's own, and the
+ * rest belong to the session's label group, which clears, marks, sweeps,
+ * remaps and rehashes them when the collector asks (qsylvan_limdd_group.h).
+ *
  * WHY INDICES SURVIVE
  *
  * llmsset leaves bucket contents where they are and only rebuilds the hash
@@ -118,6 +122,23 @@ size_t limdd_count_protected(void);
  * collect. Cheap: two counter reads.
  */
 bool limdd_gc_wanted(void);
+
+/**
+ * The trigger for one table, for limdd_gc_wanted and a label group's
+ * gc_wanted: `count` entries of `size` is more than three quarters full, and
+ * a quarter of what the last collection freed, down to `floor`, is used up
+ * again.
+ */
+bool limdd_gc_table_wants(uint64_t count, uint64_t size, uint64_t floor);
+
+/**
+ * The occupancy of a table, for limdd_gc_table_wants: `floor` plus a full
+ * region for each of the `regions` claimed since the last collection, while
+ * that bound is at most three quarters of `size`, else the exact `count()`,
+ * which walks the occupancy bitmap.
+ */
+uint64_t limdd_gc_occupancy(uint64_t floor, size_t regions, uint64_t size,
+                            size_t (*count)(void));
 
 void  limdd_refs_init(void);
 /** Free the stacks limdd_refs_init made; called by limdd_nodes_quit. */

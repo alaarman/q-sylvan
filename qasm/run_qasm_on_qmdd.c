@@ -317,6 +317,13 @@ typedef struct stats_s {
     uint64_t max_width;
     uint64_t final_qisq_size;
     uint64_t max_qisq_size;
+    /* LIMDD only, of the final diagram: nodes per level, and nodes per level
+     * of its quasi-reduced form, n_levels of each (limdd_quasi_counts); NULL
+     * on the other arms */
+    size_t  *final_level_stored;
+    size_t  *final_level_quasi;
+    uint32_t n_levels;
+    uint64_t final_nodes_quasi;  /* the sum of final_level_quasi */
     uint64_t limdd_collections;  /* LIMDD and BQD only: limdd_gc runs between gates */
     uint64_t final_cache_size;   /* the operation cache's size at the end, which the BQD grows */
     uint64_t shots;
@@ -337,6 +344,16 @@ fprint_json_double(FILE *stream, const char *fmt, double v)
 {
     if (isfinite(v)) fprintf(stream, fmt, v);
     else fprintf(stream, "null");
+}
+
+/* One count per level, as a JSON array; [] where there are none. */
+static void
+fprint_json_levels(FILE *stream, const char *name, const size_t *counts, uint32_t n)
+{
+    fprintf(stream, "    \"%s\": [", name);
+    for (uint32_t i = 0; counts != NULL && i < n; i++)
+        fprintf(stream, "%s%zu", i ? ", " : "", counts[i]);
+    fprintf(stream, "],\n");
 }
 
 /* -v with -e qisq2: an amplitude a + b sqrt2 + i(c + d sqrt2) exactly, as
@@ -423,6 +440,12 @@ void fprint_stats(FILE *stream, quantum_circuit_t* circuit)
     fprintf(stream, "    \"max_width\": %" PRIu64 ",\n", stats.max_width);
     fprintf(stream, "    \"final_qisq_size\": %" PRIu64 ",\n", stats.final_qisq_size);
     fprintf(stream, "    \"max_qisq_size\": %" PRIu64 ",\n", stats.max_qisq_size);
+    fprint_json_levels(stream, "final_level_stored", stats.final_level_stored, stats.n_levels);
+    fprint_json_levels(stream, "final_level_quasi", stats.final_level_quasi, stats.n_levels);
+    if (stats.final_level_quasi != NULL)
+        fprintf(stream, "    \"final_nodes_quasi\": %" PRIu64 ",\n", stats.final_nodes_quasi);
+    else
+        fprintf(stream, "    \"final_nodes_quasi\": -1,\n");
     fprintf(stream, "    \"limdd_collections\": %" PRIu64 ",\n", stats.limdd_collections);
     fprintf(stream, "    \"n_qubits\": %d,\n", circuit->qreg_size);
     fprintf(stream, "    \"norm\": "); fprint_json_double(stream, "%.5e", stats.norm); fprintf(stream, ",\n");
@@ -1035,6 +1058,18 @@ TASK_1(int, limdd_simulate_circuit, quantum_circuit_t*, circuit)
                                ? (stats.norm - p1) / stats.norm : 1e10;
     }
     stats.final_nodes = limdd_countnodes(state);
+    /* After the clock, as the node count: a walk of the diagram, with a map
+     * of its targets. */
+    stats.n_levels = n;
+    stats.final_level_stored = calloc(n ? n : 1, sizeof(size_t));
+    stats.final_level_quasi  = calloc(n ? n : 1, sizeof(size_t));
+    if (stats.final_level_stored == NULL || stats.final_level_quasi == NULL) {
+        fprintf(stderr, "limdd: out of memory for the level counts\n");
+        limdd_unprotect(&state);
+        return 1;
+    }
+    stats.final_nodes_quasi = limdd_quasi_counts(state, stats.final_level_stored,
+                                                 stats.final_level_quasi, n);
     if (lim_stats) limdd_report_lim_stats(stderr, state, n);
     if (amp_sample || amp_count) amp_limdd(state, n);
 

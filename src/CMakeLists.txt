@@ -57,8 +57,10 @@ target_sources(qsylvan
     qsylvan_limdd_pauli.c
     qsylvan_limdd_lim.c
     qsylvan_limdd_node.c
+    qsylvan_limdd_group_pauli.c
     qsylvan_limdd_stab.c
     qsylvan_limdd_canon.c
+    qsylvan_limdd_policy.c
     qsylvan_limdd_class.c
     qsylvan_limdd_gc.c
     qsylvan_limdd_ops.c
@@ -122,6 +124,7 @@ target_sources(qsylvan
       qsylvan_limdd_profile.h
       qsylvan_limdd_class.h
       qsylvan_limdd_gc.h
+      qsylvan_limdd_group.h
       qsylvan_limdd_ops.h
       "${CMAKE_CURRENT_BINARY_DIR}/sylvan_config.h"
 )

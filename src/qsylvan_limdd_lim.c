@@ -24,9 +24,6 @@
 #include "sylvan_edge_weights_complex.h"
 #include "sylvan_edge_weights_qisq2.h"
 
-LIMDD_LIM LIMDD_LIM_IDENTITY = 0;
-LIMDD_LIM LIMDD_LIM_ZERO     = 0;
-
 /*
  * Written once by limdd_lims_init and only read afterwards. Read-only shared
  * data cannot be false-shared: a line nobody writes is never invalidated.
@@ -89,9 +86,44 @@ limdd_lim_float_tol_abs(void)
  * Above one word a Pauli does not fit in a 16-byte bucket, so the bucket
  * holds a pointer to 2W words on the heap and these four hooks make the table
  * hash and compare what it points at. Content addressing, and therefore
- * dedup, is preserved; only the storage moves. llmsset calls the destructor
- * when a bucket is swept, so nothing leaks.
+ * dedup, is preserved; only the storage moves.
+ *
+ * llmsset calls the destructor only where it is told to: in a lookup that
+ * loses its race, which frees the copy it made, and in
+ * llmsset_destroy_unmarked, which frees the words of the buckets a collection
+ * left unmarked. Neither llmsset_clear_data nor llmsset_free calls it. So a
+ * collection calls limdd_gc_sweep_lims once marking is done, and
+ * limdd_lims_quit unmarks the whole table and destroys it before freeing it.
+ * Without the first every word a collection swept stayed on the heap, and the
+ * next occupant of its bucket overwrote the last pointer to it.
  */
+
+/*
+ * The words on the heap, for limdd_pauli_heap_count: the create hook adds
+ * one, the destroy hook takes one off. One line per worker, as for the
+ * canonical form's work counter: every lookup that misses runs the create
+ * hook, and a single counter would be written by all the workers. Made with
+ * the table and summed only when asked, between operations.
+ */
+typedef struct {
+    int64_t n;
+    char pad[SYLVAN_SHARING_PAD - sizeof(int64_t)];
+} heap_counter_t;
+
+static heap_counter_t *heap_counters = NULL;
+static unsigned heap_nworkers = 0;
+/* What the last limdd_lims_quit left on the heap, for after the table is gone. */
+static size_t heap_left = 0;
+
+static inline void
+heap_count(int64_t d)
+{
+    /* The hooks run inside llmsset lookups and collections, so on a worker;
+     * slot 0 for any other thread, as limdd_canon_count does. */
+    WorkerP *w = lace_get_worker();
+    heap_counters[w ? (unsigned)w->worker : 0].n += d;
+}
+
 static uint64_t
 pauli_hash_cb(const uint64_t a, const uint64_t b, const uint64_t seed)
 {
@@ -129,6 +161,7 @@ pauli_create_cb(uint64_t *a, uint64_t *b)
     }
     memcpy(heap, (const void *)(uintptr_t)*a, 2 * LIMDD_PAULI_WORDS * sizeof(uint64_t));
     *a = (uint64_t)(uintptr_t)heap;
+    heap_count(1);
 }
 
 static void
@@ -136,8 +169,22 @@ pauli_destroy_cb(uint64_t a, uint64_t b)
 {
     (void)b;
     free((void *)(uintptr_t)a);
+    heap_count(-1);
 }
 #endif
+
+size_t
+limdd_pauli_heap_count(void)
+{
+#if LIMDD_PAULI_WORDS > 1
+    if (heap_counters == NULL) return heap_left;
+    int64_t n = 0;
+    for (unsigned i = 0; i < heap_nworkers; i++) n += heap_counters[i].n;
+    return (size_t)n;
+#else
+    return 0;
+#endif
+}
 
 LIMDD_PAULI_REF
 limdd_pauli_intern(limdd_pauli_t p)
@@ -412,6 +459,16 @@ limdd_gc_clear_lims(void)
     llmsset_clear_data(pauli_table);
 }
 
+void
+limdd_gc_sweep_lims(void)
+{
+#if LIMDD_PAULI_WORDS > 1
+    /* The order of Sylvan's own collector (sylvan_clear_and_mark): clear,
+     * mark, then destroy what is unmarked, before the buckets are reused. */
+    llmsset_destroy_unmarked(pauli_table);
+#endif
+}
+
 size_t
 limdd_gc_remap_weights(void)
 {
@@ -480,6 +537,18 @@ limdd_lims_init(size_t nqubits, size_t pauli_tablesize, size_t lim_tablesize)
     /* Under the absolute rule the residues are absolute too: a weight within
      * --tol of 0 in a component is merged there, whatever its size. */
     lim_float_tol_abs = sylvan_edge_weights_merge_is_relative() ? 0.0 : lim_float_tol;
+#if LIMDD_PAULI_WORDS > 1
+    /* Before the table: the identity word below is the first one made. */
+    heap_nworkers = (unsigned)lace_workers();
+    if (heap_nworkers == 0) heap_nworkers = 1;
+    heap_counters = (heap_counter_t *)sylvan_alloc_padded(heap_nworkers * sizeof(heap_counter_t));
+    if (heap_counters == NULL) {
+        fprintf(stderr, "sylvan: out of memory for the Pauli heap counters\n");
+        exit(1);
+    }
+    memset(heap_counters, 0, heap_nworkers * sizeof(heap_counter_t));
+    heap_left = 0;
+#endif
     pauli_table  = llmsset_create(pauli_tablesize, pauli_tablesize);
 #if LIMDD_PAULI_WORDS > 1
     llmsset_set_custom(pauli_table, pauli_hash_cb, pauli_equals_cb,
@@ -535,9 +604,25 @@ limdd_lims_quit(void)
         lim_table = NULL;
     }
     if (pauli_table != NULL) {
+#if LIMDD_PAULI_WORDS > 1
+        /* llmsset_free releases the buckets, not the copies they point at:
+         * unmark every bucket and destroy the unmarked, as a collection that
+         * found nothing live would. Both run on the workers, so Lace is still
+         * up here, as limdd_nodes_quit already needs. */
+        llmsset_clear_data(pauli_table);
+        llmsset_destroy_unmarked(pauli_table);
+#endif
         llmsset_free(pauli_table);
         pauli_table = NULL;
     }
+#if LIMDD_PAULI_WORDS > 1
+    if (heap_counters != NULL) {
+        heap_left = limdd_pauli_heap_count();
+        sylvan_free_padded(heap_counters);
+        heap_counters = NULL;
+        heap_nworkers = 0;
+    }
+#endif
     lim_nqubits = 0;
     lim_float_tol = 0.0;
     lim_float_tol_abs = 0.0;
