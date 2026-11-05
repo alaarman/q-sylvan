@@ -35,7 +35,9 @@
  * must agree. The first session also sets the canonical form's policy, whose
  * per-worker work counter the four-worker sessions must then remake, and
  * every session must find that counter zeroed at its start and count its own
- * work into it.
+ * work into it. Last, under ADAPTIVE, every session must start from the
+ * interval the policy set, not from the one a rebuild of an earlier session
+ * tuned (limdd_canon_new_session).
  */
 
 #include <stdio.h>
@@ -384,6 +386,77 @@ static void no_sweep(limdd_group_t *g)   { g->gc_sweep = NULL; }
 static void no_trivial(limdd_group_t *g) { g->trivially_trivial = NULL; }
 static void no_phase(limdd_group_t *g)   { g->phase_order = 0; }
 
+/* --- the ADAPTIVE interval at a session start ----------------------------- */
+
+#define INTERVAL 1000
+
+/* The interval limdd_canon_due() compares the work with, read through it: the
+ * least work on line 0 of the counter, the other lines zero, for which a
+ * rebuild is due (0 if none is due up to 2^24). The counts are put back. */
+static uint64_t
+due_interval(void)
+{
+    const unsigned n = (unsigned)lace_workers();
+    uint64_t saved[64];
+    if (n == 0 || n > 64) return 0;
+    for (unsigned w = 0; w < n; w++) {
+        saved[w] = limdd_canon_counters[w].n;
+        limdd_canon_counters[w].n = 0;
+    }
+    uint64_t lo = 0, hi = UINT64_C(1) << 24;
+    limdd_canon_counters[0].n = hi;
+    const bool due = limdd_canon_due();
+    while (due && hi - lo > 1) {
+        const uint64_t mid = lo + (hi - lo) / 2;
+        limdd_canon_counters[0].n = mid;
+        if (limdd_canon_due()) hi = mid; else lo = mid;
+    }
+    for (unsigned w = 0; w < n; w++) limdd_canon_counters[w].n = saved[w];
+    return due ? hi : 0;
+}
+
+/* The policy set before the first session, as run_simulation sets it; each
+ * session's rebuild retunes the interval (driven here as limdd_canonize
+ * brackets one: 100 nodes to 10 halves it, 10 to 10 doubles it), and the
+ * next session must start from the policy's again. */
+TASK_0(int, interval_sessions)
+{
+    limdd_set_canon_policy(LIMDD_CANON_ADAPTIVE, INTERVAL);
+    test_assert(due_interval() == INTERVAL);
+
+    limdd_nodes_init(NQ, 1LL << 14, 1LL << 14, 1LL << 15, 1LL << 14);
+    test_assert(due_interval() == INTERVAL);
+    limdd_canon_rebuild_begin(100);
+    limdd_canon_rebuild_end(10);
+    test_assert(due_interval() == INTERVAL / 2);
+    limdd_nodes_quit();
+
+    limdd_nodes_init(NQ, 1LL << 14, 1LL << 14, 1LL << 15, 1LL << 14);
+    test_assert(due_interval() == INTERVAL);
+    limdd_canon_rebuild_begin(10);
+    limdd_canon_rebuild_end(10);
+    test_assert(due_interval() == 2 * INTERVAL);
+    limdd_nodes_quit();
+
+    limdd_nodes_init(NQ, 1LL << 14, 1LL << 14, 1LL << 15, 1LL << 14);
+    test_assert(due_interval() == INTERVAL);
+    limdd_nodes_quit();
+    return 0;
+}
+
+static int
+check_interval_restore(void)
+{
+    lace_start(1, 0);
+    sylvan_set_sizes(1LL << 16, 1LL << 16, 1LL << 16, 1LL << 16);
+    sylvan_init_package();
+    qsylvan_init_simulator(1LL << 14, 1LL << 14, -1, QISQ2_MAP, NORM_LOW);
+    const int res = RUN(interval_sessions);
+    sylvan_quit();
+    lace_stop();
+    return res;
+}
+
 int
 main(void)
 {
@@ -418,5 +491,9 @@ main(void)
         }
     }
     printf("a copy of the Pauli group computes what the Pauli group does: ok\n");
+
+    /* After the sessions above, which run under ALWAYS. */
+    if (check_interval_restore()) return 1;
+    printf("every session starts from the ADAPTIVE interval the policy set: ok\n");
     return 0;
 }
