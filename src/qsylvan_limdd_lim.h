@@ -136,6 +136,12 @@ void limdd_lims_init(size_t nqubits, size_t pauli_tablesize, size_t lim_tablesiz
 
 /**
  * Destroy both tables. The edge weight table is not touched.
+ *
+ * Lace must still be running (from a worker or from outside it): above one
+ * word per component this frees the heap copies of the words with two Lace
+ * tasks, llmsset_clear_data and llmsset_destroy_unmarked, which after
+ * lace_stop would wait for ever. At one word it needs no Lace, but call it as
+ * if it did.
  */
 void limdd_lims_quit(void);
 
@@ -177,6 +183,14 @@ double limdd_lim_float_tol(void);
  * 0 under the hybrid rule and for exact weights.
  */
 double limdd_lim_float_tol_abs(void);
+
+/**
+ * Set the two tolerances above from the weight table's merging rule, which
+ * must exist. limdd_lims_init calls it; a label group that makes its own
+ * tables (qsylvan_limdd_group.h) calls it in its init, since its cmp compares
+ * float scalars to limdd_lim_float_tol too. limdd_lims_quit zeroes them.
+ */
+void limdd_lim_float_tol_init(void);
 
 /** Number of distinct Pauli words interned so far. Needs a running Lace. */
 size_t limdd_pauli_table_count(void);
@@ -230,9 +244,19 @@ LIMDD_LIM limdd_lim_scalar(EVBDD_WGT w);
  * The generation of the LIM indices, which moves on at every collection and
  * every new pair of tables: a memo of LIMs kept outside the table holds for
  * one generation only, since a swept bucket is handed out again and a
- * collection may renumber the weights a LIM holds.
+ * collection may renumber the weights a LIM holds. The same for the labels of
+ * any group (qsylvan_limdd_group.h): the collector and the session start move
+ * it on, whatever the group.
  */
 uint64_t limdd_lim_generation(void);
+
+/**
+ * Move the generation on. limdd_gc does before the group clears its tables,
+ * and limdd_nodes_init_with before the group makes them; limdd_gc_clear_lims
+ * and limdd_lims_init do too, for callers that use the Pauli tables without a
+ * node table. Between operations only.
+ */
+void limdd_lim_next_generation(void);
 
 /** The Pauli word of `lim`. For LIMDD_LIM_ZERO this is the identity. */
 limdd_pauli_t limdd_lim_pauli(LIMDD_LIM lim);

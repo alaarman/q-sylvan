@@ -32,7 +32,8 @@
  * agree to the bit, under exact weights, under complex ones and under L2
  * normalisation, with collections and a weight-table remap along the way. On
  * four workers the indices depend on the schedule, and the counts and values
- * must agree.
+ * must agree. The first session also sets the canonical form's policy, whose
+ * per-worker work counter the four-worker sessions must then remake.
  */
 
 #include <stdio.h>
@@ -168,6 +169,18 @@ TASK_0(int, session)
     outcome_t *out = session_out;
     memset(out, 0, sizeof(*out));
 
+    /* The canonical form's policy, set once, in the first session, which runs
+     * on one worker: its work counter is then made for one worker, and the
+     * four-worker sessions after Lace restarts must make it again
+     * (limdd_canon_new_session), or their workers count past its end, which
+     * the sum below reads and an ASan build reports. ALWAYS is the default,
+     * so every session computes what it computes without it. */
+    static bool policy_set = false;
+    if (!policy_set) {
+        limdd_set_canon_policy(LIMDD_CANON_ALWAYS, 0);
+        policy_set = true;
+    }
+
     /* Small tables, which the circuit fills between collections; the weight
      * table is run_session's. */
     limdd_nodes_init_with(session_group, NQ, 1LL << 14, 1LL << 14, 1LL << 15, 1LL << 14);
@@ -197,6 +210,12 @@ TASK_0(int, session)
             out->collections++;
         }
     }
+
+    /* Every makeedge was counted, on the line of the worker that ran it. */
+    test_assert(limdd_canon_counters != NULL);
+    uint64_t work = 0;
+    for (unsigned w = 0; w < (unsigned)lace_workers(); w++) work += limdd_canon_counters[w].n;
+    test_assert(work > 0);
 
     out->root  = e;
     out->nodes = limdd_countnodes(e);

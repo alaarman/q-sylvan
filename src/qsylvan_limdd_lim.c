@@ -40,8 +40,12 @@ static double    lim_float_tol_abs = 0.0;
  * mean another LIM, which is at every collection, where a swept bucket is
  * handed out again and the weights a LIM holds may be renumbered, and at every
  * new pair of tables. A memo of interned LIMs kept outside the table is
- * valid for one generation (the BQD's, in qsylvan_bqd.c). Written only there,
- * while no operation runs, so a reader never sees it change under it.
+ * valid for one generation (the BQD's, in qsylvan_bqd.c). Moved on by the
+ * collector and the session start for the labels of every group
+ * (limdd_lim_next_generation), and again here for the Pauli tables' own
+ * callers, such as a test that collects by hand; a second move changes
+ * nothing, since only equality is asked. Written only while no operation runs,
+ * so a reader never sees it change under it.
  */
 static _Atomic(uint64_t) lim_generation = 1;
 
@@ -79,6 +83,18 @@ double
 limdd_lim_float_tol_abs(void)
 {
     return lim_float_tol_abs;
+}
+
+void
+limdd_lim_float_tol_init(void)
+{
+    /* The merging rule is fixed before the weight table exists, which is
+     * before this, so it cannot change under the canonical form. */
+    lim_float_tol = LIMDD_FLOAT_DECIDE_FACTOR * sylvan_edge_weights_merge_tolerance();
+    if (lim_float_tol > LIMDD_FLOAT_DECIDE_MAX) lim_float_tol = LIMDD_FLOAT_DECIDE_MAX;
+    /* Under the absolute rule the residues are absolute too: a weight within
+     * --tol of 0 in a component is merged there, whatever its size. */
+    lim_float_tol_abs = sylvan_edge_weights_merge_is_relative() ? 0.0 : lim_float_tol;
 }
 
 #if LIMDD_PAULI_WORDS > 1
@@ -273,6 +289,12 @@ uint64_t
 limdd_lim_generation(void)
 {
     return atomic_load_explicit(&lim_generation, memory_order_relaxed);
+}
+
+void
+limdd_lim_next_generation(void)
+{
+    atomic_fetch_add_explicit(&lim_generation, 1, memory_order_relaxed);
 }
 
 /*
@@ -530,13 +552,7 @@ limdd_lims_init(size_t nqubits, size_t pauli_tablesize, size_t lim_tablesize)
 
     atomic_fetch_add_explicit(&lim_generation, 1, memory_order_relaxed);
     lim_nqubits  = nqubits;
-    /* The merging rule is fixed before the weight table exists, which is
-     * before this, so it cannot change under the canonical form. */
-    lim_float_tol = LIMDD_FLOAT_DECIDE_FACTOR * sylvan_edge_weights_merge_tolerance();
-    if (lim_float_tol > LIMDD_FLOAT_DECIDE_MAX) lim_float_tol = LIMDD_FLOAT_DECIDE_MAX;
-    /* Under the absolute rule the residues are absolute too: a weight within
-     * --tol of 0 in a component is merged there, whatever its size. */
-    lim_float_tol_abs = sylvan_edge_weights_merge_is_relative() ? 0.0 : lim_float_tol;
+    limdd_lim_float_tol_init();
 #if LIMDD_PAULI_WORDS > 1
     /* Before the table: the identity word below is the first one made. */
     heap_nworkers = (unsigned)lace_workers();
@@ -607,8 +623,11 @@ limdd_lims_quit(void)
 #if LIMDD_PAULI_WORDS > 1
         /* llmsset_free releases the buckets, not the copies they point at:
          * unmark every bucket and destroy the unmarked, as a collection that
-         * found nothing live would. Both run on the workers, so Lace is still
-         * up here, as limdd_nodes_quit already needs. */
+         * found nothing live would. Both are Lace tasks (llmsset_clear_data
+         * runs on every worker together, llmsset_destroy_unmarked is RUN), so
+         * Lace must still be running here, from a worker or from outside it,
+         * as limdd_nodes_quit already needs; after lace_stop the first of them
+         * would wait for ever. */
         llmsset_clear_data(pauli_table);
         llmsset_destroy_unmarked(pauli_table);
 #endif

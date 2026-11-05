@@ -90,16 +90,26 @@ limdd_get_l2(void)
     return limdd_l2_on;
 }
 
-double
-limdd_l2_node_factor(LIMDD_TARG p)
+/* limdd_l2_node_factor, with the high label's scalar read from the Pauli
+ * group directly when `pauli` is (a constant at every call: the Pauli walk of
+ * limdd_eval inlines what it inlined before there were groups). */
+PAULI_FAST_PATH double
+l2_node_factor(LIMDD_TARG p, bool pauli)
 {
     const LIMDD_LIM h = limdd_label(limdd_node_high(p));
     if (limdd_lim_is_zero(h)) return 1.0;
-    const complex_t b = weight_as_complex(limdd_group_weight(h));
+    const complex_t b = weight_as_complex(pauli ? limdd_lim_weight(h) : limdd_group->weight(h));
     /* hypot twice rather than sqrt(1 + re^2 + im^2): no squares to overflow
      * for a huge |b|, and for a tiny one the factor rounds to exactly 1,
      * which limdd_scale_real then skips. */
     return 1.0 / hypot(1.0, hypot((double)b.r, (double)b.i));
+}
+
+double
+limdd_l2_node_factor(LIMDD_TARG p)
+{
+    if (limdd_group_is_pauli()) return l2_node_factor(p, true);
+    return l2_node_factor(p, false);
 }
 
 /** `w` times the real `f`, interned; only the product enters the table. */
@@ -437,8 +447,10 @@ limdd_node_table_count(void)
 }
 
 /**
- * The Pauli group's apply_basis: the power of i that the Pauli word of `lim`
- * puts on the basis state `c`, which it advances to c XOR x.
+ * Amplitude of basis state `b` under edge `e`, where `e` lives at `level` and
+ * bit k % 64 of word k / 64 of `b` is qubit k: the walk of the Pauli group,
+ * as it was before there were groups. eval_edge_group below is the walk of
+ * any other; limdd_eval chooses one.
  *
  * Applying the edge's LIM `w * P` to the vector v that its target denotes:
  * P maps the basis state |c> to a phase times |c XOR x>, so the only c that
@@ -447,11 +459,14 @@ limdd_node_table_count(void)
  *
  *     amp(e, b) = w * i^(#Y) * (-1)^popcount(z & c) * amp(target, c)
  *
- * and the two phase factors combine into the single power of i returned.
+ * and the two phase factors combine into the single power of i below.
  */
-PAULI_FAST_PATH unsigned
-pauli_apply_basis(LIMDD_LIM lim, uint32_t level, uint64_t c[LIMDD_PAULI_WORDS])
+static EVBDD_WGT
+eval_edge(LIMDD e, const uint64_t b[LIMDD_PAULI_WORDS], uint32_t level)
 {
+    if (limdd_edge_is_zero(e)) return EVBDD_ZERO;
+
+    const LIMDD_LIM lim = limdd_label(e);
     const limdd_pauli_t p = limdd_lim_pauli(lim);
 
     /*
@@ -461,48 +476,15 @@ pauli_apply_basis(LIMDD_LIM lim, uint32_t level, uint64_t c[LIMDD_PAULI_WORDS])
      * later.
      */
     assert(!limdd_pauli_acts_below(p, level));
-    (void)level;
 
     /* i per Y, and -1 == i^2 per Z or Y meeting a set bit. This also advances
-     * `c` to the basis state that actually reaches the target. */
-    return limdd_pauli_apply_basis(p, c);
-}
-
-/* For limdd_group_pauli; eval_edge calls the function above itself. */
-uint32_t
-limdd_pauli_group_apply_basis(LIMDD_LIM lim, uint32_t level, uint64_t *bits)
-{
-    return pauli_apply_basis(lim, level, bits);
-}
-
-/**
- * Amplitude of basis state `b` under edge `e`, where `e` lives at `level` and
- * bit k % 64 of word k / 64 of `b` is qubit k.
- *
- * The session's group says what the label does to a basis state (its
- * apply_basis and phase, qsylvan_limdd_group.h): it moves it to b XOR x, the
- * only basis state of the target's vector that reaches <b|, and multiplies
- * by its scalar and a root of unity.
- */
-static EVBDD_WGT
-eval_edge(LIMDD e, const uint64_t b[LIMDD_PAULI_WORDS], uint32_t level)
-{
-    if (limdd_edge_is_zero(e)) return EVBDD_ZERO;
-
-    const LIMDD_LIM lim = limdd_label(e);
-
+     * `b` to the basis state that actually reaches the target. */
     uint64_t c[LIMDD_PAULI_WORDS];
     for (unsigned i = 0; i < LIMDD_PAULI_WORDS; i++) c[i] = b[i];
-    EVBDD_WGT w;
-    if (limdd_group_is_pauli()) {
-        const unsigned k = pauli_apply_basis(lim, level, c);
-        w = limdd_lim_weight(lim);
-        if (k != 0) w = wgt_mul(w, limdd_wgt_i_pow(k));
-    } else {
-        const uint32_t j = limdd_group->apply_basis(lim, level, c);
-        w = limdd_group->weight(lim);
-        if (j != 0) w = wgt_mul(w, limdd_group->phase(j));
-    }
+    const unsigned k = limdd_pauli_apply_basis(p, c);
+
+    EVBDD_WGT w = limdd_lim_weight(lim);
+    if (k != 0) w = wgt_mul(w, limdd_wgt_i_pow(k));
 
     const LIMDD_TARG t = limdd_target(e);
     const uint32_t lev = limdd_level(t);
@@ -510,7 +492,7 @@ eval_edge(LIMDD e, const uint64_t b[LIMDD_PAULI_WORDS], uint32_t level)
     if (limdd_l2_on) {
         /* 1/sqrt(2) per skipped level, and the node's own factor, which
          * scales both its children alike */
-        double f = (t == LIMDD_TERMINAL) ? 1.0 : limdd_l2_node_factor(t);
+        double f = (t == LIMDD_TERMINAL) ? 1.0 : l2_node_factor(t, true);
         for (uint32_t j = level; j < lev; j++) f *= M_SQRT1_2;
         w = wgt_times_real(w, f);
     }
@@ -518,7 +500,7 @@ eval_edge(LIMDD e, const uint64_t b[LIMDD_PAULI_WORDS], uint32_t level)
 
     /*
      * Levels level..lev-1 are skipped. Each holds |0>+|1>, whose amplitude is
-     * 1 on either branch, so beyond the phase already folded in above --
+     * 1 on either branch, so beyond the phase already folded into k above --
      * (-1)^c_j for a Z there, -i(-1)^c_j for a Y, nothing for I or X -- they
      * contribute nothing (1/sqrt(2) each under L2, folded in above), and the
      * walk resumes at the target's own level.
@@ -531,10 +513,81 @@ eval_edge(LIMDD e, const uint64_t b[LIMDD_PAULI_WORDS], uint32_t level)
     return wgt_mul(w, sub);
 }
 
+/**
+ * The Pauli group's apply_basis, for limdd_group_pauli: the power of i that
+ * the Pauli word of `lim` puts on the basis state `bits`, which it advances to
+ * bits XOR x, as eval_edge applies it.
+ */
+uint32_t
+limdd_pauli_group_apply_basis(LIMDD_LIM lim, uint32_t level, uint64_t *bits)
+{
+    const limdd_pauli_t p = limdd_lim_pauli(lim);
+    assert(!limdd_pauli_acts_below(p, level));
+    (void)level;
+    return limdd_pauli_apply_basis(p, bits);
+}
+
+/**
+ * eval_edge for any group, through the session group's table: what the label
+ * does to a basis state is its apply_basis and phase (qsylvan_limdd_group.h),
+ * which move the state to b XOR x, the only basis state of the target's vector
+ * that reaches <b|, and multiply by the scalar and a root of unity; the
+ * skipped levels and L2 are as in eval_edge. A walk of its own, not a branch
+ * in eval_edge, so that the Pauli walk keeps its code: its basis state, handed
+ * to an opaque apply_basis here, would have to live in memory there too.
+ */
+static SYLVAN_NOINLINE EVBDD_WGT
+eval_edge_group(LIMDD e, const uint64_t b[LIMDD_PAULI_WORDS], uint32_t level)
+{
+    if (limdd_edge_is_zero(e)) return EVBDD_ZERO;
+
+    const LIMDD_LIM lim = limdd_label(e);
+    uint64_t c[LIMDD_PAULI_WORDS];
+    for (unsigned i = 0; i < LIMDD_PAULI_WORDS; i++) c[i] = b[i];
+    /* any exponent, reduced here: phase takes j < phase_order only */
+    const uint32_t j = limdd_group->apply_basis(lim, level, c) % limdd_group->phase_order;
+    EVBDD_WGT w = limdd_group->weight(lim);
+    if (j != 0) w = wgt_mul(w, limdd_group->phase(j));
+
+    const LIMDD_TARG t = limdd_target(e);
+    const uint32_t lev = limdd_level(t);
+    assert(lev >= level && "an edge may skip levels, never climb them");
+    if (limdd_l2_on) {
+        double f = (t == LIMDD_TERMINAL) ? 1.0 : l2_node_factor(t, false);
+        for (uint32_t i = level; i < lev; i++) f *= M_SQRT1_2;
+        w = wgt_times_real(w, f);
+    }
+    if (t == LIMDD_TERMINAL) return w;
+
+    const LIMDD child = (c[LIMDD_PAULI_LANE(lev)] & LIMDD_PAULI_BIT(lev))
+                      ? limdd_node_high(t) : limdd_node_low(t);
+    const EVBDD_WGT sub = eval_edge_group(child, c, lev + 1);
+    if (sub == EVBDD_ZERO) return EVBDD_ZERO;
+
+    return wgt_mul(w, sub);
+}
+
+/* limdd_eval under any group but the Pauli one. Apart, with a basis state of
+ * its own: while limdd_eval handed one array to both walks, the compiler no
+ * longer passed eval_edge its word in a register, as it did before there were
+ * groups. */
+static SYLVAN_NOINLINE EVBDD_WGT
+eval_group(LIMDD e, const bool *bits, size_t nqubits)
+{
+    uint64_t b[LIMDD_PAULI_WORDS] = { 0 };
+    for (size_t k = 0; k < nqubits; k++) {
+        if (bits[k]) b[LIMDD_PAULI_LANE(k)] |= LIMDD_PAULI_BIT(k);
+    }
+    return eval_edge_group(e, b, 0);
+}
+
 EVBDD_WGT
 limdd_eval(LIMDD e, const bool *bits, size_t nqubits)
 {
     assert(nqubits == limdd_nqubits);
+
+    /* The group is the session's, so one choice holds for the whole walk. */
+    if (!limdd_group_is_pauli()) return eval_group(e, bits, nqubits);
 
     uint64_t b[LIMDD_PAULI_WORDS] = { 0 };
     for (size_t k = 0; k < nqubits; k++) {
@@ -605,8 +658,11 @@ limdd_nodes_init_with(const limdd_group_t *group, size_t nqubits,
 
     /* First: the group's init assigns the identity and zero labels, and
      * refuses more than LIMDD_MAX_QUBITS qubits, and everything below reads
-     * labels through it. */
+     * labels through it. Its new tables hand out the indices of the last
+     * session's again, so a memo of labels is out of date, whatever the
+     * group (limdd_lim_generation). */
     limdd_group = group;
+    limdd_lim_next_generation();
     group->init(nqubits, body_tablesize, lim_tablesize, stab_tablesize);
 
     limdd_nqubits = nqubits;
@@ -650,6 +706,14 @@ limdd_nodes_init_with(const limdd_group_t *group, size_t nqubits,
     {
         extern void limdd_gc_new_session(void);
         limdd_gc_new_session();
+    }
+
+    /* The canonical form's work counter has a line per worker, and Lace may
+     * run another number of them than when the policy was set
+     * (qsylvan_limdd_canon.h; declared here for the reason above). */
+    {
+        extern void limdd_canon_new_session(void);
+        limdd_canon_new_session();
     }
 
     zero_edge = limdd_bundle(LIMDD_LIM_ZERO, LIMDD_TERMINAL);

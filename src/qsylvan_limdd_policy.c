@@ -42,7 +42,8 @@ static uint64_t canon_interval = 0;      /* work units between rebuilds */
 static uint64_t canon_before = 0, canon_after = 0;
 
 /*
- * The work counter, one cache line per worker.
+ * The work counter, one cache line per worker (limdd_canon_count, inline in
+ * qsylvan_limdd_canon.h).
  *
  * A single counter would be simpler and wrong: the natural thing to count is
  * work done -- nodes made, operations applied -- which happens inside the
@@ -50,34 +51,55 @@ static uint64_t canon_before = 0, canon_after = 0;
  * millions of times and spend more on the counting than on the canonical form
  * it is scheduling. Each worker owning a line means no invalidation at all,
  * and the sum is taken only when the driver asks, once per gate.
+ *
+ * Indexed by the worker, so it has a line for every worker Lace runs: made for
+ * them, and made again when a session or a policy finds Lace running another
+ * number (canon_counters_fit). Made once and kept, it was indexed past its end
+ * by a session on more workers than Lace had when the policy was set.
  */
-typedef struct {
-    uint64_t n;
-    char pad[SYLVAN_SHARING_PAD - sizeof(uint64_t)];
-} canon_counter_t;
-
-static canon_counter_t *canon_counters = NULL;
+limdd_canon_counter_t *limdd_canon_counters = NULL;
 static unsigned canon_nworkers = 0;
-/* A rebuild calls makeedge for every node it visits; counting those would
- * schedule the next rebuild immediately. */
-static bool canon_in_progress = false;
+bool limdd_canon_in_progress = false;
 /* The switch as the rebuild found it, put back when it ends. */
 static bool canon_saved = true;
 
 static void
 canon_counters_reset(void)
 {
-    for (unsigned i = 0; i < canon_nworkers; i++) canon_counters[i].n = 0;
+    for (unsigned i = 0; i < canon_nworkers; i++) limdd_canon_counters[i].n = 0;
+}
+
+/* The counters for the workers Lace runs now (one line if it runs none), made
+ * again if they were made for another number of them; then zeroed. Between
+ * operations only. */
+static void
+canon_counters_fit(void)
+{
+    unsigned n = (unsigned)lace_workers();
+    if (n == 0) n = 1;
+    if (limdd_canon_counters != NULL && canon_nworkers != n) {
+        sylvan_free_padded(limdd_canon_counters);
+        limdd_canon_counters = NULL;
+    }
+    if (limdd_canon_counters == NULL) {
+        limdd_canon_counters = (limdd_canon_counter_t *)
+            sylvan_alloc_padded(n * sizeof(limdd_canon_counter_t));
+        if (limdd_canon_counters == NULL) {
+            fprintf(stderr, "sylvan: out of memory for the LIMDD work counters\n");
+            exit(1);
+        }
+        canon_nworkers = n;
+    }
+    canon_counters_reset();
 }
 
 void
-limdd_canon_count(void)
+limdd_canon_new_session(void)
 {
-    if (canon_counters == NULL || canon_in_progress) return;
-    WorkerP *w = lace_get_worker();
-    /* The thread that called lace_start is not a worker; its work is counted
-     * in slot 0, which no worker uses for anything else while it runs. */
-    canon_counters[w ? (unsigned)w->worker : 0].n++;
+    /* Before any policy there is nothing to count into. */
+    if (limdd_canon_counters == NULL) return;
+    const unsigned n = (unsigned)lace_workers();
+    if (canon_nworkers != (n ? n : 1)) canon_counters_fit();
 }
 
 void
@@ -86,17 +108,7 @@ limdd_set_canon_policy(limdd_canon_policy_t policy, uint64_t interval)
     canon_policy = policy;
     canon_interval = interval ? interval : 1;
 
-    if (canon_counters == NULL) {
-        canon_nworkers = (unsigned)lace_workers();
-        if (canon_nworkers == 0) canon_nworkers = 1;
-        canon_counters = (canon_counter_t *)
-            sylvan_alloc_padded(canon_nworkers * sizeof(canon_counter_t));
-        if (canon_counters == NULL) {
-            fprintf(stderr, "sylvan: out of memory for the LIMDD work counters\n");
-            exit(1);
-        }
-    }
-    canon_counters_reset();
+    canon_counters_fit();
     limdd_prof_init();
     /* Deferring means operations run without the orbit search; the lazy form
      * runs it where a comparison needs it, so it keeps it on. */
@@ -127,7 +139,7 @@ limdd_canon_due(void)
         canon_policy == LIMDD_CANON_MANUAL) return false;
 
     uint64_t total = 0;
-    for (unsigned i = 0; i < canon_nworkers; i++) total += canon_counters[i].n;
+    for (unsigned i = 0; i < canon_nworkers; i++) total += limdd_canon_counters[i].n;
     return total >= canon_interval;
 }
 
@@ -146,19 +158,19 @@ limdd_get_high_determinism(void)
 void
 limdd_canon_rebuild_begin(uint64_t before)
 {
-    assert(!canon_in_progress && "a rebuild does not run inside another");
+    assert(!limdd_canon_in_progress && "a rebuild does not run inside another");
     canon_before = before;
     /* makeedge has to do the full job whatever the policy says. */
     canon_saved = limdd_high_determinism;
     limdd_high_determinism = true;
-    canon_in_progress = true;
+    limdd_canon_in_progress = true;
 }
 
 void
 limdd_canon_rebuild_end(uint64_t after)
 {
-    assert(canon_in_progress);
-    canon_in_progress = false;
+    assert(limdd_canon_in_progress);
+    limdd_canon_in_progress = false;
     limdd_high_determinism = canon_saved;
 
     canon_after = after;

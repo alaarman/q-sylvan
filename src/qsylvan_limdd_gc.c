@@ -352,8 +352,12 @@ VOID_TASK_0(limdd_gc_go)
 
     /* The group's own tables are its labels, what they are made of, and its
      * stabilisers: for the Pauli group the LIM, Pauli word and stabiliser
-     * tables (qsylvan_limdd_group.h). */
+     * tables (qsylvan_limdd_group.h). A label index may mean another label
+     * after this, so a memo of labels kept outside the tables, such as the
+     * BQD's, is out of date: the generation moves on here, for every group
+     * (limdd_lim_generation). */
     const limdd_group_t *const G = limdd_group;
+    limdd_lim_next_generation();
     limdd_gc_clear_nodes();
     G->gc_clear();
 

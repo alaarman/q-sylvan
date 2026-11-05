@@ -60,13 +60,15 @@
  * THE PAULI FAST PATH
  *
  * The shared layer calls an entry through limdd_group only when the session's
- * group is not the Pauli one: on its hot paths (makenode, eval, the L2 factor,
+ * group is not the Pauli one: on its hot paths (makenode, the L2 factor,
  * scale_real, the marking walk) it first compares limdd_group with
  * &limdd_group_pauli, a branch on a global that is written once per session
  * and so is always predicted, and then calls the Pauli function directly, as
- * it did before there were groups. limdd_group_pauli holds the same functions,
- * so a session whose group is a copy of it computes the same diagrams through
- * the table instead (test_limdd_group).
+ * it did before there were groups; limdd_eval compares once, at the root, and
+ * then walks the diagram with the Pauli walk of before or with a separate
+ * walk through the table. limdd_group_pauli holds the same functions, so a
+ * session whose group is a copy of it computes the same diagrams through the
+ * table instead (test_limdd_group).
  *
  * CONCURRENCY
  *
@@ -147,8 +149,11 @@ typedef struct limdd_group {
      * LIMDD_LIM_ZERO. `body_tablesize` is the table of the labels' group parts
      * (the Pauli words, for Pauli), `lim_tablesize` the LIM table and
      * `stab_tablesize` the stabiliser cells. Reset what gc_floors records.
-     * The edge weight table exists already; from a Lace worker, before the
-     * node table is made.
+     * A group whose scalars may be floats sets limdd_lim_float_tol, which cmp
+     * reads, with limdd_lim_float_tol_init (limdd_lims_init does for Pauli).
+     * The edge weight table exists already, and limdd_nodes_init_with has
+     * moved the label generation on (limdd_lim_generation); from a Lace
+     * worker, before the node table is made.
      */
     void (*init)(size_t nqubits, size_t body_tablesize, size_t lim_tablesize,
                  size_t stab_tablesize);
@@ -159,11 +164,12 @@ typedef struct limdd_group {
     /* --- collection, in the order limdd_gc runs them (qsylvan_limdd_gc.h) */
 
     /**
-     * SHARED. Forget which buckets of the group's tables are occupied, and
-     * move the generation of its label indices on, as limdd_gc_clear_lims
-     * does (limdd_lim_generation): a memo of labels outside the tables holds
-     * for one generation. The collector then marks LIMDD_LIM_IDENTITY and
-     * LIMDD_LIM_ZERO; a group that keeps other labels or stabilisers in
+     * SHARED. Forget which buckets of the group's tables are occupied. The
+     * collector has moved the label generation on just before
+     * (limdd_lim_generation), so a memo of labels kept outside the tables and
+     * checked against it, as the BQD's is, holds for one collection without
+     * the group doing anything. The collector then marks LIMDD_LIM_IDENTITY
+     * and LIMDD_LIM_ZERO; a group that keeps other labels or stabilisers in
      * globals marks them here, after clearing, since no edge reaches them.
      */
     void (*gc_clear)(void);
@@ -205,10 +211,12 @@ typedef struct limdd_group {
     LIMDD_LIM (*with_weight)(LIMDD_LIM l, EVBDD_WGT w);
     /** The label w I. */
     LIMDD_LIM (*scalar)(EVBDD_WGT w);
-    /** SHARED. The exponents apply_basis returns are taken modulo this. */
+    /** SHARED. The exponents apply_basis returns are taken modulo this:
+     *  limdd_eval reduces them before it calls phase. */
     uint32_t phase_order;
     /** SHARED. w^j for j < phase_order, w a primitive phase_order-th root of
-     *  unity, as an interned weight: i^j for Pauli. */
+     *  unity, as an interned weight: i^j for Pauli. Called with j < phase_order
+     *  only. */
     EVBDD_WGT (*phase)(uint32_t j);
 
     /* --- the label algebra ---------------------------------------------- */
@@ -247,9 +255,12 @@ typedef struct limdd_group {
      * SHARED. For l = lambda D(d) X^x acting on qubits level..n-1 only (it is
      * an error otherwise), and a basis state b over all n qubits, bit k % 64 of
      * bits[k / 64] being qubit k (LIMDD_PAULI_WORDS words): replace b by b XOR
-     * x and return the j with <b| l = weight(l) phase(j) <b XOR x|. limdd_eval
-     * reads a diagram with this, so a group's sessions take at most
-     * LIMDD_MAX_QUBITS qubits.
+     * x and return a j with <b| l = weight(l) phase(j mod phase_order)
+     * <b XOR x|; any j, such as an unreduced digit sum, since the caller
+     * reduces it. limdd_eval reads a diagram with this, so a group's sessions
+     * take at most LIMDD_MAX_QUBITS = 64 LIMDD_PAULI_WORDS qubits, whatever
+     * the group: a family on more needs a build with more words, or a wider
+     * basis state in limdd_eval's walk.
      */
     uint32_t  (*apply_basis)(LIMDD_LIM l, uint32_t level, uint64_t *bits);
 
@@ -261,12 +272,17 @@ typedef struct limdd_group {
      * bits (limdd_node_stab_is_trivial, and the flags). makenode stores the
      * answer in the node, so it must be a function of (var, lo, hi) alone,
      * which every worker interning the node computes alike; false means "not
-     * known", never "not trivial". In note def:tbits terms this is T_0, and
-     * rho with X; a group that needs the other bits (T_1 .. T_k, rho) keeps
-     * them in the node's flags, through limdd_makenode_flags, which in its
-     * sessions are its own: the BQD, the other user of the flags, runs under
-     * the Pauli group. Note lem:trule, lem:tlift and cor:trivX give the rules,
-     * and cor:onechild why one trivial child is not enough at k >= 1.
+     * known", never "not trivial". In note def:tbits terms the answer is
+     * T_0, and with X the conjunction of T_0 and rho, and that one bit is all
+     * the node keeps (bit 63 of its low word); with X a false bit leaves T_0
+     * unknown when rho is false. A group that needs more -- T_0 on its own,
+     * T_1 .. T_k, rho -- keeps all of them in the node's flags (bits 32..45,
+     * k + 2 of them), through limdd_makenode_flags, which in its sessions are
+     * its own: the BQD, the other user of the flags, runs under the Pauli
+     * group. Note lem:trule needs T_0 of one child with T_1 of the other, and
+     * cor:trivX(a) T_0 and rho of different children, so that they must come
+     * from the flags; lem:tlift and cor:trivX give the other rules, and
+     * cor:onechild why one trivial child is not enough at k >= 1.
      */
     bool      (*trivially_trivial)(uint32_t var, LIMDD lo, LIMDD hi);
     /**
@@ -335,13 +351,15 @@ extern const limdd_group_t limdd_group_pauli;
  *  read-only while operations run; the Pauli group between sessions. */
 extern const limdd_group_t *limdd_group;
 
-/** The session runs the Pauli group, whose functions the shared layer then
- *  calls directly: the guard of every fast path. */
-static inline bool
-limdd_group_is_pauli(void)
-{
-    return SYLVAN_LIKELY(limdd_group == &limdd_group_pauli);
-}
+/**
+ * The session runs the Pauli group, whose functions the shared layer then
+ * calls directly: the guard of every fast path, as the condition of its `if`
+ * or `?:`. A macro rather than an inline function, so that the hint reaches
+ * the branch: clang lowers __builtin_expect in each function before inlining,
+ * and drops it when it is a return value rather than a branch condition,
+ * which would lay the slow path out as the fall-through.
+ */
+#define limdd_group_is_pauli() SYLVAN_LIKELY(limdd_group == &limdd_group_pauli)
 
 /**
  * Exits, naming what is wrong, unless the group's SHARED entries are set, its

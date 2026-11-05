@@ -43,7 +43,8 @@ lim_times_edge(LIMDD_LIM l, LIMDD e)
 }
 
 /* The policy (limdd_set_canon_policy, limdd_high_determinism and the work
- * counter) is kept in qsylvan_limdd_policy.c. */
+ * counter) is kept in qsylvan_limdd_policy.c; the counter's increment, which
+ * every makeedge runs, is inline in qsylvan_limdd_canon.h. */
 
 #ifdef LIMDD_PROFILE
 

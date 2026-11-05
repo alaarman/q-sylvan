@@ -107,6 +107,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <lace.h>
+#include <sylvan_platform.h>
+
 #include "qsylvan_limdd_node.h"
 #include "qsylvan_limdd_stab.h"
 
@@ -191,6 +194,26 @@ void limdd_set_canon_policy(limdd_canon_policy_t policy, uint64_t interval);
 /** Whether the policy is LAZY (see limdd_set_canon_policy). */
 bool limdd_canon_is_lazy(void);
 
+/*
+ * The work counter that limdd_canon_count increments, one cache line per
+ * worker (qsylvan_limdd_policy.c): NULL until a policy is set, made then for
+ * the workers Lace runs, and made again by limdd_canon_new_session when a
+ * session starts under another number of them. Exported only so that the
+ * increment below inlines into every makeedge, as it did when the counter
+ * lived with the canonical form; written only between operations.
+ */
+typedef struct {
+    uint64_t n;
+    char pad[SYLVAN_SHARING_PAD - sizeof(uint64_t)];
+} limdd_canon_counter_t;
+
+extern limdd_canon_counter_t *limdd_canon_counters;
+
+/* Set while a rebuild runs (limdd_canon_rebuild_begin): a rebuild calls
+ * makeedge for every node it visits, and counting those would schedule the
+ * next rebuild immediately. */
+extern bool limdd_canon_in_progress;
+
 /**
  * Count one unit of work towards the next rebuild.
  *
@@ -199,7 +222,24 @@ bool limdd_canon_is_lazy(void);
  * shared counter here would be read-modify-written once per unit of work by
  * every worker, which costs far more than the rebuild it is scheduling.
  */
-void limdd_canon_count(void);
+static inline void
+limdd_canon_count(void)
+{
+    if (limdd_canon_counters == NULL || limdd_canon_in_progress) return;
+    WorkerP *w = lace_get_worker();
+    /* The thread that called lace_start is not a worker; its work is counted
+     * in slot 0, which no worker uses for anything else while it runs. */
+    limdd_canon_counters[w ? (unsigned)w->worker : 0].n++;
+}
+
+/**
+ * A session starts (limdd_nodes_init_with, on a Lace worker, before any
+ * operation). If a policy made the work counter for another number of
+ * workers than Lace runs now -- Lace was stopped and started again since --
+ * it is made again, zeroed, so that every worker has its line; otherwise it
+ * is left as it is.
+ */
+void limdd_canon_new_session(void);
 
 /**
  * Sum the per-worker counters and say whether a rebuild is due.
