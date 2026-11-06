@@ -1,8 +1,11 @@
 name: CI testing
 
 on:
+  # GitHub offers a manual run only for a workflow on the default branch, so until
+  # master has this trigger, count on a push of the branch and not on a manual run.
+  workflow_dispatch:
   push:
-    branches: [ master ]
+    branches: [ master, glimdd ]
     paths-ignore:
       - 'docs/**'
       - 'README.md'
@@ -77,3 +80,76 @@ jobs:
 
     - name: Test CLI
       run: pytest
+
+  glimdd-debug:
+    # The Debug and sanitizer builds that the generalised LIMDD's milestones name
+    # as their gate: library asserts run only here, since Release compiles them
+    # out. Debug at one word also runs the older LIMDD tests, for their asserts.
+    runs-on: ubuntu-latest
+
+    env:
+      BUILD_TYPE: Debug
+      # ctest keeps a test's output to itself otherwise, and a sanitizer's stack
+      # trace or leak report would never reach the log of a failing run.
+      CTEST_OUTPUT_ON_FAILURE: 1
+
+    steps:
+    - uses: actions/checkout@v2
+
+    - name: Install packages
+      run: |
+        sudo apt update
+        sudo apt install cmake cmake-data build-essential
+        sudo apt install libgmp-dev
+        sudo apt install libmpfr-dev
+        sudo apt install libmpc-dev
+    - name: Configure Debug
+      run: cmake -B ${{github.workspace}}/build-debug -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DSYLVAN_BUILD_EXAMPLES=OFF
+
+    - name: Build Debug
+      # A bare --parallel hands make an unbounded -j.
+      run: cmake --build ${{github.workspace}}/build-debug --parallel "$(nproc)" --config ${{env.BUILD_TYPE}}
+
+    - name: Test Debug
+      working-directory: ${{github.workspace}}/build-debug
+      run: ctest -C ${{env.BUILD_TYPE}} -R '^test_(limdd_|lowlevel_ops)'
+
+    - name: Configure Debug with two Pauli words
+      run: cmake -B ${{github.workspace}}/build-debug-w2 -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DLIMDD_PAULI_WORDS=2 -DSYLVAN_BUILD_EXAMPLES=OFF
+
+    - name: Build Debug with two Pauli words
+      run: cmake --build ${{github.workspace}}/build-debug-w2 --parallel "$(nproc)" --config ${{env.BUILD_TYPE}}
+
+    - name: Test Debug with two Pauli words
+      working-directory: ${{github.workspace}}/build-debug-w2
+      run: ctest -C ${{env.BUILD_TYPE}} -R '^test_limdd_gen_'
+
+    - name: Configure ASan and UBSan
+      run: cmake -B ${{github.workspace}}/build-asan -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DSYLVAN_BUILD_EXAMPLES=OFF -DSYLVAN_SANITIZE_ADDRESS=ON -DSYLVAN_SANITIZE_UB=ON
+
+    - name: Build ASan and UBSan
+      run: cmake --build ${{github.workspace}}/build-asan --parallel "$(nproc)" --config ${{env.BUILD_TYPE}}
+
+    - name: Test ASan and UBSan
+      # The CMake options add -fsanitize and nothing else, so without
+      # halt_on_error a UBSan report is printed and the test still exits 0.
+      # detect_leaks=1 is the default here; it is written out because only this
+      # job has leak detection (the local ASan runs on arm64 macOS).
+      working-directory: ${{github.workspace}}/build-asan
+      env:
+        UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        ASAN_OPTIONS: detect_leaks=1
+      run: ctest -C ${{env.BUILD_TYPE}} -R '^test_limdd_gen_'
+
+    - name: Configure ASan and UBSan with two Pauli words
+      run: cmake -B ${{github.workspace}}/build-asan-w2 -DCMAKE_BUILD_TYPE=${{env.BUILD_TYPE}} -DLIMDD_PAULI_WORDS=2 -DSYLVAN_BUILD_EXAMPLES=OFF -DSYLVAN_SANITIZE_ADDRESS=ON -DSYLVAN_SANITIZE_UB=ON
+
+    - name: Build ASan and UBSan with two Pauli words
+      run: cmake --build ${{github.workspace}}/build-asan-w2 --parallel "$(nproc)" --config ${{env.BUILD_TYPE}}
+
+    - name: Test ASan and UBSan with two Pauli words
+      working-directory: ${{github.workspace}}/build-asan-w2
+      env:
+        UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        ASAN_OPTIONS: detect_leaks=1
+      run: ctest -C ${{env.BUILD_TYPE}} -R '^test_limdd_gen_'

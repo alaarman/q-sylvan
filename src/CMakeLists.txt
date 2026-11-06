@@ -65,6 +65,15 @@ target_sources(qsylvan
     qsylvan_limdd_gc.c
     qsylvan_limdd_ops.c
     qsylvan_limdd_inspect.c
+    # The generalised LIMDD; the .inc is the Howell driver, which howell.c includes.
+    qsylvan_glimdd_scratch.c
+    qsylvan_glimdd_howell.c
+    qsylvan_glimdd_howell_driver.inc
+    qsylvan_glimdd_sets.c
+    qsylvan_glimdd_elem.c
+    qsylvan_glimdd_group.c
+    qsylvan_glimdd_label.c
+    qsylvan_glimdd_module.c
     qsylvan_bqd.c
     qsylvan_bqd_ops.c
     qsylvan_bqd_gates.c
@@ -126,6 +135,14 @@ target_sources(qsylvan
       qsylvan_limdd_gc.h
       qsylvan_limdd_group.h
       qsylvan_limdd_ops.h
+      qsylvan_glimdd_scratch.h
+      qsylvan_glimdd_zn.h
+      qsylvan_glimdd_howell.h
+      qsylvan_glimdd_sets.h
+      qsylvan_glimdd_elem.h
+      qsylvan_glimdd_group.h
+      qsylvan_glimdd_label.h
+      qsylvan_glimdd_module.h
       "${CMAKE_CURRENT_BINARY_DIR}/sylvan_config.h"
 )
 

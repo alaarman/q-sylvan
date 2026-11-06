@@ -293,6 +293,28 @@ sylvan_test_warnings(test_limdd_quasi)
 
 add_test(NAME test_limdd_quasi COMMAND test_limdd_quasi)
 
+# The labels of the generalised LIMDD (qsylvan_glimdd_sets.h, _elem.h, _label.h,
+# _group.h), against the fixtures written by benchmark/glimdd/gen_m2_fixtures.py
+# and the dense matrices of limdd_gen_oracle.h.
+add_executable(test_limdd_gen_label)
+target_sources(test_limdd_gen_label PRIVATE test_limdd_gen_label.c)
+target_link_libraries(test_limdd_gen_label PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_gen_label PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_gen_label)
+
+add_test(NAME test_limdd_gen_label COMMAND test_limdd_gen_label)
+
+# The modules of the generalised LIMDD (qsylvan_glimdd_zn.h, _howell.h,
+# _module.h, _scratch.h), against the same fixtures, enumerated submodules and
+# certificates at large moduli.
+add_executable(test_limdd_gen_module)
+target_sources(test_limdd_gen_module PRIVATE test_limdd_gen_module.c)
+target_link_libraries(test_limdd_gen_module PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_gen_module PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_gen_module)
+
+add_test(NAME test_limdd_gen_module COMMAND test_limdd_gen_module)
+
 # ── Q-Sylvan QMDD tests ──────────────────────────────────────────────────────
 
 foreach(_qmdd_test
