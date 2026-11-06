@@ -16,13 +16,15 @@
 
 /*
  * Exact elements, as in qsylvan_glimdd_elem.h. All state is in the caller's frames; the
- * only thing read besides is the set codec's tables.
+ * only thing read besides is the set codec's tables, and the conversions at the end go to
+ * the session's tables.
  */
 
 #include <assert.h>
 #include <string.h>
 
 #include "qsylvan_glimdd_elem.h"
+#include "qsylvan_glimdd_label.h"
 #include "qsylvan_glimdd_scratch.h"
 
 #ifndef NDEBUG
@@ -359,4 +361,117 @@ xel_apply_basis(const glimdd_zn_t *Z, const glimdd_xel_t *e, uint64_t *bits)
     }
     for (uint32_t i = 0; i < LIMDD_PAULI_WORDS; i++) bits[i] ^= e->x.w[i];
     return (uint32_t)(sum % Z->N);
+}
+
+/* --- Conversions --------------------------------------------------------------- */
+
+/* The lanes and the mask of e from the chain at i, as it walks; e is the identity before. */
+static void
+xel_load_chain(glimdd_xel_t *e, uint64_t i)
+{
+    while (i != 0) {
+        const glimdd_cell_t c = glimdd_cell_read(i);
+        if (glimdd_cell_is_x(c)) {
+            e->x.w[glimdd_cell_xword(c)] = glimdd_cell_mask(c);
+        } else {
+            glimdd_set_t a;
+            glimdd_skey_set(glimdd_cell_key(c), &a);
+            e->d[glimdd_set_col(e->level, &a)] = glimdd_cell_digit(c);
+        }
+        i = glimdd_cell_tail(c);
+    }
+    assert(xmask_inside(&e->x, e->level));
+}
+
+/* The nonzero lanes of e as digit entries, in the innermost open frame, in the order of the columns. */
+static uint32_t
+xel_entries(const glimdd_xel_t *e, uint64_t **key, glimdd_dig_t **dig)
+{
+    const uint32_t M = glimdd_level_M(e->level);
+    uint32_t n = 0;
+    for (uint32_t c = 0; c < M; c++) n += e->d[c] != 0;
+    *key = (uint64_t *)glimdd_scratch_alloc((size_t)n * sizeof(uint64_t));
+    *dig = (glimdd_dig_t *)glimdd_scratch_alloc((size_t)n * sizeof(glimdd_dig_t));
+    n = 0;
+    for (uint32_t c = 0; c < M; c++) {
+        if (e->d[c] == 0) continue;
+        glimdd_set_t a;
+        glimdd_col_set(e->level, c, &a);
+        (*key)[n] = glimdd_set_skey(&a);
+        (*dig)[n] = e->d[c];
+        n++;
+    }
+    return n;
+}
+
+glimdd_xel_t
+xel_from_lim(LIMDD_LIM l, uint32_t level, EVBDD_WGT *lambda)
+{
+#ifndef NDEBUG
+    uint32_t top, nnz;
+    bool has_x, has_low;
+    glimdd_lim_summary(l, &top, &has_x, &has_low, &nnz);
+    assert(top >= level);
+#endif
+    glimdd_xel_t e = xel_alloc(level);
+    xel_load_chain(&e, glimdd_lim_body(l));
+    *lambda = glimdd_lim_weight(l);
+    return e;
+}
+
+LIMDD_LIM
+xel_to_lim(const glimdd_xel_t *e, EVBDD_WGT lambda)
+{
+    if (lambda == EVBDD_ZERO) return LIMDD_LIM_ZERO;
+    assert(e->p < 2 * (uint64_t)glimdd_session.q);
+    const EVBDD_WGT w = e->p == 0 ? lambda : wgt_mul(lambda, glimdd_omega2q(e->p));
+    const glimdd_frame_t f = glimdd_scratch_open();
+    uint64_t *key;
+    glimdd_dig_t *dig;
+    const uint32_t n = xel_entries(e, &key, &dig);
+    const LIMDD_LIM l = glimdd_lim_make(&e->x, n, key, dig, w);
+    glimdd_scratch_close(f);
+    return l;
+}
+
+glimdd_xel_t
+xel_from_body(uint64_t word, glimdd_word_kind_t kind, uint32_t level)
+{
+    glimdd_xel_t e = xel_alloc(level);
+    xel_load_chain(&e, glimdd_rowword_body(word));
+    const uint32_t phase = glimdd_rowword_phase(word);
+    switch (kind) {
+    case GLIMDD_WORD_BODY:
+        assert(phase == 0);
+        break;
+    case GLIMDD_WORD_ROW:
+        assert(glimdd_xmask_is_zero(&e.x));
+        e.p = 2 * phase;
+        break;
+    case GLIMDD_WORD_FIBRE:
+        e.p = phase;
+        break;
+    }
+    return e;
+}
+
+uint64_t
+xel_to_body(const glimdd_xel_t *e, glimdd_word_kind_t kind)
+{
+    const glimdd_frame_t f = glimdd_scratch_open();
+    uint64_t *key;
+    glimdd_dig_t *dig;
+    const uint32_t n = xel_entries(e, &key, &dig);
+    const uint64_t body = glimdd_body_make(&e->x, n, key, dig);
+    glimdd_scratch_close(f);
+    switch (kind) {
+    case GLIMDD_WORD_ROW:
+        assert(glimdd_xmask_is_zero(&e->x) && e->p % 2 == 0);
+        return glimdd_rowword(e->p / 2, body);
+    case GLIMDD_WORD_FIBRE:
+        return glimdd_rowword(e->p, body);
+    case GLIMDD_WORD_BODY:
+    default:
+        return body;
+    }
 }

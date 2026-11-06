@@ -33,10 +33,12 @@
  * with unused fields 0, so the one is the other with its top two bytes swapped.
  * Ascending okey is the paper's order (15): arity descending, lexicographic within
  * an arity, so the sets holding the top qubit come first in each arity block.
- * Ascending skey is qubit-major: by top qubit; within it the X entry of that qubit
- * (see glimdd_xentry_skey), then arity descending, then lexicographic. So the entries
- * of a level's top qubit are a prefix of a list. On the sets of one arity the two
- * orders agree. Everything that stores in skey order goes through glimdd_set_skey.
+ * Ascending skey is qubit-major: by top qubit; within it arity descending, then
+ * lexicographic. So the digits of a level's top qubit are a prefix of a digit list. On
+ * the sets of one arity the two orders agree. Everything that stores in skey order goes
+ * through glimdd_set_skey. Only digit sets have keys, so a key's kind 8 - r is always in
+ * 1 to 7 and a skey is never 0: an X-part is no entry of a list, but X cells at the head
+ * of a body (qsylvan_glimdd_label.h).
  *
  * THE COLUMNS OF A LEVEL
  *
@@ -94,17 +96,6 @@ glimdd_set_skey(const glimdd_set_t *a)
     return key;
 }
 
-/**
- * The X entry of qubit j in a body: [j:8][0:8][0 ...], before the digit entries of the
- * same top qubit. An X entry is no set and has no okey, no column and no glimdd_set_t.
- */
-static inline uint64_t
-glimdd_xentry_skey(uint32_t j)
-{
-    assert(j <= UINT8_MAX);
-    return (uint64_t)j << 56;
-}
-
 /** The order key of a set. */
 static inline uint64_t
 glimdd_set_okey(const glimdd_set_t *a)
@@ -113,6 +104,22 @@ glimdd_set_okey(const glimdd_set_t *a)
     uint64_t key = (uint64_t)(8u - a->r) << 56;
     for (uint32_t i = 0; i < a->r; i++) key |= (uint64_t)a->a[i] << (48 - 8 * i);
     return key;
+}
+
+/** The least qubit of the set with this skey. A digit list is by it first. */
+static inline uint32_t
+glimdd_skey_top(uint64_t skey)
+{
+    return (uint32_t)(skey >> 56);
+}
+
+/** The arity of the set with this skey. */
+static inline uint32_t
+glimdd_skey_arity(uint64_t skey)
+{
+    const uint32_t kind = (uint32_t)(skey >> 48) & 0xff;
+    assert(kind >= 1 && kind <= GLIMDD_SET_MAX);
+    return 8 - kind;
 }
 
 /* The top two bytes of a key swapped: either key of a set from the other. */

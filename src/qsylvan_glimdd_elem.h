@@ -61,11 +61,12 @@
  * line and feeds Howell rows directly. At k >= 1 it is validation scale: M_l = 990 at
  * 44 qubits with k = 1.
  *
- * NOT HERE YET
+ * THE CONVERSIONS
  *
- * The conversions between elements and interned labels, rows and fibres, xel_from_lim,
- * xel_to_lim, xel_from_body and xel_to_body, need the body and label tables, and come
- * with them at step S5 of milestone M2.
+ * At the end of this file, the only routines here that need more than the set codec's
+ * tables: xel_from_lim, xel_to_lim, xel_from_body and xel_to_body read and write the body
+ * and LIM tables of a session (qsylvan_glimdd_label.h). Those that write need a Lace worker,
+ * as every lookup does.
  */
 
 #ifndef QSYLVAN_GLIMDD_ELEM_H
@@ -78,7 +79,9 @@
 
 #include "qsylvan_glimdd_sets.h"
 #include "qsylvan_glimdd_zn.h"
+#include "qsylvan_limdd_lim.h"
 #include "qsylvan_limdd_pauli.h"
+#include "sylvan_edge_weights.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -259,6 +262,41 @@ void xel_split(const glimdd_xel_t *g, uint32_t *xtop, glimdd_xel_t *A, glimdd_xe
  * bits outside Q_level are neither read nor changed. Returns f_d(b) mod q, summed in 64 bits.
  */
 uint32_t xel_apply_basis(const glimdd_zn_t *Z, const glimdd_xel_t *e, uint64_t *bits);
+
+/* --- Conversions, in a session ---------------------------------------------- */
+
+/**
+ * The element of a label at a level it acts inside: its digits and x, in the innermost open frame,
+ * with p = 0 and the scalar in *lambda. A read per cell of its body.
+ */
+glimdd_xel_t xel_from_lim(LIMDD_LIM l, uint32_t level, EVBDD_WGT *lambda);
+
+/**
+ * The label lambda w_2q^p D(d) X^x; LIMDD_LIM_ZERO if lambda is EVBDD_ZERO, with no cell touched.
+ * p must be even where the omega table lacks the odd powers (qisq2 at q = 8), which a Debug build
+ * asserts. x must be 0 in a group without X.
+ */
+LIMDD_LIM xel_to_lim(const glimdd_xel_t *e, EVBDD_WGT lambda);
+
+/** What xel_to_body keeps of an element's phase, and how xel_from_body reads a word. */
+typedef enum {
+    GLIMDD_WORD_BODY,       /* the body index alone: no phase word, and p comes back 0 */
+    GLIMDD_WORD_ROW,        /* a row, x = 0 and p even: the row word c << 40 | body, c = p / 2 in Z_q */
+    GLIMDD_WORD_FIBRE,      /* a fibre: the row word p << 40 | body, p in Z_2q and unhalved */
+} glimdd_word_kind_t;
+
+/**
+ * The element of a word of that kind, in the innermost open frame, at a level its digits and X
+ * cells lie inside. It writes the lanes as it walks: a read per cell, and no decoded form. A row's
+ * body has no X cell, which a Debug build asserts.
+ */
+glimdd_xel_t xel_from_body(uint64_t word, glimdd_word_kind_t kind, uint32_t level);
+
+/**
+ * The body of (x, d), as a word of that kind: every lookup checked, a lookup per digit and per
+ * nonzero word of x. A row's x = 0 and its even p are asserted in a Debug build.
+ */
+uint64_t xel_to_body(const glimdd_xel_t *e, glimdd_word_kind_t kind);
 
 #ifdef __cplusplus
 }

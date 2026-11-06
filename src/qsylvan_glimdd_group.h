@@ -14,15 +14,54 @@
  * limitations under the License.
  */
 
-/*
- * Generalised LIMDD: the generalised LIMDD's table of the label group interface.
- * A stub until step S5 of milestone M2 fills it. Step S0 registered it in
- * src/CMakeLists.txt, so that the step need not edit the build files.
+/**
+ * The generalised LIMDD's table of the label group interface (qsylvan_limdd_group.h): a
+ * session of the group G(k,q) or G(k,q,X), for a spec, runs on the tables of
+ * qsylvan_glimdd_label.h.
+ *
+ *     limdd_nodes_init_with(glimdd_group(spec), n, nodes, body, lim, stab);
+ *     ...
+ *     limdd_nodes_quit();
+ *
+ * from a Lace worker, with the edge weight table made, as limdd_nodes_init_with asks. The
+ * session's init stops the run with a message outside the limits:
+ *
+ *     n     at most min(LIMDD_MAX_QUBITS, 255)
+ *     k     k + 1 <= 7, and fewer than 2^31 digit sets at level 0 (at n = 128, k <= 4)
+ *     q     1 <= q <= 2^16
+ *     sizes each table at least max(4096, 512 x the Lace workers) buckets; body and stab at
+ *           most 2^40, and LIM at most 2^32
+ *     weights complex always, and qisq2 only if q divides 8
+ *
+ * The entries that later steps of milestone M2 and later milestones write are stubs or NULL
+ * until then; the file's table says which.
  */
 
 #ifndef QSYLVAN_GLIMDD_GROUP_H
 #define QSYLVAN_GLIMDD_GROUP_H
 
 #include <stdint.h>
+
+#include "qsylvan_limdd_group.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/**
+ * The group of a spec: one static table, written here, once per session, before init (which
+ * reads the spec from limdd_group), and read-only afterwards. Not during its session.
+ */
+const limdd_group_t *glimdd_group(limdd_group_spec_t spec);
+
+/**
+ * Which of glimdd_body_codecs[] the sessions to come use, by default the first. Between
+ * sessions. A test's loop goes through this; so will the runner's option at M8.
+ */
+void glimdd_group_set_codec(uint32_t index);
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif // QSYLVAN_GLIMDD_GROUP_H
