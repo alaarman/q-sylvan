@@ -196,8 +196,9 @@ TASK_0(int, session)
     }
 
     /* Small tables, which the circuit fills between collections; the weight
-     * table is run_session's. */
-    limdd_nodes_init_with(session_group, NQ, 1LL << 14, 1LL << 14, 1LL << 15, 1LL << 14);
+     * table is run_session's, and so is why the L2 session has more LIMs. */
+    limdd_nodes_init_with(session_group, NQ, 1LL << 14, 1LL << 14,
+                          session_l2 ? 1LL << 17 : 1LL << 15, 1LL << 14);
     limdd_set_l2(session_l2);
     test_assert(limdd_group == session_group);
     test_assert(limdd_group_is_pauli() == (session_group == &limdd_group_pauli));
@@ -270,8 +271,22 @@ run_session(const limdd_group_t *group, int workers, int backend, bool l2, outco
      * weight table small enough that collections remap it. On more, each
      * worker counts its weights in batches, so the count the collector reads
      * runs behind, and the table can fill before it is asked; these sessions
-     * get room, and the remap is the one-worker sessions' to show. */
-    const long long wgt = workers == 1 ? 1LL << 14 : 1LL << 18;
+     * get room, and the remap is the one-worker sessions' to show.
+     *
+     * A whole gate must fit in what the collector leaves free: it is asked
+     * between gates only, keeps a quarter of the weight table free less the
+     * about 1,000 weights its count can run behind (limdd_gc_table_wants),
+     * and looks at the LIM table every 16th time. Under L2 one gate of this
+     * circuit (gate 359) mints 6,400 to 6,700 weights and about 7,100 LIMs,
+     * on every platform measured, against the 3,097 a 2^14 weight table
+     * guarantees.
+     * Whether it fitted then depended on where the earlier collections fell,
+     * so on the float rounding (FMA contraction, libm's hypot): it did with
+     * Apple's clang and libm, and not with -ffp-contract=off or on Linux. The
+     * L2 session therefore gets 2^16 weights (15,385 guaranteed) and 2^17
+     * LIMs, and still remaps its weights. The exact and complex sessions mint
+     * at most 2,624 and 1,938 weights in one gate. */
+    const long long wgt = workers == 1 ? (l2 ? 1LL << 16 : 1LL << 14) : 1LL << 18;
     qsylvan_init_simulator(wgt, wgt, -1, backend, NORM_LOW);
     const int res = RUN(session);
     sylvan_quit();
