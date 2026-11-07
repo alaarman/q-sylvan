@@ -73,8 +73,10 @@ glimdd_stab_count_reads(void)
 /*
  * The three ways to the stab table's words: the one read of a cell, counted, of an occupied bucket;
  * the collector's read, which comes before the cell is marked and is not counted (design 4.3); and
- * the one lookup, checked as every lookup is (design 4.1) and counted. Past them the compiler holds
- * that no routine of this file reaches the table by another way.
+ * the one lookup, checked as every lookup is (design 4.1) and counted. All three name the stab table
+ * themselves and take no table, so that none of them reads a body cell. Past them the compiler holds
+ * that no routine of this file reaches a table by another way; a body cell is read through
+ * glimdd_cell_read alone (D33), which the module test's exact counts of body reads check.
  */
 static inline stab_cell_t
 stab_read(uint64_t i)
@@ -91,9 +93,9 @@ stab_read(uint64_t i)
 }
 
 static inline stab_cell_t
-stab_walk_read(const llmsset_t stab, uint64_t i)
+stab_walk_read(uint64_t i)
 {
-    const uint64_t *p = (const uint64_t *)llmsset_index_to_ptr(stab, i);
+    const uint64_t *p = (const uint64_t *)llmsset_index_to_ptr(glimdd_session.stab, i);
     const stab_cell_t c = { p[0], p[1] };
     return c;
 }
@@ -269,6 +271,27 @@ too_many_rows(uint32_t rows)
     exit(1);
 }
 
+static void
+x_outside(uint32_t level)
+{
+    fprintf(stderr, "sylvan: glimdd: a stored row has an X bit outside the qubits of level %u\n", level);
+    exit(1);
+}
+
+static void
+relevel_dual(void)
+{
+    fprintf(stderr, "sylvan: glimdd: relevel of a dual stabiliser handle, whose E depends on the columns of its level\n");
+    exit(1);
+}
+
+static void
+level_past(uint32_t level)
+{
+    fprintf(stderr, "sylvan: glimdd: level %u in a session of %u qubits\n", level, glimdd_session.n);
+    exit(1);
+}
+
 /* --- Rows and row words ---------------------------------------------------------- */
 
 /* The row word of a row on the map's columns: its digits as a body with no X cell (2.2), and its phase c. */
@@ -337,6 +360,47 @@ load_rows(stab_cell_t root, uint32_t level, const glimdd_cmap_t *map, glimdd_mat
     L->nrows = nL;
 }
 
+/* The qubits of Q_level that word w of an X-part holds, as a mask of that word. */
+static inline uint64_t
+word_qubits(uint32_t w, uint32_t level)
+{
+    const uint64_t lo = (uint64_t)w * 64, n = glimdd_session.n;
+    const uint64_t a = level > lo ? level : lo, b = n < lo + 64 ? n : lo + 64;
+    if (a >= b) return 0;
+    const uint64_t below_b = b - lo == 64 ? UINT64_MAX : (UINT64_C(1) << (b - lo)) - 1;
+    return below_b & ~((UINT64_C(1) << (a - lo)) - 1);
+}
+
+/*
+ * The fibre of a row word at a level, in the innermost open frame: p unhalved (3.1), and the lanes and
+ * the mask written as the walk goes, a read per cell through the accessors of label.h, as word_row
+ * reads a row. A digit outside Q_level, or an X bit, stops the run (D70): a store relevelled past its
+ * qubits (D71) would otherwise write a lane of another set, or past the block.
+ */
+static glimdd_xel_t
+word_fibre(uint32_t level, uint64_t word)
+{
+    const uint32_t M = glimdd_level_M(level);
+    glimdd_xel_t e = xel_alloc(level);
+    assert(glimdd_rowword_phase(word) < 2 * glimdd_session.q);
+    e.p = glimdd_rowword_phase(word);
+    for (uint64_t i = glimdd_rowword_body(word); i != 0;) {
+        const glimdd_cell_t c = glimdd_cell_read(i);
+        if (glimdd_cell_is_x(c)) {
+            const uint32_t w = glimdd_cell_xword(c);
+            const uint64_t m = glimdd_cell_mask(c);
+            if (w >= LIMDD_PAULI_WORDS || (m & ~word_qubits(w, level)) != 0) x_outside(level);
+            e.x.w[w] = m;
+        } else {
+            const uint32_t col = glimdd_cmap_col(GLIMDD_CMAP_FULL, level, glimdd_cell_key(c));
+            if (col >= M) outside_map(level);
+            e.d[col] = glimdd_cell_digit(c);
+        }
+        i = glimdd_cell_tail(c);
+    }
+    return e;
+}
+
 /* A root's fibres as elements in the innermost open frame, NULL if it has none. */
 static glimdd_xel_t *
 load_fibres(stab_cell_t root, uint32_t level)
@@ -348,7 +412,7 @@ load_fibres(stab_cell_t root, uint32_t level)
     for (uint32_t r = 0; r < t; r++) {
         const stab_cell_t c = stab_read(i);
         assert(c.w1 <= GLIMDD_INDEX_MASK);
-        F[r] = xel_from_body(c.w0, GLIMDD_WORD_FIBRE, level);
+        F[r] = word_fibre(level, c.w0);
         i = c.w1;
     }
     assert(i == 0);
@@ -637,14 +701,18 @@ glimdd_stab_length(uint64_t h, uint32_t *t)
     return length;
 }
 
+/*
+ * A level past n, or a dual handle, would make a handle that does not name the group: the level field has
+ * 8 bits, and a dual's E means another group at another level. Both stop the run in every build (D70).
+ */
 uint64_t
 glimdd_stab_relevel(uint64_t h, uint32_t level)
 {
     assert(h != 0);
-    assert(level <= glimdd_session.n);
+    if (level > glimdd_session.n) level_past(level);
     if (h == GLIMDD_STAB_TRIVIAL) return GLIMDD_STAB_TRIVIAL;
     const stab_cell_t root = root_read(h);
-    assert(!root_dual(root));
+    if (root_dual(root)) relevel_dual();
     const uint64_t w1 = (root.w1 & ~(ROOT_FIELD << ROOT_LEVEL_SHIFT)) | (uint64_t)level << ROOT_LEVEL_SHIFT;
     return stab_cons(root.w0, w1);
 }
@@ -732,12 +800,12 @@ glimdd_stab_contains(uint64_t h, const glimdd_xel_t *e)
 
 /* A list from cell i: the row's body, then the cell, until a cell marked already (design 4.3). */
 static void
-mark_list(const llmsset_t stab, uint64_t i)
+mark_list(uint64_t i)
 {
     while (i != 0) {
-        const stab_cell_t c = stab_walk_read(stab, i);
+        const stab_cell_t c = stab_walk_read(i);
         glimdd_body_mark(glimdd_rowword_body(c.w0));
-        if (llmsset_mark(stab, i) == 0) return;
+        if (llmsset_mark(glimdd_session.stab, i) == 0) return;
         i = c.w1 & GLIMDD_INDEX_MASK;
     }
 }
@@ -746,12 +814,11 @@ void
 glimdd_stab_mark(uint64_t h)
 {
     if (h <= GLIMDD_STAB_TRIVIAL) return;
-    const llmsset_t stab = glimdd_session.stab;
     /* A list walk never reaches a root cell (the root bit), so a marked root's own walk has begun. */
-    if (llmsset_mark(stab, h) == 0) return;
-    const stab_cell_t root = stab_walk_read(stab, h);
-    mark_list(stab, root_lhead(root));
-    mark_list(stab, root_fhead(root));
+    if (llmsset_mark(glimdd_session.stab, h) == 0) return;
+    const stab_cell_t root = stab_walk_read(h);
+    mark_list(root_lhead(root));
+    mark_list(root_fhead(root));
 }
 
 /* --- Test readers ------------------------------------------------------------------ */

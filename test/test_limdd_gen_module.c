@@ -18,7 +18,7 @@
  * Modules of the generalised LIMDD (arXiv 2609.35271): arithmetic over Z_N,
  * Howell forms, interned modules and stabiliser handles, per-worker scratch.
  *
- * So far these parts run, and step S8 of milestone M2 adds M6 and the rest of M7:
+ * The parts:
  *   M1   Z_N against brute force and uint64 arithmetic with %;
  *   M2   the module, sumcap, kernel, solve and coset fixtures, byte for byte, and
  *        the 628 lcoset records against fibre_min and coset_min (D22), in sessions;
@@ -29,9 +29,17 @@
  *        module, round trips, the dual rule, fibres, the raw cells reached from the
  *        handles, coset_min and membership against stabilisers enumerated by
  *        limdd_gen_oracle.h; the store's contract of D67 (relevel, the full map,
- *        handle 1, intern of nothing); the collector's walk, called by hand;
- *   M7   the arena part, and no routine leaves a frame open;
- *   M8   a full stab table, in forked children.
+ *        handle 1, intern of nothing); the collector's walk, called by hand; in
+ *        Debug the exact lookups and reads of every call (D33, D69); in forked
+ *        children the stops of D70 and D71 and, in Debug, intern's recomputation
+ *        of its data (3.4);
+ *   M6   a collection with stabiliser handles on glimdd nodes: what a protected tree keeps and what
+ *        an unprotected one loses, cell by cell, X cells and shared lists included; node_stab purged;
+ *        gc_wanted against the trigger on the stab table;
+ *   M7   the arena part, and no routine leaves a frame open; 1000 stores interned on 8 workers at once,
+ *        in a tree of tasks: equal handles in every leaf, and the cells of one worker;
+ *   M8   a full stab table, in forked children, also met by each of the store's
+ *        five lookups in turn.
  * The parts of M2 to M4 run on every engine, and on a second row type of the
  * driver, whose rows are not the matrix's lanes (design 1.5).
  * The arena part takes the arena (qsylvan_glimdd_scratch.h) as a black box:
@@ -64,6 +72,7 @@
 #include "qsylvan_glimdd_module.h"
 #include "qsylvan_glimdd_scratch.h"
 #include "qsylvan_glimdd_sets.h"
+#include "qsylvan_limdd_gc.h"
 #include "qsylvan_limdd_group.h"
 
 #include "limdd_gen_m2_fixtures.h"
@@ -75,6 +84,14 @@
 #elif defined(__has_feature)
 #if __has_feature(address_sanitizer)
 #define TEST_ASAN 1
+#endif
+#endif
+
+#if defined(__SANITIZE_THREAD__)
+#define TEST_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define TEST_TSAN 1
 #endif
 #endif
 
@@ -108,6 +125,50 @@ void glimdd_stab_count_reset(void) {}
 uint64_t glimdd_stab_count_lookups(void) { return 0; }
 uint64_t glimdd_stab_count_reads(void) { return 0; }
 #endif
+
+/*
+ * What ThreadSanitizer is shown of Lace's hand-offs, which it cannot see itself: lace.c is built
+ * without it, and Lace's inline parts synchronise by fences, which it does not model. So the test
+ * marks the hand-offs it makes with a release and an acquire of its own: main to the session's
+ * worker and back (around RUN), every worker's history to every other (a TOGETHER task with a
+ * barrier in it, after init and before quit), the leaves of M7's tree, and the arena part's
+ * TOGETHER tasks. In real terms Lace orders all of these already.
+ */
+static _Atomic(uint64_t) handoff_word;
+
+static void
+handoff_give(void)
+{
+    atomic_fetch_add_explicit(&handoff_word, 1, memory_order_release);
+}
+
+static void
+handoff_take(void)
+{
+    (void)atomic_load_explicit(&handoff_word, memory_order_acquire);
+}
+
+#ifdef TEST_TSAN
+VOID_TASK_0(handoff_all_task)
+{
+    handoff_give();
+    lace_barrier();
+    handoff_take();
+}
+#endif
+
+/*
+ * Every worker's history to every other, as ThreadSanitizer sees it. From a Lace task. Only under
+ * ThreadSanitizer: a TOGETHER task waits for every worker, which on a loaded machine is slow at 8 workers,
+ * and other builds have nothing to show.
+ */
+static void
+handoff_all(void)
+{
+#ifdef TEST_TSAN
+    TOGETHER(handoff_all_task);
+#endif
+}
 
 /* --- M7, the arena: blocks whose bytes show that they were left alone ------ */
 
@@ -536,6 +597,7 @@ VOID_TASK_1(arena_line_task, size_t, bytes)
     memset(p, 0x5a, bytes);
     if (LACE_WORKER_ID < ARENA_MAX_WORKERS) arena_line_block[LACE_WORKER_ID] = (uintptr_t)p;
     glimdd_scratch_close(f);
+    handoff_give();
 }
 
 /*
@@ -558,6 +620,7 @@ arena_lines(void)
         glimdd_scratch_quit();
         test_assert(setenv("GLIMDD_SCRATCH_MAX", limit, 1) == 0);
         TOGETHER(arena_line_task, bytes);
+        handoff_take();
         test_assert(unsetenv("GLIMDD_SCRATCH_MAX") == 0);
 
         for (unsigned a = 0; a < n; a++) {
@@ -912,8 +975,10 @@ rank_ok(uint32_t rank, const glimdd_mat_t *M)
 
 /*
  * For runs by hand; the defaults are what ctest runs. GLIMDD_TEST_SEED and
- * GLIMDD_TEST_SCALE (a factor on the random modules) go deeper, and GLIMDD_TEST_PARTS
- * (say "m3w,m4") runs some of the parts, to see what each one catches by itself.
+ * GLIMDD_TEST_SCALE (a factor on the random modules) go deeper, GLIMDD_TEST_PARTS
+ * (say "m3w,m4"; also m5, m5stops, m5misuse, lcoset, m6, m7, m8) runs some of the parts, to see
+ * what each one catches by itself, and GLIMDD_TEST_WORKERS (1 to 8, by default 1) is the Lace
+ * workers of every session but M7's concurrency part, which has 8.
  */
 static uint64_t test_seed = UINT64_C(20261106);
 static uint32_t test_scale = 1;
@@ -3288,10 +3353,20 @@ typedef struct session session_t;
 struct session {
     uint32_t n, k, q;
     bool x, dual;           /* the group has X; dual storage is on (design 3.3) */
-    size_t body, stab;
+    bool counted;           /* the group's table with its collector's entries counted (gc_calls) */
+    unsigned workers;       /* Lace's */
+    uint32_t mode;          /* for fn */
+    size_t body, lim, stab;
     int (*fn)(const session_t *);
     uint64_t seed;
 };
+
+/*
+ * The Lace workers of a session, GLIMDD_TEST_WORKERS, 1 to 8 (by default 1). M7's concurrency part
+ * always runs on 8. A session's tables are at least 4096 buckets, the least size of design 0.3 up to 8
+ * workers.
+ */
+static unsigned test_workers = 1;
 
 static session_t
 session_of(uint32_t n, uint32_t k, uint32_t q, bool x, bool dual, int (*fn)(const session_t *))
@@ -3303,39 +3378,145 @@ session_of(uint32_t n, uint32_t k, uint32_t q, bool x, bool dual, int (*fn)(cons
     S.q = q;
     S.x = x;
     S.dual = dual;
+    S.workers = test_workers;
     S.body = (size_t)1 << 18;
+    S.lim = (size_t)1 << 14;
     S.stab = (size_t)1 << 14;
     S.fn = fn;
     S.seed = test_seed ^ ((uint64_t)n << 48 | (uint64_t)k << 40 | (uint64_t)q << 8 | (uint64_t)x << 1 | (uint64_t)dual);
     return S;
 }
 
+
+/*
+ * Sylvan's start and end, in Lace tasks, so that what Sylvan hands from main to a worker inside them
+ * (its RUN of a TOGETHER) happens on one worker and is no hand-off ThreadSanitizer cannot see.
+ */
+TASK_4(int, sylvan_start_task, size_t, weights, double, tol, int, backend, int, norm)
+{
+    handoff_take();
+    sylvan_set_sizes(1LL << 14, 1LL << 14, 1LL << 14, 1LL << 14);
+    sylvan_init_package();
+    qsylvan_init_simulator(weights, weights, tol, backend, norm);
+    handoff_all();
+    handoff_give();
+    return 0;
+}
+
+VOID_TASK_0(sylvan_stop_task)
+{
+    handoff_take();
+    handoff_all();
+    sylvan_quit();
+    handoff_give();
+}
+
+static void
+sylvan_start(size_t weights, double tol, int backend, int norm)
+{
+    handoff_give();
+    (void)RUN(sylvan_start_task, weights, tol, backend, norm);
+    handoff_take();
+}
+
+static void
+sylvan_stop(void)
+{
+    handoff_give();
+    RUN(sylvan_stop_task);
+    handoff_take();
+}
+
+/*
+ * The collector's eight entries, counted: a copy of the group's table whose gc_* entries count their
+ * calls and go on to the group's own, for the numbers of the gate's (e). The count of a mark entry is
+ * written by every marking worker; it is a test's.
+ */
+enum { GC_CLEAR, GC_MARK_LIM, GC_MARK_STAB, GC_SWEEP, GC_REMAP, GC_REHASH, GC_WANTED, GC_FLOORS, GC_ENTRIES };
+
+static const char *const gc_entry_name[GC_ENTRIES] = {
+    "gc_clear", "gc_mark_lim", "gc_mark_stab", "gc_sweep", "gc_remap_weights", "gc_rehash", "gc_wanted", "gc_floors",
+};
+
+static _Atomic(uint64_t) gc_calls[GC_ENTRIES];
+static limdd_group_t counted_group;
+static limdd_group_t counted_inner;
+
+static void counted_clear(void) { atomic_fetch_add_explicit(&gc_calls[GC_CLEAR], 1, memory_order_relaxed); counted_inner.gc_clear(); }
+static void counted_mark_lim(LIMDD_LIM l) { atomic_fetch_add_explicit(&gc_calls[GC_MARK_LIM], 1, memory_order_relaxed); counted_inner.gc_mark_lim(l); }
+static void counted_mark_stab(uint64_t s) { atomic_fetch_add_explicit(&gc_calls[GC_MARK_STAB], 1, memory_order_relaxed); counted_inner.gc_mark_stab(s); }
+static void counted_sweep(void) { atomic_fetch_add_explicit(&gc_calls[GC_SWEEP], 1, memory_order_relaxed); counted_inner.gc_sweep(); }
+static size_t counted_remap(void) { atomic_fetch_add_explicit(&gc_calls[GC_REMAP], 1, memory_order_relaxed); return counted_inner.gc_remap_weights(); }
+static void counted_rehash(void) { atomic_fetch_add_explicit(&gc_calls[GC_REHASH], 1, memory_order_relaxed); counted_inner.gc_rehash(); }
+static bool counted_wanted(void) { atomic_fetch_add_explicit(&gc_calls[GC_WANTED], 1, memory_order_relaxed); return counted_inner.gc_wanted(); }
+static void counted_floors(void) { atomic_fetch_add_explicit(&gc_calls[GC_FLOORS], 1, memory_order_relaxed); counted_inner.gc_floors(); }
+
+/* The table g with its collector's entries counted from 0; written before the session's init, which reads its spec. */
+static const limdd_group_t *
+counted_group_of(const limdd_group_t *g)
+{
+    counted_inner = *g;
+    counted_group = *g;
+    counted_group.gc_clear = counted_clear;
+    counted_group.gc_mark_lim = counted_mark_lim;
+    counted_group.gc_mark_stab = counted_mark_stab;
+    counted_group.gc_sweep = counted_sweep;
+    counted_group.gc_remap_weights = counted_remap;
+    counted_group.gc_rehash = counted_rehash;
+    counted_group.gc_wanted = counted_wanted;
+    counted_group.gc_floors = counted_floors;
+    for (int i = 0; i < GC_ENTRIES; i++) atomic_store_explicit(&gc_calls[i], 0, memory_order_relaxed);
+    return &counted_group;
+}
+
+static uint64_t
+gc_count(int entry)
+{
+    return atomic_load_explicit(&gc_calls[entry], memory_order_relaxed);
+}
+
+static void
+gc_counts_print(const char *what)
+{
+    printf("%s: the collector's entries called", what);
+    for (int i = 0; i < GC_ENTRIES; i++) printf("%s %s %" PRIu64, i == 0 ? "" : ",", gc_entry_name[i], gc_count(i));
+    printf("\n");
+}
+
 TASK_1(int, session_task, const session_t *, S)
 {
+    handoff_take();
     const limdd_group_spec_t spec = { .k = S->k, .q = S->q, .x = S->x };
-    limdd_nodes_init_with(glimdd_group(spec), S->n, (size_t)1 << 14, S->body, (size_t)1 << 14, S->stab);
+    const limdd_group_t *const g0 = glimdd_group(spec);
+    const limdd_group_t *const g = S->counted ? counted_group_of(g0) : g0;
+    limdd_nodes_init_with(g, S->n, (size_t)1 << 14, S->body, S->lim, S->stab);
+    test_assert(limdd_group == g);
     glimdd_set_dual_storage(S->dual);
+    handoff_all();
     const int rc = S->fn(S);
     test_assert(glimdd_scratch_depth() == 0);
+    handoff_all();
     limdd_nodes_quit();
+    handoff_all();
+    handoff_give();
     return rc;
 }
 
 /*
- * One session of a group on complex weights, from Lace's start to its stop; fn runs inside it, on one
- * worker. The weight table has room for the 2q powers of w_2q four times over.
+ * One session of a group on complex weights, from Lace's start to its stop; fn runs inside it, on the
+ * worker that runs the session's task. The weight table has room for the 2q powers of w_2q four times over.
  */
 static int
 session_run(const session_t *S)
 {
     size_t weights = (size_t)1 << 14;
     while (weights < 8 * (size_t)S->q) weights <<= 1;
-    lace_start(1, 0);
-    sylvan_set_sizes(1LL << 14, 1LL << 14, 1LL << 14, 1LL << 14);
-    sylvan_init_package();
-    qsylvan_init_simulator(weights, weights, -1.0, COMP_HASHMAP, NORM_LOW);
+    lace_start(S->workers, 0);
+    sylvan_start(weights, -1.0, COMP_HASHMAP, NORM_LOW);
+    handoff_give();
     const int rc = RUN(session_task, S);
-    sylvan_quit();
+    handoff_take();
+    sylvan_stop();
     lace_stop();
     return rc;
 }
@@ -3390,6 +3571,28 @@ count_is(const char *what, uint64_t sl, uint64_t sr, uint64_t bl, uint64_t br, u
         return false;
     }
     return true;
+}
+/*
+ * The body cells of the rows of R and of t fibres, by the test's own count: a row's body holds a cell per
+ * nonzero digit and no X cell, and a fibre's an X cell per nonzero word of its mask and a cell per nonzero
+ * digit (design 2.2, 3.1). Interning makes a lookup per cell (3.4) and loading a read per cell (D33), so
+ * these are exact counts: a read of a body cell past glimdd_cell_read would leave the count short. Only in
+ * the arguments of COUNT_IS, which a build with NDEBUG drops.
+ */
+static uint64_t
+own_cells(const glimdd_mat_t *R, uint32_t t, const glimdd_xel_t *fib)
+{
+    uint64_t n = 0;
+    for (uint32_t i = 0; i < R->nrows; i++) {
+        const glimdd_dig_t *r = glimdd_mat_row(R, i);
+        for (uint32_t j = 0; j + 1 < R->ncols; j++) n += r[j] != 0;
+    }
+    for (uint32_t i = 0; i < t; i++) {
+        for (uint32_t w = 0; w < LIMDD_PAULI_WORDS; w++) n += fib[i].x.w[w] != 0;
+        const uint32_t M = glimdd_level_M(fib[i].level);
+        for (uint32_t j = 0; j < M; j++) n += fib[i].d[j] != 0;
+    }
+    return n;
 }
 #define COUNT_OPEN() count_open()
 #define COUNT_IS(what, sl, sr, bl, br, ll) test_assert(count_is((what), (sl), (sr), (bl), (br), (ll)))
@@ -3694,28 +3897,33 @@ m5_store(const session_t *S, uint64_t *rng, uint32_t level, const glimdd_mat_t *
     const glimdd_mat_t *stored = dual ? &E : A;
     const uint32_t nstored = stored->nrows;
 
-    /* In, on the full layout: a lookup per list cell and one for the root, no read. */
+    /* In, on the full layout: a lookup per list cell and one for the root, one per body cell (3.4), no read. */
     const counts_t c0 = counts_now();
     COUNT_OPEN();
     const uint64_t h = glimdd_stab_intern(level, GLIMDD_CMAP_FULL, A, t, fib);
-    COUNT_IS("intern", trivial ? 0 : nstored + t + 1, 0, trivial ? 0 : COUNT_ANY, 0, 0);
+    COUNT_IS("intern", trivial ? 0 : nstored + t + 1, 0, own_cells(stored, t, fib), 0, 0);
     test_assert((h == GLIMDD_STAB_TRIVIAL) == trivial);
     if (trivial) test_assert(counts_same(c0, counts_now()));
     else test_assert(h >= 2 && h < llmsset_get_size(glimdd_session.stab));
     if (!trivial) {
         uint32_t tl = UINT32_MAX;
+        COUNT_OPEN();
         test_assert(glimdd_stab_is_dual(h) == dual && glimdd_stab_level(h) == level);
         test_assert(glimdd_stab_nrows(h) == nstored && glimdd_stab_nfib(h) == t);
-        test_assert(glimdd_stab_length(h, &tl) == own_length(q, A) && tl == t);
+        COUNT_IS("the root's readers", 0, 4, 0, 0, 0);
+        COUNT_OPEN();
+        const uint64_t length = glimdd_stab_length(h, &tl);
+        COUNT_IS("length", 0, 1 + nstored, 0, own_cells(stored, 0, NULL), 0);
+        test_assert(length == own_length(q, A) && tl == t);
     }
 
-    /* Out, raw and primal: a read of the root and of each list cell. */
+    /* Out, raw and primal: a read of the root and of each list cell, and of each body cell (D33). */
     glimdd_mat_t B = glimdd_mat_alloc(M1, M1);
     uint32_t tb = UINT32_MAX;
     glimdd_xel_t *fb = NULL;
     COUNT_OPEN();
     glimdd_stab_load(h, level, GLIMDD_CMAP_FULL, &B, &tb, &fb);
-    COUNT_IS("load", 0, trivial ? 0 : 1 + nstored + t, 0, COUNT_ANY, 0);
+    COUNT_IS("load", 0, trivial ? 0 : 1 + nstored + t, 0, own_cells(stored, t, fib), 0);
     if (!same_form(&B, stored)) {
         show_matrix("loaded", &B);
         show_matrix("stored", stored);
@@ -3723,7 +3931,9 @@ m5_store(const session_t *S, uint64_t *rng, uint32_t level, const glimdd_mat_t *
     }
     test_assert(tb == t && (t == 0) == (fb == NULL));
     for (uint32_t i = 0; i < t; i++) test_assert(xel_eq(&fb[i], &fib[i]));
+    COUNT_OPEN();
     glimdd_stab_load_primal(h, level, GLIMDD_CMAP_FULL, &B);
+    COUNT_IS("load_primal", 0, trivial ? 0 : 1 + nstored, 0, own_cells(stored, 0, NULL), 0);
     test_assert(same_form(&B, A));
 
     /* Again: the same handle, and no cell in any table. */
@@ -3767,7 +3977,9 @@ m5_store(const session_t *S, uint64_t *rng, uint32_t level, const glimdd_mat_t *
     glimdd_stab_load_primal(h, level, &smap, &Bs);
     test_assert(same_form(&Bs, &As));
     if (!dual) {
+        COUNT_OPEN();
         glimdd_stab_load(h, level, &smap, &Bs, &tb, &fb);
+        COUNT_IS("load on a map", 0, trivial ? 0 : 1 + nstored + t, 0, own_cells(stored, t, fib), 0);
         test_assert(same_form(&Bs, &As) && tb == t);
         for (uint32_t i = 0; i < t; i++) test_assert(xel_eq(&fb[i], &fib[i]));
     }
@@ -3903,7 +4115,9 @@ m5_relevel(const session_t *S, uint64_t *rng)
         test_assert(counts_same(c1, counts_now()));
         uint32_t t2;
         glimdd_xel_t *fb;
+        COUNT_OPEN();
         glimdd_stab_load(h2, to, GLIMDD_CMAP_FULL, &B, &t2, &fb);
+        COUNT_IS("load after relevel", 0, 1 + R.nl + R.t, 0, own_cells(&A2, t, fib2), 0);
         test_assert(same_form(&B, &A2) && t2 == t);
         for (uint32_t i = 0; i < t; i++) test_assert(xel_eq(&fb[i], &fib2[i]));
         COUNT_OPEN();
@@ -4337,13 +4551,12 @@ coset_store(const session_t *S, uint64_t *rng, const lgo_group_t *G, const lgo_s
     const uint64_t h = glimdd_stab_intern(level, GLIMDD_CMAP_FULL, &H, t, th);
     const bool dual = h != GLIMDD_STAB_TRIVIAL && glimdd_stab_is_dual(h);
     test_assert(dual == (!S->x && S->dual && 2 * own_length(q, &H) > (uint64_t)M1 * own_omega(q)));
-    if (dual) {
-        glimdd_mat_t E = glimdd_mat_alloc(M1, M1);
-        (void)glimdd_hdual(Z, &H, M1, &E);
-        if (rec_add(h, level, &E, 0, NULL, true)) return 1;
-    } else if (rec_add(h, level, &H, t, th, false)) {
-        return 1;
-    }
+    /* What the store holds: E for a dual, which has no fibres (no X). coset_min and contains read it once. */
+    glimdd_mat_t E = glimdd_mat_alloc(M1, M1);
+    if (dual) (void)glimdd_hdual(Z, &H, M1, &E);
+    const glimdd_mat_t *st = dual ? &E : &H;
+    test_assert(!dual || t == 0);
+    if (rec_add(h, level, st, t, th, dual)) return 1;
     uint32_t tl = UINT32_MAX;
     test_assert(glimdd_stab_length(h, &tl) == own_omega(ndiag) && tl == t);
     glimdd_mat_t B = glimdd_mat_alloc(M1, M1);
@@ -4361,7 +4574,10 @@ coset_store(const session_t *S, uint64_t *rng, const lgo_group_t *G, const lgo_s
     for (size_t i = 0; i < SS->n; i += step) {
         glimdd_xel_t e;
         if (coset_lib(G, &SS->el[i], level, q, &e)) return 1;
-        test_assert(glimdd_stab_contains(h, &e));
+        COUNT_OPEN();
+        const bool in = glimdd_stab_contains(h, &e);
+        COUNT_IS("contains", 0, h == GLIMDD_STAB_TRIVIAL ? 0 : 1 + st->nrows + t, 0, own_cells(st, t, th), 0);
+        test_assert(in);
         m5_seen.members++;
     }
     const uint32_t P2 = 2 * q, rounds = SS->n > 8192 ? 2 : 8;
@@ -4387,7 +4603,9 @@ coset_store(const session_t *S, uint64_t *rng, const lgo_group_t *G, const lgo_s
             if (lgo_cmp(G, &gs, &least) < 0) least = gs;
         }
         if (coset_lib(G, &least, level, q, &want)) return 1;
+        COUNT_OPEN();
         glimdd_coset_min(level, h, &e);
+        COUNT_IS("coset_min", 0, h == GLIMDD_STAB_TRIVIAL ? 0 : 1 + st->nrows + t, 0, own_cells(st, t, th), 0);
         if (!xel_eq(&e, &want)) {
             fprintf(stderr, "coset_min at level %u with %u fibres: p %u, x %" PRIx64 "; wanted p %u, x %" PRIx64 "\n", level, t, e.p,
                     e.x.w[0], want.p, want.x.w[0]);
@@ -4558,6 +4776,686 @@ lcoset_records(void)
     return 0;
 }
 
+/* --- M6 and M7: stores kept apart from the session's frames ---------------------------------------- */
+
+/* A store's data on the heap, so that no frame stays open across a collection or a tree of tasks. */
+typedef struct {
+    uint64_t h;
+    uint32_t level, M1, nrows, t;
+    glimdd_dig_t *rows;                 /* nrows x M1: the Howell form on the full layout */
+    uint32_t *fp;                       /* the t fibres' phases */
+    glimdd_xmask_t *fx;                 /* their X-parts */
+    glimdd_dig_t *fd;                   /* their digits, t x (M1 - 1) */
+} kept_t;
+
+static int
+kept_of(kept_t *K, uint32_t level, const glimdd_mat_t *A, uint32_t t, const glimdd_xel_t *fib)
+{
+    memset(K, 0, sizeof(*K));
+    K->level = level;
+    K->M1 = A->ncols;
+    K->nrows = A->nrows;
+    K->t = t;
+    K->rows = (glimdd_dig_t *)calloc((size_t)A->nrows * A->ncols + 1, sizeof(glimdd_dig_t));
+    K->fp = (uint32_t *)calloc((size_t)t + 1, sizeof(uint32_t));
+    K->fx = (glimdd_xmask_t *)calloc((size_t)t + 1, sizeof(glimdd_xmask_t));
+    K->fd = (glimdd_dig_t *)calloc((size_t)t * (A->ncols - 1) + 1, sizeof(glimdd_dig_t));
+    test_assert(K->rows != NULL && K->fp != NULL && K->fx != NULL && K->fd != NULL);
+    for (uint32_t i = 0; i < A->nrows; i++) memcpy(K->rows + (size_t)i * A->ncols, glimdd_mat_row(A, i), (size_t)A->ncols * sizeof(glimdd_dig_t));
+    for (uint32_t i = 0; i < t; i++) {
+        test_assert(fib[i].level == level);
+        K->fp[i] = fib[i].p;
+        K->fx[i] = fib[i].x;
+        memcpy(K->fd + (size_t)i * (A->ncols - 1), fib[i].d, (size_t)(A->ncols - 1) * sizeof(glimdd_dig_t));
+    }
+    return 0;
+}
+
+static void
+kept_free(kept_t *K)
+{
+    free(K->rows);
+    free(K->fp);
+    free(K->fx);
+    free(K->fd);
+    memset(K, 0, sizeof(*K));
+}
+
+/* The data again, in the innermost open frame: the form (cap = rows + ncols) and the fibres. */
+static void
+kept_load(const kept_t *K, glimdd_mat_t *A, glimdd_xel_t **fib)
+{
+    *A = glimdd_mat_alloc(K->nrows + K->M1, K->M1);
+    for (uint32_t i = 0; i < K->nrows; i++) memcpy(glimdd_mat_row(A, i), K->rows + (size_t)i * K->M1, (size_t)K->M1 * sizeof(glimdd_dig_t));
+    A->nrows = K->nrows;
+    glimdd_mat_find_pivots(A);
+    *fib = (glimdd_xel_t *)glimdd_scratch_alloc(((size_t)K->t + 1) * sizeof(glimdd_xel_t));
+    for (uint32_t i = 0; i < K->t; i++) {
+        (*fib)[i] = xel_alloc(K->level);
+        (*fib)[i].p = K->fp[i];
+        (*fib)[i].x = K->fx[i];
+        memcpy((*fib)[i].d, K->fd + (size_t)i * (K->M1 - 1), (size_t)(K->M1 - 1) * sizeof(glimdd_dig_t));
+    }
+}
+
+/* A random store at a level, interned: up to 4 rows and, with X, up to 3 fibres. */
+static int
+kept_random(const session_t *S, uint64_t *rng, uint32_t level, kept_t *K)
+{
+    const glimdd_frame_t f = glimdd_scratch_open();
+    const uint32_t M1 = glimdd_level_M(level) + 1, most = M1 < 4 ? M1 : 4;
+    glimdd_mat_t A = glimdd_mat_alloc(most + M1, M1);
+    rand_form(rng, 1 + (uint32_t)rnd_below(rng, most), M1 < 8 ? 2 : M1 / 3, &A);
+    glimdd_xel_t fib[8];
+    const uint32_t t = S->x && level < S->n ? rand_fibres(rng, S, level, &A, 1 + (uint32_t)rnd_below(rng, 3), fib) : 0;
+    if (kept_of(K, level, &A, t, fib)) return 1;
+    K->h = glimdd_stab_intern(level, GLIMDD_CMAP_FULL, &A, t, fib);
+    FRAME_CLOSE(f);
+    return 0;
+}
+
+/* The store of K loads as K holds it, and interning it again gives K's handle. */
+static int
+kept_same(const kept_t *K, uint64_t h)
+{
+    const glimdd_frame_t f = glimdd_scratch_open();
+    glimdd_mat_t A, B = glimdd_mat_alloc(K->M1, K->M1);
+    glimdd_xel_t *fib, *fb = NULL;
+    kept_load(K, &A, &fib);
+    uint32_t t = 0;
+    if (glimdd_stab_is_dual(h)) glimdd_stab_load_primal(h, K->level, GLIMDD_CMAP_FULL, &B);
+    else glimdd_stab_load(h, K->level, GLIMDD_CMAP_FULL, &B, &t, &fb);
+    test_assert(same_form(&A, &B) && t == K->t);
+    for (uint32_t i = 0; i < t; i++) test_assert(xel_eq(&fb[i], &fib[i]));
+    test_assert(glimdd_stab_intern(K->level, GLIMDD_CMAP_FULL, &A, K->t, fib) == K->h);
+    FRAME_CLOSE(f);
+    return 0;
+}
+
+/* The stab cells and body cells reached from a handle, into maps over the two tables. */
+static void
+reach_store(uint64_t h, uint8_t *ws, uint8_t *wb)
+{
+    if (h <= GLIMDD_STAB_TRIVIAL) return;
+    uint64_t w0, w1;
+    glimdd_stab_cell(h, &w0, &w1);
+    ws[h] = 1;
+    const uint64_t head[2] = { w0 & GLIMDD_INDEX_MASK, w1 & GLIMDD_INDEX_MASK };
+    for (int l = 0; l < 2; l++) {
+        for (uint64_t i = head[l]; i != 0;) {
+            uint64_t a, b;
+            glimdd_stab_cell(i, &a, &b);
+            ws[i] = 1;
+            for (uint64_t c = a & GLIMDD_INDEX_MASK; c != 0;) {
+                uint64_t c0, c1;
+                wb[c] = 1;
+                glimdd_body_cell(c, &c0, &c1);
+                c = c1 & GLIMDD_INDEX_MASK;
+            }
+            i = b;
+        }
+    }
+}
+
+static void
+reach_label(LIMDD_LIM l, uint8_t *wb)
+{
+    for (uint64_t c = glimdd_lim_body(l); c != 0;) {
+        uint64_t c0, c1;
+        wb[c] = 1;
+        glimdd_body_cell(c, &c0, &c1);
+        c = c1 & GLIMDD_INDEX_MASK;
+    }
+}
+
+/* The trigger of design 4.3, written out from M1's rule (qsylvan_limdd_gc.h). */
+static bool
+own_wants(size_t count, size_t size, uint64_t floor)
+{
+    return count > size - size / 4 && count > floor + (size - floor) / 4;
+}
+
+/* --- M6: a collection with stabiliser handles on nodes ----------------------------------------- */
+
+/*
+ * Design 5.3 M6. Two trees of 15 glimdd nodes (limdd_makenode with glimdd labels, every low label IDENTITY
+ * [P18]), each node holding a store through limdd_node_set_stab_raw [P12]; the edge into the first tree's
+ * root is protected, the second tree is not. The collection marks the first tree in parallel tasks on the
+ * session's workers. Then: each kept store loads unchanged, fibres and their X cells included, and interning
+ * it again gives the same handle and makes no cell; the kept cells, by table counts and cell by cell, are
+ * those reached from the kept handles and the protected labels, and the lost stores' cells are swept, X cells
+ * included, unless a kept store or label holds them; node_stab of the lost nodes is purged and of the kept
+ * ones is their handle. Shared on purpose: a kept store relevelled onto a lost node (its root goes, its lists
+ * stay), a lost store relevelled onto a kept node (the other way round), and a kept label on the body of a
+ * lost store's first row. The floors after it are what it left.
+ */
+#define M6_NODES 15
+
+static LIMDD m6_root_edge;
+
+typedef struct {
+    LIMDD_TARG node[M6_NODES];
+    LIMDD_LIM label[M6_NODES];          /* the high edge's label of each node */
+    kept_t store[M6_NODES];
+    uint64_t handle[M6_NODES];          /* node_stab: the store's handle, or a relevel of another */
+} m6_tree_t;
+
+/*
+ * The label of an edge, the index-th of the session's (below 32): a digit on column index of level 0, and
+ * so no other label's; maybe a second on a column past 31; a random X-part.
+ */
+static LIMDD_LIM
+m6_label(const session_t *S, uint64_t *rng, uint32_t index)
+{
+    glimdd_xmask_t x;
+    memset(&x, 0, sizeof(x));
+    if (S->x) glimdd_xmask_flip(&x, (uint32_t)rnd_below(rng, S->n));
+    const uint32_t M = glimdd_level_M(0);
+    uint64_t key[2];
+    glimdd_dig_t dig[2];
+    glimdd_set_t a, b;
+    glimdd_col_set(0, index, &a);
+    glimdd_col_set(0, 32 + (uint32_t)rnd_below(rng, M - 32), &b);
+    key[0] = glimdd_set_skey(&a);
+    key[1] = glimdd_set_skey(&b);
+    dig[0] = (glimdd_dig_t)(1 + rnd_below(rng, S->q - 1));
+    dig[1] = (glimdd_dig_t)(1 + rnd_below(rng, S->q - 1));
+    return glimdd_lim_make(&x, 1 + (uint32_t)rnd_below(rng, 2), key, dig, EVBDD_ONE);
+}
+
+/* Leaves at var n - 1 (0 to 7), then n - 2 (8 to 11), n - 3 (12, 13) and the root at n - 4 (14). */
+static int
+m6_tree(const session_t *S, uint64_t *rng, m6_tree_t *T, uint32_t first_label)
+{
+    const LIMDD one = limdd_bundle(LIMDD_LIM_IDENTITY, LIMDD_TERMINAL);
+    for (uint32_t i = 0; i < M6_NODES; i++) {
+        T->label[i] = m6_label(S, rng, first_label + i);
+        /* Store 0 at level 1, where it is primal, for the relevels to level 0. */
+        const uint32_t level = i == 0 ? 1 : 1 + (uint32_t)rnd_below(rng, S->n - 1);
+        if (kept_random(S, rng, level, &T->store[i])) return 1;
+        T->handle[i] = T->store[i].h;
+        if (i < 8) {
+            T->node[i] = limdd_makenode(S->n - 1, one, limdd_bundle(T->label[i], LIMDD_TERMINAL));
+        } else {
+            const uint32_t lo = i < 12 ? 2 * (i - 8) : i < 14 ? 8 + 2 * (i - 12) : 12;
+            const uint32_t var = i < 12 ? S->n - 2 : i < 14 ? S->n - 3 : S->n - 4;
+            T->node[i] = limdd_makenode(var, limdd_bundle(LIMDD_LIM_IDENTITY, T->node[lo]),
+                                        limdd_bundle(T->label[i], T->node[lo + 1]));
+        }
+    }
+    return 0;
+}
+
+static int
+m6_session(const session_t *S)
+{
+    LACE_VARS;
+    const limdd_group_t *const g = limdd_group;
+    test_assert(g == &counted_group && S->n >= 6);
+    uint64_t rng = S->seed;
+    m6_tree_t *keep = (m6_tree_t *)calloc(1, sizeof(m6_tree_t)), *lose = (m6_tree_t *)calloc(1, sizeof(m6_tree_t));
+    test_assert(keep != NULL && lose != NULL);
+    if (m6_tree(S, &rng, keep, 0) || m6_tree(S, &rng, lose, M6_NODES)) return 1;
+    const LIMDD_LIM top = m6_label(S, &rng, 2 * M6_NODES);
+
+    /* The relevels both ways, of primal stores at level 1 to level 0. */
+    test_assert(!glimdd_stab_is_dual(keep->store[0].h) && !glimdd_stab_is_dual(lose->store[0].h));
+    test_assert(keep->store[0].level == 1 && lose->store[0].level == 1);
+    lose->handle[1] = glimdd_stab_relevel(keep->store[0].h, 0);
+    keep->handle[1] = glimdd_stab_relevel(lose->store[0].h, 0);
+    test_assert(lose->handle[1] != keep->store[0].h && keep->handle[1] != lose->store[0].h);
+
+    /* Lost store 2 is one row with a digit, at level 1, and a kept label sits on that row's body. */
+    kept_free(&lose->store[2]);
+    {
+        const glimdd_frame_t f = glimdd_scratch_open();
+        const uint32_t M1 = glimdd_level_M(1) + 1;
+        glimdd_mat_t A = glimdd_mat_alloc(1 + M1, M1);
+        glimdd_mat_row(&A, 0)[0] = 1;
+        glimdd_mat_row(&A, 0)[M1 / 2] = (glimdd_dig_t)(S->q - 1);
+        glimdd_mat_row(&A, 0)[M1 - 1] = 1;
+        A.nrows = 1;
+        (void)glimdd_howell(&glimdd_session.Z, &A);
+        test_assert(A.nrows == 1);
+        if (kept_of(&lose->store[2], 1, &A, 0, NULL)) return 1;
+        lose->store[2].h = lose->handle[2] = glimdd_stab_intern(1, GLIMDD_CMAP_FULL, &A, 0, NULL);
+        test_assert(!glimdd_stab_is_dual(lose->handle[2]));
+        FRAME_CLOSE(f);
+    }
+    LIMDD_LIM row_label = 0;
+    {
+        const glimdd_frame_t f = glimdd_scratch_open();
+        glimdd_xel_t e = xel_alloc(lose->store[2].level);
+        xel_row_elem(&glimdd_session.Z, lose->store[2].rows, &e);
+        const uint64_t word = xel_to_body(&e, GLIMDD_WORD_ROW);
+        glimdd_xmask_t x0;
+        memset(&x0, 0, sizeof(x0));
+        glimdd_sparse_t D;
+        glimdd_body_decode_all(glimdd_rowword_body(word), &D);
+        row_label = glimdd_lim_make(&x0, D.n, D.key, D.dig, EVBDD_ONE);
+        test_assert(glimdd_lim_body(row_label) == glimdd_rowword_body(word));
+        FRAME_CLOSE(f);
+    }
+    /* That label on a kept edge: a node of its own under the root's low child, at var n - 5. */
+    const LIMDD_TARG extra = limdd_makenode(S->n - 5, limdd_bundle(LIMDD_LIM_IDENTITY, keep->node[M6_NODES - 1]),
+                                            limdd_bundle(row_label, LIMDD_TERMINAL));
+    m6_root_edge = limdd_bundle(top, extra);
+
+    for (uint32_t i = 0; i < M6_NODES; i++) {
+        limdd_node_set_stab_raw(keep->node[i], keep->handle[i]);
+        limdd_node_set_stab_raw(lose->node[i], lose->handle[i]);
+    }
+
+    /* What must stay: the cells reached from the kept handles and the labels of the protected tree's edges. */
+    const size_t ssize = llmsset_get_size(glimdd_session.stab), bsize = llmsset_get_size(glimdd_session.body);
+    uint8_t *ws = (uint8_t *)calloc(ssize, 1), *wb = (uint8_t *)calloc(bsize, 1);
+    uint8_t *ls = (uint8_t *)calloc(ssize, 1), *lb = (uint8_t *)calloc(bsize, 1);
+    test_assert(ws != NULL && wb != NULL && ls != NULL && lb != NULL);
+    for (uint32_t i = 0; i < M6_NODES; i++) {
+        reach_store(keep->handle[i], ws, wb);
+        reach_label(keep->label[i], wb);
+        reach_store(lose->handle[i], ls, lb);
+        reach_label(lose->label[i], lb);
+    }
+    reach_label(top, wb);
+    reach_label(row_label, wb);
+    size_t ns = 0, nb = 0, gone_s = 0, gone_b = 0, gone_x = 0;
+    for (size_t i = 2; i < ssize; i++) {
+        ns += ws[i];
+        gone_s += ls[i] && !ws[i];
+    }
+    for (size_t i = 2; i < bsize; i++) {
+        nb += wb[i];
+        if (lb[i] && !wb[i]) {
+            uint64_t w0, w1;
+            glimdd_body_cell(i, &w0, &w1);
+            gone_b++;
+            gone_x += (w1 >> 63) != 0;
+        }
+    }
+    /* The relevelled lists stay through their kept owner; the kept label holds the lost row's body. */
+    test_assert(ws[lose->store[0].h] == 0 && ws[keep->store[0].h] == 1);
+    test_assert(glimdd_lim_body(row_label) != 0 && wb[glimdd_lim_body(row_label)] && lb[glimdd_lim_body(row_label)]);
+    /* The labels on the kept edges: 15 high labels, the root edge's and the extra node's, all distinct. */
+    LIMDD_LIM labels[M6_NODES + 2];
+    for (uint32_t i = 0; i < M6_NODES; i++) labels[i] = keep->label[i];
+    labels[M6_NODES] = top;
+    labels[M6_NODES + 1] = row_label;
+    for (uint32_t i = 0; i < M6_NODES + 2; i++)
+        for (uint32_t j = 0; j < i; j++) test_assert(labels[i] != labels[j]);
+
+    limdd_protect(&m6_root_edge);
+    uint64_t before[GC_ENTRIES];
+    for (int e = 0; e < GC_ENTRIES; e++) before[e] = gc_count(e);
+    handoff_all();
+    CALL(limdd_gc);
+    handoff_all();
+
+    /* One collection, which marked 16 nodes' edges (2 each and the root's) and 15 stores, and IDENTITY and ZERO. */
+    test_assert(gc_count(GC_CLEAR) - before[GC_CLEAR] == 1 && gc_count(GC_SWEEP) - before[GC_SWEEP] == 1);
+    test_assert(gc_count(GC_REHASH) - before[GC_REHASH] == 1 && gc_count(GC_FLOORS) - before[GC_FLOORS] == 1);
+    test_assert(gc_count(GC_MARK_STAB) - before[GC_MARK_STAB] == M6_NODES);
+    test_assert(gc_count(GC_MARK_LIM) - before[GC_MARK_LIM] == 2 + 1 + 2 * (M6_NODES + 1));
+    test_assert(gc_count(GC_REMAP) == before[GC_REMAP]);
+
+    /* Kept and swept, by table counts and cell by cell. */
+    const counts_t c = counts_now();
+    if (c.stab != ns || c.body != nb || c.lim != 2 + M6_NODES + 2) {
+        fprintf(stderr, "M6: the tables hold %zu stab cells, %zu body cells and %zu LIM buckets, where %zu, %zu and %u are due\n",
+                c.stab, c.body, c.lim, ns, nb, 2 + M6_NODES + 2);
+        return 1;
+    }
+    for (size_t i = 2; i < ssize; i++) {
+        if (ws[i]) test_assert(llmsset_is_marked(glimdd_session.stab, i));
+        if (ls[i] && !ws[i]) test_assert(!llmsset_is_marked(glimdd_session.stab, i));
+    }
+    for (size_t i = 2; i < bsize; i++) {
+        if (wb[i]) test_assert(llmsset_is_marked(glimdd_session.body, i));
+        if (lb[i] && !wb[i]) test_assert(!llmsset_is_marked(glimdd_session.body, i));
+    }
+    uint64_t f[3];
+    glimdd_gc_floor_values(&f[0], &f[1], &f[2]);
+    test_assert(f[0] == c.body && f[1] == c.lim && f[2] == c.stab);
+
+    /* node_stab: the kept nodes' handles, and 0 for the lost ones. */
+    for (uint32_t i = 0; i < M6_NODES; i++) {
+        test_assert(limdd_node_stab_raw(keep->node[i]) == keep->handle[i]);
+        test_assert(limdd_node_stab_raw(lose->node[i]) == 0);
+    }
+    /* The kept stores load unchanged and intern to themselves, with no cell made. */
+    for (uint32_t i = 0; i < M6_NODES; i++) {
+        if (i != 1 && kept_same(&keep->store[i], keep->handle[i])) return 1;
+    }
+    test_assert(counts_same(c, counts_now()));
+    /* The lost stores' content interns again, to stores that load as they were. */
+    for (uint32_t i = 0; i < M6_NODES; i++) {
+        kept_t *K = &lose->store[i];
+        const glimdd_frame_t fr = glimdd_scratch_open();
+        glimdd_mat_t A;
+        glimdd_xel_t *fib;
+        kept_load(K, &A, &fib);
+        K->h = glimdd_stab_intern(K->level, GLIMDD_CMAP_FULL, &A, K->t, fib);
+        FRAME_CLOSE(fr);
+        if (kept_same(K, K->h)) return 1;
+        /* In buckets that are in use: the rehash left no entry that leads to a swept one. */
+        memset(ls, 0, ssize);
+        memset(lb, 0, bsize);
+        reach_store(K->h, ls, lb);
+        for (size_t j = 2; j < ssize; j++) test_assert(!ls[j] || llmsset_is_marked(glimdd_session.stab, j));
+        for (size_t j = 2; j < bsize; j++) test_assert(!lb[j] || llmsset_is_marked(glimdd_session.body, j));
+    }
+    /* Lost store 0 again: its relevel is the kept node's handle, whose lists stayed. */
+    test_assert(glimdd_stab_relevel(lose->store[0].h, 0) == keep->handle[1]);
+
+    limdd_unprotect(&m6_root_edge);
+    printf("M6 n = %u, k = %u, q = %u, %s%s: a collection kept the 15 stores of a protected tree, %zu stab cells and %zu body cells, and "
+           "swept those of a tree of 15 more, %zu stab cells and %zu body cells (%zu X cells); node_stab purged\n",
+           S->n, S->k, S->q, S->x ? "X" : "no X", S->dual ? ", dual storage on" : "", ns, nb, gone_s, gone_b, gone_x);
+    gc_counts_print("M6");
+    for (uint32_t i = 0; i < M6_NODES; i++) {
+        kept_free(&keep->store[i]);
+        kept_free(&lose->store[i]);
+    }
+    free(keep);
+    free(lose);
+    free(ws);
+    free(wb);
+    free(ls);
+    free(lb);
+    return 0;
+}
+
+/*
+ * gc_wanted and the stab table: stores of one row each, one at a time, until the table wants a
+ * collection, with gc_wanted against the trigger at every step; then a collection that keeps none.
+ */
+static int
+m6_wanted_session(const session_t *S)
+{
+    LACE_VARS;
+    const limdd_group_t *const g = limdd_group;
+    const glimdd_zn_t *Z = &glimdd_session.Z;
+    const uint32_t M = glimdd_level_M(0), M1 = M + 1;
+    const size_t size[3] = { llmsset_get_size(glimdd_session.body), llmsset_get_size(glimdd_session.lim),
+                             llmsset_get_size(glimdd_session.stab) };
+    uint32_t made = 0;
+    bool want = false;
+    while (!want) {
+        test_assert(made < M * S->q);
+        const glimdd_frame_t f = glimdd_scratch_open();
+        glimdd_mat_t A = glimdd_mat_alloc(1 + M1, M1);
+        glimdd_mat_row(&A, 0)[made % M] = 1;
+        glimdd_mat_row(&A, 0)[M] = (glimdd_dig_t)(made / M);
+        A.nrows = 1;
+        (void)glimdd_howell(Z, &A);
+        const uint64_t h = glimdd_stab_intern(0, GLIMDD_CMAP_FULL, &A, 0, NULL);
+        FRAME_CLOSE(f);
+        test_assert(h >= 2);
+        made++;
+        const counts_t c = counts_now();
+        want = own_wants(c.body, size[0], 0) || own_wants(c.lim, size[1], 0) || own_wants(c.stab, size[2], 0);
+        test_assert(!own_wants(c.body, size[0], 0) && !own_wants(c.lim, size[1], 0));
+        if (g->gc_wanted() != want) {
+            fprintf(stderr, "M6: gc_wanted says %d at %zu stab cells of %zu\n", !want, c.stab, size[2]);
+            return 1;
+        }
+    }
+    uint64_t f[3];
+    glimdd_gc_floor_values(&f[0], &f[1], &f[2]);
+    test_assert(f[0] == 0 && f[1] == 0 && f[2] == 0);
+    const counts_t full = counts_now();
+    handoff_all();
+    CALL(limdd_gc);
+    handoff_all();
+    const counts_t c = counts_now();
+    test_assert(c.stab == 0 && c.body == 0 && c.lim == 2);
+    glimdd_gc_floor_values(&f[0], &f[1], &f[2]);
+    test_assert(f[0] == 0 && f[1] == 2 && f[2] == 0);
+    test_assert(!g->gc_wanted());
+    printf("M6 gc_wanted, the stab table: the trigger at each of %u stores, until %zu of %zu cells; a collection kept none\n", made,
+           full.stab, size[2]);
+    return 0;
+}
+
+static int
+m6_collection(void)
+{
+    static const struct { uint32_t n, k, q; bool x, dual; } groups[] = {
+        { 0, 0, 2, true, false },               /* n: the width's widest, 64 or 66 */
+        { 8, 1, 4, true, false },
+        { 8, 1, 6, false, true },
+    };
+    for (size_t i = 0; i < sizeof(groups) / sizeof(groups[0]); i++) {
+        session_t S = session_of(groups[i].n == 0 ? TEST_WIDE_N : groups[i].n, groups[i].k, groups[i].q, groups[i].x, groups[i].dual,
+                                 m6_session);
+        S.counted = true;
+        if (session_run(&S)) return 1;
+    }
+    session_t S = session_of(64, 1, 3, false, false, m6_wanted_session);
+    S.counted = true;
+    S.stab = 4096;
+    if (session_run(&S)) return 1;
+    gc_counts_print("M6 gc_wanted");
+    return 0;
+}
+
+/* --- M7: the same modules on 8 workers at once ---------------------------------------------------- */
+
+/*
+ * Design 5.3 M7, its concurrency part. 8 workers intern the same random stores at once, in a tree of
+ * tasks, each in frames of its own: the even leaves from the Howell form, the odd ones from another
+ * generating set of the module, whose form each computes itself; each leaf also relevels a store and loads
+ * it back. Every leaf must get the same handles; the session's worker then does all of it again, which must
+ * find every handle and make no cell; and the tables must hold what one worker makes of the same list in
+ * a session of its own.
+ */
+#define M7_STORES 1000
+#define M7_LEAVES 8
+#define M7_HEIGHT 3
+
+typedef struct {
+    kept_t K;                           /* the form and the fibres */
+    glimdd_dig_t *gens;                 /* another generating set, ngens x M1 */
+    uint32_t ngens, to;                 /* and a level to relevel to */
+} m7_spec_t;
+
+static struct {
+    m7_spec_t *spec;
+    uint64_t *out;                      /* M7_LEAVES rows of 2 M7_STORES */
+    _Atomic(uint32_t) started, finished, overlap;
+    _Atomic(uint64_t) go;
+    _Atomic(uint32_t) done[M7_LEAVES];
+} m7;
+
+static size_t m7_tables[2][2];
+
+static double
+m7_now(void)
+{
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+}
+
+/* Every store of the list into out, from start on, around: its handle and its relevel's. */
+static int
+m7_compute(uint64_t *out, uint32_t start, bool from_gens)
+{
+    const glimdd_zn_t *Z = &glimdd_session.Z;
+    for (uint32_t s = 0; s < M7_STORES; s++) {
+        const uint32_t i = (start + s) % M7_STORES;
+        const m7_spec_t *P = &m7.spec[i];
+        const kept_t *K = &P->K;
+        const glimdd_frame_t f = glimdd_scratch_open();
+        glimdd_mat_t A;
+        glimdd_xel_t *fib;
+        kept_load(K, &A, &fib);
+        if (from_gens) {
+            glimdd_mat_t G = glimdd_mat_alloc(P->ngens + K->M1, K->M1);
+            for (uint32_t r = 0; r < P->ngens; r++)
+                memcpy(glimdd_mat_row(&G, r), P->gens + (size_t)r * K->M1, (size_t)K->M1 * sizeof(glimdd_dig_t));
+            G.nrows = P->ngens;
+            (void)glimdd_howell(Z, &G);
+            test_assert(same_form(&G, &A));
+            A = G;
+        }
+        const uint64_t h = glimdd_stab_intern(K->level, GLIMDD_CMAP_FULL, &A, K->t, fib);
+        out[2 * (size_t)i] = h;
+        out[2 * (size_t)i + 1] = h > GLIMDD_STAB_TRIVIAL && !glimdd_stab_is_dual(h) ? glimdd_stab_relevel(h, P->to) : 0;
+        /* It loads back as it went in, at both levels. */
+        glimdd_mat_t B = glimdd_mat_alloc(K->M1, K->M1);
+        uint32_t t;
+        glimdd_xel_t *fb;
+        glimdd_stab_load_primal(h, K->level, GLIMDD_CMAP_FULL, &B);
+        test_assert(same_form(&B, &A));
+        if (out[2 * (size_t)i + 1] != 0) {
+            const uint32_t N1 = glimdd_level_M(P->to) + 1;
+            glimdd_mat_t C = glimdd_mat_alloc(N1, N1);
+            glimdd_stab_load(out[2 * (size_t)i + 1], P->to, GLIMDD_CMAP_FULL, &C, &t, &fb);
+            test_assert(C.nrows == A.nrows && t == K->t);
+        }
+        FRAME_CLOSE(f);
+    }
+    return 0;
+}
+
+static int
+m7_leaf(uint32_t leaf)
+{
+    (void)atomic_load_explicit(&m7.go, memory_order_acquire);
+    test_assert(glimdd_scratch_depth() == 0);
+    atomic_fetch_add_explicit(&m7.started, 1, memory_order_relaxed);
+    const double t0 = m7_now();
+    while (atomic_load_explicit(&m7.started, memory_order_relaxed) < M7_LEAVES && m7_now() - t0 < 5.0) {
+    }
+    const uint32_t running = atomic_load_explicit(&m7.started, memory_order_relaxed) - atomic_load_explicit(&m7.finished, memory_order_relaxed);
+    uint32_t seen = atomic_load_explicit(&m7.overlap, memory_order_relaxed);
+    while (running > seen &&
+           !atomic_compare_exchange_weak_explicit(&m7.overlap, &seen, running, memory_order_relaxed, memory_order_relaxed)) {
+    }
+    const int rc = m7_compute(m7.out + (size_t)leaf * 2 * M7_STORES, leaf * (M7_STORES / M7_LEAVES), leaf % 2 == 1);
+    test_assert(glimdd_scratch_depth() == 0);
+    atomic_fetch_add_explicit(&m7.finished, 1, memory_order_relaxed);
+    atomic_store_explicit(&m7.done[leaf], 1, memory_order_release);
+    return rc;
+}
+
+TASK_2(int, m7_tree, uint32_t, height, uint32_t, leaf)
+{
+    if (height == 0) return m7_leaf(leaf);
+    SPAWN(m7_tree, height - 1, 2 * leaf + 1);
+    const int here = CALL(m7_tree, height - 1, 2 * leaf);
+    const int there = SYNC(m7_tree);
+    return here | there;
+}
+
+static int
+m7_session(const session_t *S)
+{
+    LACE_VARS;
+    uint64_t rng = S->seed;
+    m7.spec = (m7_spec_t *)calloc(M7_STORES, sizeof(m7_spec_t));
+    test_assert(m7.spec != NULL);
+    for (uint32_t i = 0; i < M7_STORES; i++) {
+        m7_spec_t *P = &m7.spec[i];
+        const glimdd_frame_t f = glimdd_scratch_open();
+        const uint32_t level = (uint32_t)rnd_below(&rng, S->n), M1 = glimdd_level_M(level) + 1, most = M1 < 5 ? M1 : 5;
+        glimdd_mat_t A = glimdd_mat_alloc(most + M1, M1);
+        rand_form(&rng, (uint32_t)rnd_below(&rng, most + 1), M1 < 8 ? 2 : M1 / 3, &A);
+        glimdd_xel_t fib[8];
+        const uint32_t t = S->x ? rand_fibres(&rng, S, level, &A, (uint32_t)rnd_below(&rng, 4), fib) : 0;
+        if (kept_of(&P->K, level, &A, t, fib)) return 1;
+        glimdd_mat_t G = glimdd_mat_alloc(A.nrows + 3 + M1, M1);
+        other_gens(&rng, &A, &G);
+        P->ngens = G.nrows;
+        P->gens = (glimdd_dig_t *)calloc((size_t)G.nrows * M1 + 1, sizeof(glimdd_dig_t));
+        test_assert(P->gens != NULL);
+        for (uint32_t r = 0; r < G.nrows; r++) memcpy(P->gens + (size_t)r * M1, glimdd_mat_row(&G, r), (size_t)M1 * sizeof(glimdd_dig_t));
+        P->to = (uint32_t)rnd_below(&rng, level + 1);
+        FRAME_CLOSE(f);
+    }
+    const size_t row = 2 * (size_t)M7_STORES;
+    counts_t c;
+    if (S->mode == 0) {
+        test_assert(lace_workers() == M7_LEAVES);
+        m7.out = (uint64_t *)calloc(M7_LEAVES * row, sizeof(uint64_t));
+        test_assert(m7.out != NULL);
+        atomic_store(&m7.started, 0);
+        atomic_store(&m7.finished, 0);
+        atomic_store(&m7.overlap, 0);
+        for (uint32_t leaf = 0; leaf < M7_LEAVES; leaf++) atomic_store(&m7.done[leaf], 0);
+        atomic_fetch_add_explicit(&m7.go, 1, memory_order_release);
+        const int bad = CALL(m7_tree, M7_HEIGHT, 0);
+        for (uint32_t leaf = 0; leaf < M7_LEAVES; leaf++) test_assert(atomic_load_explicit(&m7.done[leaf], memory_order_acquire) == 1);
+        test_assert(bad == 0);
+        for (uint32_t leaf = 1; leaf < M7_LEAVES; leaf++) {
+            for (size_t e = 0; e < row; e++) {
+                if (m7.out[leaf * row + e] != m7.out[e]) {
+                    fprintf(stderr, "M7: leaf %u has %" PRIu64 " where leaf 0 has %" PRIu64 ", store %zu, %s\n", leaf, m7.out[leaf * row + e],
+                            m7.out[e], e / 2, e % 2 == 0 ? "its handle" : "its relevel");
+                    return 1;
+                }
+            }
+        }
+        test_assert(atomic_load(&m7.overlap) >= 2);
+        c = counts_now();
+        uint64_t *again = (uint64_t *)calloc(row, sizeof(uint64_t));
+        test_assert(again != NULL);
+        if (m7_compute(again, 0, false)) return 1;
+        test_assert(memcmp(again, m7.out, row * sizeof(uint64_t)) == 0);
+        test_assert(counts_same(c, counts_now()));
+        free(again);
+        free(m7.out);
+        m7.out = NULL;
+    } else {
+        uint64_t *once = (uint64_t *)calloc(row, sizeof(uint64_t));
+        test_assert(once != NULL);
+        if (m7_compute(once, 0, true)) return 1;
+        free(once);
+        c = counts_now();
+    }
+    m7_tables[S->mode][0] = c.stab;
+    m7_tables[S->mode][1] = c.body;
+    for (uint32_t i = 0; i < M7_STORES; i++) {
+        kept_free(&m7.spec[i].K);
+        free(m7.spec[i].gens);
+    }
+    free(m7.spec);
+    m7.spec = NULL;
+    return 0;
+}
+
+static int
+m7_concurrency(void)
+{
+    static const struct { uint32_t n, k, q; bool x, dual; } groups[] = {
+        { 0, 0, 2, true, false },               /* n: the width's widest, 64 or 66 */
+        { 8, 1, 4, true, false },
+        { 8, 1, 6, false, true },
+    };
+    for (size_t g = 0; g < sizeof(groups) / sizeof(groups[0]); g++) {
+        const uint32_t n = groups[g].n == 0 ? TEST_WIDE_N : groups[g].n;
+        for (uint32_t mode = 0; mode < 2; mode++) {
+            session_t S = session_of(n, groups[g].k, groups[g].q, groups[g].x, groups[g].dual, m7_session);
+            S.workers = mode == 0 ? M7_LEAVES : 1;
+            S.mode = mode;
+            S.seed = test_seed ^ (UINT64_C(0x6d37) << 32 | g);
+            if (session_run(&S)) return 1;
+        }
+        if (m7_tables[0][0] != m7_tables[1][0] || m7_tables[0][1] != m7_tables[1][1]) {
+            fprintf(stderr, "M7: on 8 workers %zu stab cells and %zu body cells, on 1 worker %zu and %zu\n", m7_tables[0][0], m7_tables[0][1],
+                    m7_tables[1][0], m7_tables[1][1]);
+            return 1;
+        }
+        printf("M7 n = %u, k = %u, q = %u, %s%s: %u stores on %u workers at once, from forms and from other generators, each "
+               "relevelled and loaded: equal handles in every leaf and again on one, and as many cells as on one worker alone: "
+               "%zu stab cells, %zu body cells\n",
+               n, groups[g].k, groups[g].q, groups[g].x ? "X" : "no X", groups[g].dual ? ", dual storage on" : "", M7_STORES, M7_LEAVES,
+               m7_tables[0][0], m7_tables[0][1]);
+    }
+    return 0;
+}
+
 /* --- M8: a full stab table -------------------------------------------------------------------- */
 
 /* How far a fill got and in which phase, in memory shared with the parent, which reads it when the child has stopped. */
@@ -4627,6 +5525,122 @@ m8_fill_levels(const session_t *S)
     return 0;
 }
 
+/* The column of the set {a} at a level of a session with k = 0, and its okey. */
+static uint32_t
+col1(uint32_t level, uint32_t a)
+{
+    glimdd_set_t s;
+    memset(&s, 0, sizeof(s));
+    s.r = 1;
+    s.a[0] = (uint8_t)a;
+    return glimdd_set_col(level, &s);
+}
+
+static uint64_t
+okey1(uint32_t a)
+{
+    glimdd_set_t s;
+    memset(&s, 0, sizeof(s));
+    s.r = 1;
+    s.a[0] = (uint8_t)a;
+    return glimdd_set_okey(&s);
+}
+
+/* The store at a level of k = 0, q = 2 of the rows e_a + e_c and e_d (a < c, a < d, c != d: a Howell form, e_d last), and t fibres. */
+static uint64_t
+m8_pair(uint32_t level, uint32_t a, uint32_t c, uint32_t d, uint32_t t, const glimdd_xel_t *fib)
+{
+    const uint32_t M1 = glimdd_level_M(level) + 1;
+    const glimdd_frame_t f = glimdd_scratch_open();
+    glimdd_mat_t A = glimdd_mat_alloc(2 + M1, M1);
+    glimdd_mat_row(&A, 0)[col1(level, a)] = 1;
+    glimdd_mat_row(&A, 0)[col1(level, c)] = 1;
+    glimdd_mat_row(&A, 1)[col1(level, d)] = 1;
+    A.nrows = 2;
+    (void)glimdd_howell(&glimdd_session.Z, &A);
+    const uint64_t h = glimdd_stab_intern(level, GLIMDD_CMAP_FULL, &A, t, fib);
+    glimdd_scratch_close(f);
+    return h;
+}
+
+/*
+ * The rest of the stab table filled by the test's own lookups, unchecked, up to its last bucket, of words
+ * that no cell of a store has (word1 with bits 40 to 45 set: no list cell's tail and no root's). After it
+ * every lookup that would make a cell fails, and one that finds a cell does not, as nothing is swept.
+ */
+static void
+m8_fill_rest(void)
+{
+    const llmsset_t stab = glimdd_session.stab;
+    const size_t size = llmsset_get_size(stab);
+    size_t used = 0;
+    for (size_t i = 0; i < size; i++) used += (size_t)llmsset_is_marked(stab, i);
+    for (uint64_t i = 1; used < size; i++) {
+        if (i > 64 * (uint64_t)size) {
+            fprintf(stderr, "m8_fill_rest: the table would not fill (%zu of %zu)\n", used, size);
+            _exit(2);
+        }
+        int created = 0;
+        if (llmsset_lookup(stab, i, UINT64_C(0x3f) << GLIMDD_INDEX_BITS | i, &created) != 0 && created) used++;
+    }
+}
+
+/* Which of the store's five lookups a fill by hand aims at, set before the fork, which copies it. */
+static int m8_site;
+
+/* At the child's exit, the stab lookups its thread made: glimdd_lookup stops the run on the thread that looked up. */
+static void
+m8_at_exit(void)
+{
+    m8_shared[3] = glimdd_stab_count_lookups();
+    m8_shared[4] = 1;
+}
+
+/*
+ * The five lookups of the store, each the first one to meet a stab table full to its last bucket: the stores
+ * whose cells the call will find come first, then m8_fill_rest, then the one call. Its lookups up to the
+ * stop are counted (Debug): an unchecked lookup goes on to the next checked one, the root's, or out of the
+ * call, so that the count, or the exit status, differs from the lookup that met the full table.
+ */
+static int
+m8_fill_site(const session_t *S)
+{
+    const glimdd_frame_t fr = glimdd_scratch_open();
+    glimdd_xel_t f[2];
+    for (uint32_t i = 0; i < 2; i++) {
+        f[i] = xel_alloc(0);
+        if (S->x) glimdd_xmask_flip(&f[i].x, 5 + i);
+    }
+    uint64_t h = 0;
+    if (m8_site == 1) (void)m8_pair(0, 0, 2, 3, 0, NULL);
+    if (m8_site == 2) (void)m8_pair(0, 0, 2, 3, 1, &f[0]);
+    if (m8_site >= 3) h = m8_pair(10, 10, 12, 13, 0, NULL);
+    m8_fill_rest();
+    m8_shared[1] = 1;
+    if (atexit(m8_at_exit) != 0) _exit(2);
+    m8_shared[2] = glimdd_stab_count_lookups();
+    switch (m8_site) {
+    case 0: /* every cell new: the first lookup is the L list's last cell */
+        (void)m8_pair(0, 5, 6, 7, 0, NULL);
+        break;
+    case 1: /* the last row's cell found, the first row's new */
+        (void)m8_pair(0, 1, 2, 3, 0, NULL);
+        break;
+    case 2: /* both rows' cells found, the fibre's new */
+        (void)m8_pair(0, 0, 2, 3, 1, &f[1]);
+        break;
+    case 3: /* both rows' cells found at another level: the root new */
+        (void)m8_pair(9, 10, 12, 13, 0, NULL);
+        break;
+    default: /* relevel's root */
+        (void)glimdd_stab_relevel(h, 9);
+        break;
+    }
+    fprintf(stderr, "the call went on\n");
+    glimdd_scratch_close(fr);
+    return 0;
+}
+
 static void
 m8_child(const void *arg)
 {
@@ -4680,13 +5694,319 @@ m8_full_table(void)
         }
         made_by[i] = made;
     }
+
+    /* Each lookup of the store the first to meet a table full to its last bucket; with X for the fibre list's. */
+    static const char *const site[5] = { "an L list's cell", "an L list's cell after a cell found",
+                                         "a fibre list's cell after the L list's cells found",
+                                         "a store's root after both lists' cells found", "relevel's root" };
+#ifndef NDEBUG
+    static const uint64_t site_lookup[5] = { 1, 2, 3, 3, 1 };
+#endif
+    for (int i = 0; i < 5; i++) {
+        session_t S = session_of(64, 0, 2, i == 2, false, m8_fill_site);
+        S.stab = 4096;
+        m8_site = i;
+        for (int j = 0; j < 5; j++) m8_shared[j] = 0;
+        char what_site[160];
+        snprintf(what_site, sizeof(what_site), "M8 by hand, %s", site[i]);
+        if (arena_child(m8_child, &S, 1, "sylvan: glimdd stab table is full (4096 of 4096 buckets used)", what_site)) return 1;
+        test_assert(m8_shared[1] == 1);
+#ifndef NDEBUG
+        if (m8_shared[4] != 1 || m8_shared[3] - m8_shared[2] != site_lookup[i]) {
+            fprintf(stderr, "%s: the run stopped at stab lookup %" PRIu64 " of the call (exit handler %s), wanted lookup %" PRIu64 "\n",
+                    what_site, m8_shared[3] - m8_shared[2], m8_shared[4] == 1 ? "ran" : "did not run", site_lookup[i]);
+            return 1;
+        }
+#endif
+    }
     test_assert(munmap((void *)m8_shared, 4096) == 0);
     m8_shared = NULL;
+#ifndef NDEBUG
+    const char *const at = ", each at its own lookup by the counter";
+#else
+    const char *const at = " (at which lookup, the counter says in Debug)";
+#endif
     printf("M8: a stab table of 4096 buckets, filled in 3 forked children, each stopped naming it: after %" PRIu64
-           " stores; after %d stores and %" PRIu64 " relevels; after %d stores and %" PRIu64 " roots of known lists [%.2f s]\n",
-           made_by[0], M8_STORES, made_by[1], M8_STORES, made_by[2], now_seconds() - t0);
+           " stores; after %d stores and %" PRIu64 " relevels; after %d stores and %" PRIu64 " roots of known lists; "
+           "and 5 children filled by hand to the last bucket, stopped at an L list's cell (twice), a fibre list's cell, a "
+           "store's root and relevel's root%s [%.2f s]\n",
+           made_by[0], M8_STORES, made_by[1], M8_STORES, made_by[2], at, now_seconds() - t0);
     return 0;
 }
+
+/* --- M5: what stops a run, and the Debug recomputation of intern's data, in forked children ------- */
+
+/* Which case a child runs, set before the fork, which copies it. */
+static int child_case;
+
+typedef struct {
+    const char *what;
+    uint32_t k, q;
+    bool x, dual;           /* the session: n = 4 (66 for the last stop case), k, q, X, dual storage */
+    const char *text;       /* what the child must say */
+} child_case_t;
+
+#define STOP_OUTSIDE "sylvan: glimdd: a stored row has a digit outside the column map at level "
+#define STOP_XBIT "sylvan: glimdd: a stored row has an X bit outside the qubits of level "
+#define STOP_SMALL "sylvan: glimdd: a matrix of "
+
+/*
+ * D70, D71: a caller's error that would write past a block, or make a handle that does not name its group,
+ * stops the run with a message in every build. A store relevelled past the qubits of its rows or fibres
+ * stops where it is loaded: rows, fibres' digits and fibres' X bits, through load, coset_min and contains
+ * (D71). A map without one of a row's sets; a matrix too small for the rows; a dual's L projected onto a
+ * map without its sets or of too few columns; relevel of a dual handle, or to a level past n.
+ */
+static const child_case_t stop_cases[] = {
+    { "load on an explicit map without one of a row's sets", 0, 4, false, false, STOP_OUTSIDE "0\n" },
+    { "load_primal on that map", 0, 4, false, false, STOP_OUTSIDE "0\n" },
+    { "a row on {0} relevelled from level 0 to 1 and loaded there", 0, 4, false, false, STOP_OUTSIDE "1\n" },
+    { "a row on {0} relevelled from level 0 to 2 and loaded there", 0, 4, false, false, STOP_OUTSIDE "2\n" },
+    { "a fibre with a digit on {0} and X on qubit 3 relevelled from level 0 to 1 and loaded there", 0, 4, true, false,
+      STOP_OUTSIDE "1\n" },
+    { "a fibre with X on qubit 0 alone relevelled from level 0 to 1 and loaded there", 0, 4, true, false, STOP_XBIT "1\n" },
+    { "a fibre with X on qubit 0 and a digit on {0} relevelled from level 0 to 1 and loaded there", 0, 4, true, false,
+      STOP_XBIT "1\n" },
+    { "a fibre with a digit on {0} and X on qubit 3 relevelled from level 0 to 2 and loaded there", 0, 4, true, false,
+      STOP_OUTSIDE "2\n" },
+    { "coset_min at level 1 of that fibre's store relevelled to 1", 0, 4, true, false, STOP_OUTSIDE "1\n" },
+    { "contains at level 1 of that fibre's store relevelled to 1", 0, 4, true, false, STOP_OUTSIDE "1\n" },
+    { "load of 3 rows into a matrix of 2", 0, 4, false, false, STOP_SMALL "2 rows cannot take the 3 rows of a stabiliser\n" },
+    { "load_primal of 3 rows into a matrix of 2", 0, 4, false, false,
+      STOP_SMALL "2 rows cannot take the 3 rows of a stabiliser\n" },
+    { "load_primal of a dual handle into a matrix of fewer rows than its columns", 0, 2, false, true,
+      STOP_SMALL "2 rows cannot take the 5 rows of a stabiliser\n" },
+    { "load_primal of a dual handle onto an explicit map without one of L's sets", 0, 2, false, true, STOP_OUTSIDE "0\n" },
+    { "load_primal of a dual handle onto an explicit map of no set", 0, 2, false, true,
+      STOP_SMALL "1 rows cannot take the 3 rows of a stabiliser\n" },
+    { "relevel of a dual handle", 0, 2, false, true, "sylvan: glimdd: relevel of a dual stabiliser handle" },
+    { "relevel to level 5 in a session of 4 qubits", 0, 4, false, false, "sylvan: glimdd: level 5 in a session of 4 qubits\n" },
+    /* Cases 2 and 4 at k = 1, where the column a codec would give {0} at level 1 lies inside the level's columns. */
+    { "at k = 1, a row on {0} relevelled from level 0 to 1 and loaded there", 1, 4, false, false, STOP_OUTSIDE "1\n" },
+    { "at k = 1, a fibre with a digit on {0} and X on qubit 3 relevelled from level 0 to 1 and loaded there", 1, 4, true,
+      false, STOP_OUTSIDE "1\n" },
+    /* W >= 2 only: n = 66, an X bit in word 1 below the level. */
+    { "a fibre with X on qubit 64 alone relevelled from level 64 to 65 and loaded there", 0, 4, true, false, STOP_XBIT "65\n" },
+};
+#define STOP_K1 17
+#define STOP_WIDE 19
+
+/* The store at a level of k = 0 of the rows e_{a} for the first nrows qubits given (unit pivots: a Howell form), and t fibres. */
+static uint64_t
+unit_store(uint32_t level, const uint32_t *qubits, uint32_t nrows, uint32_t t, const glimdd_xel_t *fib)
+{
+    const uint32_t M1 = glimdd_level_M(level) + 1;
+    const glimdd_frame_t f = glimdd_scratch_open();
+    glimdd_mat_t A = glimdd_mat_alloc(nrows + M1, M1);
+    for (uint32_t i = 0; i < nrows; i++) glimdd_mat_row(&A, i)[col1(level, qubits[i])] = 1;
+    A.nrows = nrows;
+    (void)glimdd_howell(&glimdd_session.Z, &A);
+    const uint64_t h = glimdd_stab_intern(level, GLIMDD_CMAP_FULL, &A, t, fib);
+    glimdd_scratch_close(f);
+    return h;
+}
+
+/* The call of stop case child_case, which must not return; if it does, the child says so and ends with 0. */
+static int
+stop_session(const session_t *S)
+{
+    (void)S;
+    static const uint32_t qubits[3] = { 0, 1, 2 };
+    /* The cases at k = 1 run the code of cases 2 and 4. */
+    const int c = child_case == STOP_K1 ? 2 : child_case == STOP_K1 + 1 ? 4 : child_case;
+    const glimdd_frame_t f = glimdd_scratch_open();
+    const uint32_t M1 = glimdd_level_M(0) + 1;
+    uint32_t t = 0;
+    glimdd_xel_t *fb = NULL;
+    if (c <= 1) {
+        /* One row, the digit 1 on {1} and on {2}, read on the map of {1} alone. */
+        glimdd_mat_t A = glimdd_mat_alloc(1 + M1, M1);
+        glimdd_mat_row(&A, 0)[col1(0, 1)] = 1;
+        glimdd_mat_row(&A, 0)[col1(0, 2)] = 1;
+        A.nrows = 1;
+        (void)glimdd_howell(&glimdd_session.Z, &A);
+        const uint64_t h = glimdd_stab_intern(0, GLIMDD_CMAP_FULL, &A, 0, NULL);
+        const uint64_t ok[1] = { okey1(1) };
+        const glimdd_cmap_t map = { 1, ok };
+        glimdd_mat_t B = glimdd_mat_alloc(2, 2);
+        if (c == 0) glimdd_stab_load(h, 0, &map, &B, &t, &fb);
+        else glimdd_stab_load_primal(h, 0, &map, &B);
+    } else if (c <= 3) {
+        const uint32_t to = (uint32_t)c - 1, N1 = glimdd_level_M(to) + 1;
+        const uint64_t h = glimdd_stab_relevel(unit_store(0, qubits, 1, 0, NULL), to);
+        glimdd_mat_t B = glimdd_mat_alloc(N1, N1);
+        glimdd_stab_load(h, to, GLIMDD_CMAP_FULL, &B, &t, &fb);
+    } else if (c <= 9) {
+        /* One fibre at level 0, as the case says, and no L row. */
+        glimdd_xel_t e = xel_alloc(0);
+        glimdd_xmask_flip(&e.x, c == 5 || c == 6 ? 0 : 3);
+        if (c != 5) e.d[col1(0, 0)] = 1;
+        const uint32_t to = c == 7 ? 2 : 1, N1 = glimdd_level_M(to) + 1;
+        const uint64_t h = glimdd_stab_relevel(unit_store(0, qubits, 0, 1, &e), to);
+        glimdd_xel_t g = xel_alloc(to);
+        glimdd_mat_t B = glimdd_mat_alloc(N1, N1);
+        if (c == 8) glimdd_coset_min(to, h, &g);
+        else if (c == 9) (void)glimdd_stab_contains(h, &g);
+        else glimdd_stab_load(h, to, GLIMDD_CMAP_FULL, &B, &t, &fb);
+    } else if (c <= 11) {
+        const uint64_t h = unit_store(0, qubits, 3, 0, NULL);
+        glimdd_mat_t B = glimdd_mat_alloc(2, M1);
+        if (c == 10) glimdd_stab_load(h, 0, GLIMDD_CMAP_FULL, &B, &t, &fb);
+        else glimdd_stab_load_primal(h, 0, GLIMDD_CMAP_FULL, &B);
+    } else if (c <= 15) {
+        /* L on {0}, {1}, {2} at level 0 of q = 2: 2 len(L) = 6 > 5, so with dual storage on the store holds E. */
+        const uint64_t h = unit_store(0, qubits, 3, 0, NULL);
+        test_assert(glimdd_stab_is_dual(h));
+        if (c == 12) {
+            glimdd_mat_t B = glimdd_mat_alloc(2, M1);
+            glimdd_stab_load_primal(h, 0, GLIMDD_CMAP_FULL, &B);
+        } else if (c == 13) {
+            uint64_t ok[2] = { okey1(1), okey1(0) };
+            const glimdd_cmap_t map = { glimdd_cmap_sort(2, ok), ok };
+            glimdd_mat_t B = glimdd_mat_alloc(3, 3);
+            glimdd_stab_load_primal(h, 0, &map, &B);
+        } else if (c == 14) {
+            const glimdd_cmap_t map = { 0, NULL };
+            glimdd_mat_t B = glimdd_mat_alloc(1, 1);
+            glimdd_stab_load_primal(h, 0, &map, &B);
+        } else {
+            (void)glimdd_stab_relevel(h, 1);
+        }
+    } else if (c < STOP_WIDE) {
+        (void)glimdd_stab_relevel(unit_store(0, qubits, 1, 0, NULL), 5);
+    } else {
+#if LIMDD_PAULI_WORDS >= 2
+        /* At level 64 of 66 qubits, X on qubit 64: bit 0 of word 1, outside Q_65. */
+        glimdd_xel_t e = xel_alloc(64);
+        glimdd_xmask_flip(&e.x, 64);
+        const uint32_t N1 = glimdd_level_M(65) + 1;
+        const uint64_t h = glimdd_stab_relevel(unit_store(64, qubits, 0, 1, &e), 65);
+        glimdd_mat_t B = glimdd_mat_alloc(N1, N1);
+        glimdd_stab_load(h, 65, GLIMDD_CMAP_FULL, &B, &t, &fb);
+#endif
+    }
+    fprintf(stderr, "the call went on\n");
+    glimdd_scratch_close(f);
+    return 0;
+}
+
+static int
+m5_stops(void)
+{
+    const double t0 = now_seconds();
+    const size_t n = sizeof(stop_cases) / sizeof(stop_cases[0]);
+    _Static_assert(sizeof(stop_cases) / sizeof(stop_cases[0]) == STOP_WIDE + 1, "the wide case is the last");
+    size_t ran = 0;
+    for (size_t i = 0; i < n; i++) {
+        const child_case_t *C = &stop_cases[i];
+        if (i == STOP_WIDE && LIMDD_PAULI_WORDS < 2) continue;
+        const session_t S = session_of(i == STOP_WIDE ? 66 : 4, C->k, C->q, C->x, C->dual, stop_session);
+        child_case = (int)i;
+        char what[200];
+        snprintf(what, sizeof(what), "M5 stop %zu, %s", i, C->what);
+        if (arena_child(m8_child, &S, 1, C->text, what)) return 1;
+        ran++;
+    }
+    printf("M5 stops (D70, D71): %zu cases in forked children, each stopped with its message [%.2f s]\n", ran, now_seconds() - t0);
+    return 0;
+}
+
+#ifndef NDEBUG
+/*
+ * Design 3.4: intern takes its data canonical, and a Debug build recomputes it and asserts. Each case breaks
+ * one property, at level 1 of n = 4, k = 0, q = 4 with X, so that its own assert of data_check fires; the
+ * last breaks the Howell form of intern_dual's E (no X, dual storage on, q = 2), which intern_dual asserts.
+ */
+static const child_case_t misuse_cases[] = {
+    { "a fibre that L lowers: the digit 1 on {1}, which L's row clears", 0, 4, true, false, "xel_eq(&e, &fib[i])" },
+    { "a fibre whose phase L lowers", 0, 4, true, false, "xel_eq(&e, &fib[i])" },
+    { "two fibres in descending pivot order", 0, 4, true, false, "lead > glimdd_xmask_lead(&fib[i - 1].x)" },
+    { "two fibres not reduced: the first holds the second's pivot", 0, 4, true, false, "!glimdd_xmask_has(&fib[j].x, lead)" },
+    { "L's rows out of order", 0, 4, true, false, "form_ok(L)" },
+    { "L's pivot wrong", 0, 4, true, false, "form_ok(L)" },
+    { "a fibre with no X-part", 0, 4, true, false, "fib[i].level == level" },
+    { "a fibre at another level", 0, 4, true, false, "fib[i].level == level" },
+    { "intern_dual of an E that is no Howell form", 0, 2, false, true, "form_ok(E)" },
+};
+
+/* The intern of misuse case child_case, which must abort in its assert; if it returns, the child says so and ends with 0. */
+static int
+misuse_session(const session_t *S)
+{
+    (void)S;
+    signal(SIGABRT, arena_on_abort);
+    const int c = child_case;
+    const glimdd_frame_t f = glimdd_scratch_open();
+    if (c == 8) {
+        /* The phase row before the row of {0}: rows out of order, pivots as they stand. */
+        const uint32_t M1 = glimdd_level_M(0) + 1;
+        glimdd_mat_t E = glimdd_mat_alloc(2, M1);
+        glimdd_mat_row(&E, 0)[M1 - 1] = 1;
+        glimdd_mat_row(&E, 1)[col1(0, 0)] = 1;
+        E.nrows = 2;
+        E.piv[0] = M1 - 1;
+        E.piv[1] = col1(0, 0);
+        (void)glimdd_stab_intern_dual(0, &E);
+    } else {
+        const uint32_t l = 1, M1 = glimdd_level_M(l) + 1, c1 = col1(l, 1);
+        glimdd_mat_t L = glimdd_mat_alloc(2 + M1, M1);
+        glimdd_xel_t fib[2];
+        uint32_t t = 0;
+        if (c == 0 || c == 5) {
+            glimdd_mat_row(&L, 0)[c1] = 1;      /* L = <D(the digit 1 on {1})> */
+            L.nrows = 1;
+        } else if (c == 1) {
+            glimdd_mat_row(&L, 0)[M1 - 1] = 1;  /* the phase row */
+            L.nrows = 1;
+        } else if (c == 4) {
+            glimdd_mat_row(&L, 0)[M1 - 1] = 1;
+            glimdd_mat_row(&L, 1)[c1] = 1;
+            L.nrows = 2;
+        }
+        glimdd_mat_find_pivots(&L);
+        if (c == 5) L.piv[0] = c1 + 1;
+        fib[0] = xel_alloc(c == 7 ? l + 1 : l);
+        fib[1] = xel_alloc(l);
+        if (c != 6) glimdd_xmask_flip(&fib[0].x, c == 2 ? 3 : 2);
+        if (c == 0) fib[0].d[c1] = 1;
+        if (c == 1) fib[0].p = 2;
+        if (c == 6) fib[0].p = 1;
+        if (c == 2) glimdd_xmask_flip(&fib[1].x, 2);
+        if (c == 3) {
+            glimdd_xmask_flip(&fib[0].x, 3);
+            glimdd_xmask_flip(&fib[1].x, 3);
+        }
+        if (c <= 3 || c >= 6) t = c == 2 || c == 3 ? 2 : 1;
+        (void)glimdd_stab_intern(l, GLIMDD_CMAP_FULL, &L, t, fib);
+    }
+    fprintf(stderr, "intern took it\n");
+    glimdd_scratch_close(f);
+    return 0;
+}
+
+static int
+m5_misuses(void)
+{
+    const double t0 = now_seconds();
+    const size_t n = sizeof(misuse_cases) / sizeof(misuse_cases[0]);
+    for (size_t i = 0; i < n; i++) {
+        const child_case_t *C = &misuse_cases[i];
+        const session_t S = session_of(4, C->k, C->q, C->x, C->dual, misuse_session);
+        child_case = (int)i;
+        char what[200];
+        snprintf(what, sizeof(what), "M5 misuse %zu, %s", i, C->what);
+        if (arena_child(m8_child, &S, 3, C->text, what)) return 1;
+        const char *const fn = i + 1 == n ? "glimdd_stab_intern_dual" : "data_check";
+        if (strstr(child_out, fn) == NULL) {
+            fprintf(stderr, "%s: the assert that fired is not %s's; it said:\n%s\n", what, fn, child_out);
+            return 1;
+        }
+    }
+    printf("M5 misuses (design 3.4): %zu kinds of data that intern takes canonical, each stopped by its assert of the "
+           "Debug recomputation, in forked children [%.2f s]\n", n, now_seconds() - t0);
+    return 0;
+}
+#endif
 
 static int
 m3_mat_alloc(void)
@@ -4772,6 +6092,16 @@ howell_parts(void)
     test_assert(test_scale >= 1);
     printf("seed %" PRIu64 ", scale %u, parts %s\n", test_seed, test_scale,
            test_parts == NULL ? "all" : test_parts);
+    const char *workers = getenv("GLIMDD_TEST_WORKERS");
+    if (workers != NULL) {
+        const unsigned long w = strtoul(workers, NULL, 10);
+        if (w < 1 || w > 8) {
+            fprintf(stderr, "GLIMDD_TEST_WORKERS takes 1 to 8 workers, not %s\n", workers);
+            return 1;
+        }
+        test_workers = (unsigned)w;
+    }
+    printf("Sessions on %u Lace worker(s), M7's concurrency part on %d\n", test_workers, M7_LEAVES);
 
     if (test_part("m3") && m3_mat_alloc()) return 1;
     if (test_part("m1") && m1_zn()) return 1;
@@ -4788,6 +6118,8 @@ howell_parts(void)
 int
 main(void)
 {
+    /* A line at a time, so that a log shows how far a run got, whatever stdout is. */
+    setvbuf(stdout, NULL, _IOLBF, 0);
     /* The default limit, unless a child or arena_lines sets one. */
     unsetenv("GLIMDD_SCRATCH_MAX");
 
@@ -4800,10 +6132,16 @@ main(void)
     if (m7_arena_off_worker()) return 1;
     if (howell_parts()) return 1;
 
-    /* The stab table, in sessions, each from Lace's start to its stop; the forks of M8 first, as no Lace runs yet. */
+    /* The stab table, in sessions, each from Lace's start to its stop; the forks of M8 and M5 first, as no Lace runs yet. */
     if (test_part("m8") && m8_full_table()) return 1;
+    if (test_part("m5stops") && m5_stops()) return 1;
+#ifndef NDEBUG
+    if (test_part("m5misuse") && m5_misuses()) return 1;
+#endif
     if (test_part("lcoset") && lcoset_records()) return 1;
     if (test_part("m5") && m5_sessions()) return 1;
+    if (test_part("m6") && m6_collection()) return 1;
+    if (test_part("m7") && m7_concurrency()) return 1;
     test_assert(glimdd_scratch_depth() == 0);
 
     static const unsigned workers[] = { 8, 1 };

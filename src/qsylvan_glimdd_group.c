@@ -27,7 +27,9 @@
 
 #include "qsylvan_glimdd_group.h"
 #include "qsylvan_glimdd_label.h"
+#include "qsylvan_glimdd_module.h"
 #include "qsylvan_glimdd_sets.h"
+#include "qsylvan_limdd_gc.h"
 
 /*
  * The group's table, written between sessions and read by every call through limdd_group,
@@ -46,8 +48,8 @@ static group_block_t block;
 
 /*
  * What the last collection left in the three tables, for gc_wanted, as group_pauli.c keeps
- * them. Written only by gc_floors (step S8) and init, so a collection writes this line and
- * no operation does.
+ * them. Written only by gc_floors and init, so a collection writes this line and no
+ * operation does.
  */
 typedef struct SYLVAN_ALIGN(SYLVAN_SHARING_PAD) {
     _Atomic(uint64_t) body, lim, stab;
@@ -127,9 +129,52 @@ glimdd_quit(void)
 
 /* --- Collection, in M1's order (design 4.3) ---------------------------------- */
 
+#if defined(__SANITIZE_THREAD__)
+#define GLIMDD_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define GLIMDD_TSAN 1
+#endif
+#endif
+
+#ifdef GLIMDD_TSAN
+/*
+ * ThreadSanitizer builds only. TSan sees none of Lace's hand-offs: lace.c is built without it, and Lace's
+ * inline parts synchronise by fences, which it does not model. Inside a collection the workers that steal the
+ * marking and the rehash read what other workers wrote before (cells, buckets) and what the collector's own
+ * worker wrote in the phase before (the remap's weights in LIM buckets, read by the parallel rehash), which
+ * Lace orders but no test can mark. So gc_clear and gc_rehash first hand every worker's history to every
+ * other: a TOGETHER task in which each worker releases, waits at Lace's barrier, and acquires.
+ */
+typedef struct SYLVAN_ALIGN(SYLVAN_SHARING_PAD) {
+    _Atomic(uint64_t) word;
+} tsan_phase_t;
+
+static tsan_phase_t tsan_phase;
+
+/* The argument keeps TOGETHER's variadic part from being empty, a C23 extension that -Wpedantic reports. */
+VOID_TASK_1(tsan_phase_task, int, unused)
+{
+    (void)unused;
+    atomic_fetch_add_explicit(&tsan_phase.word, 1, memory_order_release);
+    lace_barrier();
+    (void)atomic_load_explicit(&tsan_phase.word, memory_order_acquire);
+}
+#endif
+
+/* Under ThreadSanitizer, every worker's history to every other at a phase of the collection; else nothing. */
+static void
+tsan_phase_boundary(void)
+{
+#ifdef GLIMDD_TSAN
+    TOGETHER(tsan_phase_task, 0);
+#endif
+}
+
 static void
 glimdd_gc_clear(void)
 {
+    tsan_phase_boundary();
     /* M2 keeps no labels or handles in globals, so nothing is marked here. */
     llmsset_clear_data(glimdd_session.body);
     llmsset_clear_data(glimdd_session.lim);
@@ -142,45 +187,91 @@ glimdd_gc_sweep(void)
     /* Nothing lives on the heap: there are no custom hooks and no heap keys. */
 }
 
-/* --- Entries that later steps write ------------------------------------------- */
+/* gc_mark_lim is glimdd_lim_mark, gc_mark_stab glimdd_stab_mark and gc_remap_weights glimdd_label_remap_weights. */
 
 static void
-stub_stop(const char *entry, const char *step)
+rehash_table(llmsset_t table, const char *name)
 {
-    fprintf(stderr, "sylvan: glimdd has no %s until step %s of milestone M2\n", entry, step);
-    exit(1);
+    llmsset_clear_hashes(table);
+    if (llmsset_rehash(table) != 0) {
+        fprintf(stderr, "sylvan: glimdd %s table could not be rehashed\n", name);
+        exit(1);
+    }
 }
 
+/* After the marks and the weights' remap: each table's hash array over its marked buckets. */
 static void
-stub_gc_mark_stab(uint64_t s)
+glimdd_gc_rehash(void)
 {
-    (void)s;
-    stub_stop("gc_mark_stab", "S8");
+    tsan_phase_boundary();
+    rehash_table(glimdd_session.body, "body");
+    rehash_table(glimdd_session.lim, "LIM");
+    rehash_table(glimdd_session.stab, "stab");
+}
+
+/* A table's buckets in use, less the 2 that llmsset reserves: a walk of its bitmap, a Lace task. */
+static size_t
+table_used(llmsset_t table)
+{
+    const size_t marked = (size_t)llmsset_count_marked(table);
+    return marked < 2 ? 0 : marked - 2;
 }
 
 static size_t
-stub_gc_remap_weights(void)
+body_used(void)
 {
-    stub_stop("gc_remap_weights", "S8");
-    return 0;
+    return table_used(glimdd_session.body);
 }
 
+static size_t
+lim_used(void)
+{
+    return table_used(glimdd_session.lim);
+}
+
+static size_t
+stab_used(void)
+{
+    return table_used(glimdd_session.stab);
+}
+
+/* Last in a collection: what it left in each table. */
 static void
-stub_gc_rehash(void)
+glimdd_gc_floors(void)
 {
-    stub_stop("gc_rehash", "S8");
+    atomic_store_explicit(&floors.body, body_used(), memory_order_relaxed);
+    atomic_store_explicit(&floors.lim, lim_used(), memory_order_relaxed);
+    atomic_store_explicit(&floors.stab, stab_used(), memory_order_relaxed);
 }
 
-static void
-stub_gc_floors(void)
-{
-    stub_stop("gc_floors", "S8");
-}
-
+/*
+ * One table, as group_pauli.c asks each of its own: nearly full, and a quarter of what the last
+ * collection freed used up again; its occupancy a bound from the regions claimed since then while
+ * that bound says under three quarters, else the count.
+ */
 static bool
-stub_gc_wanted(void)
+table_wants(llmsset_t table, const _Atomic(uint64_t) *floor, size_t (*used)(void))
 {
-    return false;
+    const uint64_t f = atomic_load_explicit(floor, memory_order_relaxed);
+    const uint64_t size = llmsset_get_size(table);
+    return limdd_gc_table_wants(limdd_gc_occupancy(f, llmsset_count_regions(table), size, used), size, f);
+}
+
+/* Between operations, by every 16th limdd_gc_wanted. */
+static bool
+glimdd_gc_wanted(void)
+{
+    return table_wants(glimdd_session.body, &floors.body, body_used) ||
+           table_wants(glimdd_session.lim, &floors.lim, lim_used) ||
+           table_wants(glimdd_session.stab, &floors.stab, stab_used);
+}
+
+void
+glimdd_gc_floor_values(uint64_t *body, uint64_t *lim, uint64_t *stab)
+{
+    *body = atomic_load_explicit(&floors.body, memory_order_relaxed);
+    *lim = atomic_load_explicit(&floors.lim, memory_order_relaxed);
+    *stab = atomic_load_explicit(&floors.stab, memory_order_relaxed);
 }
 
 /* "Not known", which the contract allows. Milestone M3 replaces it. */
@@ -209,12 +300,12 @@ glimdd_group(limdd_group_spec_t spec)
 
     g->gc_clear          = glimdd_gc_clear;
     g->gc_mark_lim       = glimdd_lim_mark;
-    g->gc_mark_stab      = stub_gc_mark_stab;           /* step S8 */
+    g->gc_mark_stab      = glimdd_stab_mark;
     g->gc_sweep          = glimdd_gc_sweep;
-    g->gc_remap_weights  = stub_gc_remap_weights;       /* step S8 */
-    g->gc_rehash         = stub_gc_rehash;              /* step S8 */
-    g->gc_wanted         = stub_gc_wanted;              /* step S8 */
-    g->gc_floors         = stub_gc_floors;              /* step S8 */
+    g->gc_remap_weights  = glimdd_label_remap_weights;
+    g->gc_rehash         = glimdd_gc_rehash;
+    g->gc_wanted         = glimdd_gc_wanted;
+    g->gc_floors         = glimdd_gc_floors;
 
     g->weight            = glimdd_lim_weight;
     g->with_weight       = glimdd_lim_with_weight;

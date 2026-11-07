@@ -34,8 +34,11 @@
  *     weights complex always, and qisq2 only if q divides 8; on complex weights a tolerance
  *           that keeps the 2q powers of w_2q apart
  *
- * The entries that later steps of milestone M2 and later milestones write are stubs or NULL
- * until then; the file's table says which.
+ * The collector's eight entries are M2's (design 4.3): the label and stabiliser walks mark the
+ * three tables, the remap of weights keeps the omega table and the marked labels' weights, the
+ * rehash rebuilds each table's hash array, and gc_wanted asks each table against the floor that
+ * gc_floors left. The entries that later milestones write are a stub (trivially_trivial, which
+ * answers "not known") or NULL until then; the file's table says which.
  */
 
 #ifndef QSYLVAN_GLIMDD_GROUP_H
@@ -60,6 +63,13 @@ const limdd_group_t *glimdd_group(limdd_group_spec_t spec);
  * sessions. A test's loop goes through this; so will the runner's option at M8.
  */
 void glimdd_group_set_codec(uint32_t index);
+
+/**
+ * Test reader: the floors gc_wanted asks against, the buckets in use in the body, LIM and stab
+ * tables when the last collection ended, 0 from the session's init until then. Written by
+ * gc_floors and init only.
+ */
+void glimdd_gc_floor_values(uint64_t *body, uint64_t *lim, uint64_t *stab);
 
 #ifdef __cplusplus
 }

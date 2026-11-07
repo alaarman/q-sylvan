@@ -80,9 +80,10 @@
  * CONCURRENCY
  *
  * Everything in glimdd_session is written by the session's init and quit, and the omega
- * table only inside a collection, so all of it is read-only while operations run. Interning
- * is llmsset_lookup, a CAS, and needs a Lace worker. Decoded forms live in the caller's
- * scratch frame (qsylvan_glimdd_scratch.h).
+ * table's entries and the LIM buckets' weights only inside a collection, by its remap of the
+ * weights, so all of it is read-only while operations run. Interning is llmsset_lookup, a CAS,
+ * and needs a Lace worker. Decoded forms live in the caller's scratch frame
+ * (qsylvan_glimdd_scratch.h).
  */
 
 #ifndef QSYLVAN_GLIMDD_LABEL_H
@@ -547,6 +548,15 @@ void glimdd_lim_mark(LIMDD_LIM l);
  * bits of word1 in both kinds of cell, and is not counted as reads.
  */
 void glimdd_body_mark(uint64_t i);
+
+/**
+ * The collector's gc_remap_weights (design 4.3), between marking and the rehash, on one worker:
+ * a new weight table (wgt_table_gc_init_new), into which go the present powers of the omega table
+ * (an absent one stays EVBDD_ZERO) and the weight of every marked LIM bucket, then the old one is
+ * freed. On complex weights it then stops the run, as init does, if the new table merged two powers.
+ * Returns the labels kept. A LIM bucket's word1 is written here and nowhere else after its lookup.
+ */
+size_t glimdd_label_remap_weights(void);
 
 /* --- Test readers -------------------------------------------------------------- */
 

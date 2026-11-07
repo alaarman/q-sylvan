@@ -36,8 +36,10 @@ glimdd_session_t glimdd_session = { .body = NULL };
 
 /*
  * The two reads of a table's words that do not go through glimdd_cell_read: a LIM bucket, which is no
- * cell, and a tail in the collector's walk, which is not counted. Past them the compiler holds the
- * rule of label.h: no routine of this file reaches a table's words by llmsset_index_to_ptr.
+ * cell, and a tail in the collector's walk, which is not counted; and the one write outside
+ * llmsset_lookup, of a LIM bucket's weight by the collector's remap (design 4.3). Past them the
+ * compiler holds the rule of label.h: no routine of this file reaches a table's words by
+ * llmsset_index_to_ptr.
  */
 static inline const uint64_t *
 lim_bucket(LIMDD_LIM l)
@@ -51,6 +53,14 @@ mark_tail(llmsset_t body, uint64_t i)
 {
     const uint64_t *p = (const uint64_t *)llmsset_index_to_ptr(body, i);
     return p[1] & GLIMDD_INDEX_MASK;
+}
+
+/* Word1 of a marked LIM bucket, its weight, for gc_remap_weights alone: between marking and the rehash. */
+static inline uint64_t *
+lim_weight_word(uint64_t i)
+{
+    assert(i >= 2 && i < llmsset_get_size(glimdd_session.lim) && llmsset_is_marked(glimdd_session.lim, i));
+    return (uint64_t *)llmsset_index_to_ptr(glimdd_session.lim, i) + 1;
 }
 
 #pragma GCC poison llmsset_index_to_ptr
@@ -1629,6 +1639,34 @@ glimdd_lim_mark(LIMDD_LIM l)
     if (l == 0) return;
     if (llmsset_mark(glimdd_session.lim, l) == 0) return;   /* seen */
     glimdd_body_mark(glimdd_lim_body(l));
+}
+
+size_t
+glimdd_label_remap_weights(void)
+{
+    /* The table's zero before the new table makes its own: what an absent power holds now. */
+    const EVBDD_WGT old_zero = EVBDD_ZERO;
+    wgt_table_gc_init_new(init_wgt_table_entries);
+
+    /* The omega table lives in no LIM bucket: its present powers move, and an absent one stays absent. */
+    EVBDD_WGT *const omega = glimdd_session.omega2q;
+    const size_t count = 2 * (size_t)glimdd_session.q;
+    for (size_t j = 0; j < count; j++) omega[j] = omega[j] == old_zero ? EVBDD_ZERO : wgt_table_gc_keep(omega[j]);
+
+    /* The weight of every marked label, IDENTITY's and ZERO's among them; 0 and 1 are reserved. */
+    size_t kept = 0;
+    const size_t size = llmsset_get_size(glimdd_session.lim);
+    for (size_t i = 2; i < size; i++) {
+        if (!llmsset_is_marked(glimdd_session.lim, i)) continue;
+        uint64_t *const w = lim_weight_word(i);
+        *w = (uint64_t)wgt_table_gc_keep((EVBDD_WGT)*w);
+        kept++;
+    }
+    wgt_table_gc_delete_old();
+
+    /* As init checks them (D45): the new table must still tell the powers apart. */
+    if (!glimdd_session.exact) omega_check_distinct(omega, count);
+    return kept;
 }
 
 /* --- Test readers ------------------------------------------------------------ */

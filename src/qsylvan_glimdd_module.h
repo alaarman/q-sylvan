@@ -142,9 +142,9 @@ uint64_t glimdd_stab_intern_dual(uint32_t level, const glimdd_mat_t *E);
  * with nrows and piv[] (E's rows for a dual handle, see glimdd_stab_is_dual), and its t fibres as an
  * array of elements in the innermost open frame, in *fib (NULL if none). L comes from the caller, of
  * glimdd_cmap_ncols columns and with cap at least the rows stored; the map must hold the support of
- * every row stored, or the run stops with a message. GLIMDD_STAB_TRIVIAL gives no rows and no fibres
- * and reads no cell. A Debug build asserts that h is a root cell at that level, and that a row's body
- * has no X cell.
+ * every row stored, and every fibre's digits and X bits must lie in Q_level, or the run stops with a
+ * message, in every build. GLIMDD_STAB_TRIVIAL gives no rows and no fibres and reads no cell. A Debug
+ * build asserts that h is a root cell at that level, and that a row's body has no X cell.
  */
 void glimdd_stab_load(uint64_t h, uint32_t level, const glimdd_cmap_t *map, glimdd_mat_t *L, uint32_t *t,
                       glimdd_xel_t **fib);
@@ -173,9 +173,10 @@ uint64_t glimdd_stab_length(uint64_t h, uint32_t *t);
 
 /**
  * The same lists at another level: one root cell, one checked lookup, and no list cell looked up.
- * For a primal handle whose rows and fibres act inside Q_level; a Debug build asserts that it is
- * primal, as a dual's E depends on its level's columns. GLIMDD_STAB_TRIVIAL gives itself, with no
- * lookup.
+ * For a primal handle whose rows and fibres act inside Q_level. That is not checked here, as it would
+ * read every cell; a load at that level stops the run if they do not. A dual handle, whose E depends on
+ * its level's columns, or a level past the session's qubits stops the run with a message, in every
+ * build. GLIMDD_STAB_TRIVIAL gives itself, with no lookup.
  */
 uint64_t glimdd_stab_relevel(uint64_t h, uint32_t level);
 
