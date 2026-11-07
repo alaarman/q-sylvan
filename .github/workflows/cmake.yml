@@ -135,10 +135,15 @@ jobs:
       # halt_on_error a UBSan report is printed and the test still exits 0.
       # detect_leaks=1 is the default here; it is written out because only this
       # job has leak detection (the local ASan runs on arm64 macOS).
+      # detect_stack_use_after_return is on by default in Linux's ASan and
+      # slows the label test about 80 times, past ctest's 1500 s timeout; the
+      # local ASan runs never had it. The suppression file names only the
+      # per-thread GMP scratch of the shared qisq2 weights, which is never freed.
       working-directory: ${{github.workspace}}/build-asan
       env:
         UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-        ASAN_OPTIONS: detect_leaks=1
+        ASAN_OPTIONS: detect_leaks=1:detect_stack_use_after_return=0
+        LSAN_OPTIONS: suppressions=${{github.workspace}}/test/lsan_qisq2.supp
       run: ctest -C ${{env.BUILD_TYPE}} -R '^test_limdd_gen_'
 
     - name: Configure ASan and UBSan with two Pauli words
@@ -151,5 +156,6 @@ jobs:
       working-directory: ${{github.workspace}}/build-asan-w2
       env:
         UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
-        ASAN_OPTIONS: detect_leaks=1
+        ASAN_OPTIONS: detect_leaks=1:detect_stack_use_after_return=0
+        LSAN_OPTIONS: suppressions=${{github.workspace}}/test/lsan_qisq2.supp
       run: ctest -C ${{env.BUILD_TYPE}} -R '^test_limdd_gen_'

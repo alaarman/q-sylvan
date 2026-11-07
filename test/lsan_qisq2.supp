@@ -1,0 +1,8 @@
+# LeakSanitizer suppressions for the generalised LIMDD tests (CI job glimdd-debug).
+#
+# The exact weights (src/sylvan_edge_weights_qisq2.c) keep a per-thread GMP
+# scratch that grows at a thread's first weight operation and is never freed,
+# so LeakSanitizer reports it when the Lace workers stop. That is shared code,
+# not the generalised LIMDD's. Only that file is named here, so a leak in any
+# other code is still reported.
+leak:sylvan_edge_weights_qisq2.c
