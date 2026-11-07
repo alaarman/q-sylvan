@@ -152,24 +152,6 @@ stub_stop(const char *entry, const char *step)
 }
 
 static void
-stub_fprint(FILE *out, LIMDD_LIM l)
-{
-    (void)out;
-    (void)l;
-    stub_stop("fprint", "S6");
-}
-
-static uint32_t
-stub_apply_basis(LIMDD_LIM l, uint32_t level, uint64_t *bits)
-{
-    (void)l;
-    (void)level;
-    (void)bits;
-    stub_stop("apply_basis", "S6");
-    return 0;
-}
-
-static void
 stub_gc_mark_stab(uint64_t s)
 {
     (void)s;
@@ -240,9 +222,17 @@ glimdd_group(limdd_group_spec_t spec)
     g->phase_order       = spec.q;
     g->phase             = glimdd_phase;
 
-    /* mul, inverse, ldiv, rdiv, cmp, split, flip_at and ctl_at: step S6. */
-    g->fprint            = stub_fprint;                 /* step S6 */
-    g->apply_basis       = stub_apply_basis;            /* step S6 */
+    g->mul               = glimdd_lim_mul;
+    g->inverse           = glimdd_lim_inverse;
+    g->ldiv              = glimdd_lim_ldiv;
+    g->rdiv              = glimdd_lim_rdiv;
+    g->cmp               = glimdd_lim_cmp;
+    g->fprint            = glimdd_lim_fprint;
+
+    g->split             = glimdd_lim_split;
+    g->flip_at           = spec.x ? glimdd_lim_flip_at : NULL;
+    g->ctl_at            = glimdd_lim_ctl_at;
+    g->apply_basis       = glimdd_lim_apply_basis;
 
     g->trivially_trivial = stub_trivially_trivial;      /* milestone M3 */
 

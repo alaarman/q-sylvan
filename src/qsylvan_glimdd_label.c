@@ -16,12 +16,12 @@
 
 /*
  * Interned labels of the generalised LIMDD, as in qsylvan_glimdd_label.h: the tables, the
- * body's cells, the LIM buckets and the omega table. Its state is glimdd_session, written by
- * init and quit only, and what each worker has in its scratch frames. The label algebra comes
- * with step S6 of milestone M2.
+ * body's cells, the LIM buckets, the omega table and the label algebra. Its state is
+ * glimdd_session, written by init and quit only, and what each worker has in its scratch frames.
  */
 
 #include <assert.h>
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -40,6 +40,12 @@ static uint64_t sparse_decode(uint64_t i, uint32_t cap, glimdd_sparse_t *D);
 static void     sparse_xmask(uint64_t i, glimdd_xmask_t *x);
 static uint32_t sparse_nnz(uint64_t i);
 static void     sparse_mark(uint64_t i);
+
+/* 2 pi, to all the bits a double holds. */
+#define GLIMDD_TAU 6.283185307179586476925286766559
+
+/* The relative band on the moduli of exact weights, design 2.5. */
+#define GLIMDD_EXACT_MODULUS_BAND 1e-13
 
 /* --- The checked lookup ---------------------------------------------------- */
 
@@ -553,6 +559,845 @@ glimdd_phase(uint32_t j)
     return glimdd_session.omega2q[2 * (uint64_t)j];
 }
 
+bool
+glimdd_wgt_phase_digit(EVBDD_WGT w, uint32_t P, uint32_t *p)
+{
+    const uint32_t q = glimdd_session.q;
+    assert(P == q || P == 2 * (uint64_t)q);
+    if (w == EVBDD_ZERO) return false;
+    const uint32_t over = 2 * q / P;
+    if (glimdd_session.exact) {
+        /* q divides 8, so a few entries. An absent power is EVBDD_ZERO, which w is not. */
+        for (uint32_t j = 0; j < P; j++) {
+            if (glimdd_session.omega2q[j * over] == w) {
+                *p = j;
+                return true;
+            }
+        }
+        return false;
+    }
+    const complex_t c = weight_as_complex(w);
+    const double tol = limdd_lim_float_tol();
+    if (fabs(hypot((double)c.r, (double)c.i) - 1.0) > tol) return false;
+    const double t = atan2((double)c.i, (double)c.r) * (double)P / GLIMDD_TAU;
+    const double j = floor(t + 0.5);
+    /* The rounding of the argument is in radians, and a step of 2 pi / P can be much shorter. */
+    if (fabs(t - j) > tol * fmax(1.0, (double)P / GLIMDD_TAU)) return false;
+    const int64_t r = (int64_t)j % (int64_t)P;
+    *p = (uint32_t)(r < 0 ? r + (int64_t)P : r);
+    return true;
+}
+
+/* arg c in [0, 2 pi]; one within band of 2 pi counts as 0, and 2 pi itself stays with no band. */
+static double
+arg02(complex_t c, double band)
+{
+    double t = atan2((double)c.i, (double)c.r);
+    if (t < 0.0) t += GLIMDD_TAU;
+    return t > GLIMDD_TAU - band ? 0.0 : t;
+}
+
+int
+glimdd_wgt_cmp(EVBDD_WGT a, EVBDD_WGT b)
+{
+    if (a == b) return 0;
+    const complex_t ca = weight_as_complex(a), cb = weight_as_complex(b);
+    const double ma = hypot((double)ca.r, (double)ca.i), mb = hypot((double)cb.r, (double)cb.i);
+    const double larger = fmax(ma, mb);
+    if (glimdd_session.exact) {
+        /* An image can overflow, and a band relative to inf decides nothing. */
+        if (fabs(ma - mb) > GLIMDD_EXACT_MODULUS_BAND * fmin(ma, mb)) return ma < mb ? -1 : 1;
+        const double aa = arg02(ca, 0.0), ab = arg02(cb, 0.0);
+        return aa < ab ? -1 : aa > ab ? 1 : 0;
+    }
+    const double band = fmax(limdd_lim_float_tol() * larger, limdd_lim_float_tol_abs());
+    if (fabs(ma - mb) > band) return ma < mb ? -1 : 1;
+    /* The same band, as a distance along the circle of the larger modulus. */
+    const double aband = larger > 0.0 ? band / larger : 0.0;
+    const double aa = arg02(ca, aband), ab = arg02(cb, aband);
+    if (fabs(aa - ab) > aband) return aa < ab ? -1 : 1;
+    return 0;
+}
+
+uint32_t
+glimdd_wgt_best_exponent(EVBDD_WGT lambda, uint32_t p0, uint32_t step)
+{
+    const uint32_t q2 = 2 * glimdd_session.q;
+    assert(step >= 1 && step <= q2 && q2 % step == 0 && p0 < q2);
+    const uint32_t count = q2 / step;
+    const double unit = GLIMDD_TAU * (double)step / (double)q2;
+    /* One step up or down may be the one, as the floor is of an image. */
+    const complex_t c = weight_as_complex(wgt_mul(lambda, glimdd_omega2q(p0)));
+    const uint32_t m = (uint32_t)floor(arg02(c, 0.0) / unit) % count;
+    const uint32_t j0 = (count - m) % count;
+    const uint32_t cand[3] = { (j0 + count - 1) % count, j0, (j0 + 1) % count };
+    uint32_t best = 0;
+    EVBDD_WGT least = EVBDD_ZERO;
+    for (uint32_t i = 0; i < 3; i++) {
+        const uint32_t e = (p0 + step * cand[i]) % q2;
+        const EVBDD_WGT mu = wgt_mul(lambda, glimdd_omega2q(e));
+        if (i == 0 || glimdd_wgt_cmp(mu, least) < 0) {
+            best = e;
+            least = mu;
+        }
+    }
+    return best;
+}
+
+/* --- The label algebra: digit lists in scratch -------------------------------- */
+
+static uint64_t *
+keys_alloc(size_t count)
+{
+    return (uint64_t *)glimdd_scratch_alloc(count * sizeof(uint64_t));
+}
+
+static glimdd_dig_t *
+digs_alloc(size_t count)
+{
+    return (glimdd_dig_t *)glimdd_scratch_alloc(count * sizeof(glimdd_dig_t));
+}
+
+/* The room Psi of n digits can take: a set of r qubits feeds at most 2^r sets, and r <= k + 1. */
+static size_t
+psi_room(uint32_t n)
+{
+    return (size_t)n << (glimdd_session.k + 1);
+}
+
+/* a[i] + b[i] as two lists in increasing skey, equal keys added mod q, zero sums dropped. Returns how many. */
+static uint32_t
+merge_add(uint32_t na, const uint64_t *ka, const glimdd_dig_t *da, uint32_t nb, const uint64_t *kb, const glimdd_dig_t *db,
+          uint64_t *key, glimdd_dig_t *dig)
+{
+    const glimdd_zn_t *const Z = &glimdd_session.Z;
+    uint32_t i = 0, j = 0, n = 0;
+    while (i < na || j < nb) {
+        uint64_t k;
+        uint32_t v;
+        if (j == nb || (i < na && ka[i] < kb[j])) {
+            k = ka[i];
+            v = da[i++];
+        } else if (i == na || kb[j] < ka[i]) {
+            k = kb[j];
+            v = db[j++];
+        } else {
+            k = ka[i];
+            v = zn_add(Z, da[i++], db[j++]);
+        }
+        if (v != 0) {
+            key[n] = k;
+            dig[n] = (glimdd_dig_t)v;
+            n++;
+        }
+    }
+    return n;
+}
+
+/* The digits -d. */
+static void
+digits_negate(uint32_t n, const glimdd_dig_t *d, glimdd_dig_t *out)
+{
+    for (uint32_t i = 0; i < n; i++) out[i] = (glimdd_dig_t)zn_neg(&glimdd_session.Z, d[i]);
+}
+
+/*
+ * Psi and Phi of the note's lem:conj, X^r D(d) X^r = w_q^Phi D(Psi), entry by entry. A set a with digit
+ * v feeds c = (a - r) u b for each b inside a cap r, with the sign (-1)^|b|, and c = {} feeds Phi. The
+ * result has room for psi_room(n) entries and comes out in increasing skey, equal keys added and zero
+ * sums dropped. Returns how many, and Phi in *phi.
+ */
+static uint32_t
+psi_phi(uint32_t n, const uint64_t *key, const glimdd_dig_t *dig, const glimdd_xmask_t *r, uint64_t *okey, glimdd_dig_t *odig,
+        uint32_t *phi)
+{
+    const glimdd_zn_t *const Z = &glimdd_session.Z;
+    uint32_t count = 0, f = 0;
+    for (uint32_t e = 0; e < n; e++) {
+        glimdd_set_t a;
+        glimdd_skey_set(key[e], &a);
+        uint32_t inter = 0;
+        for (uint32_t i = 0; i < a.r; i++)
+            if (glimdd_xmask_has(r, a.a[i])) inter |= UINT32_C(1) << i;
+        const uint32_t v = dig[e];
+        for (uint32_t b = inter;; b = (b - 1) & inter) {
+            glimdd_set_t c;
+            uint32_t arity = 0;
+            for (uint32_t i = 0; i < a.r; i++)
+                if (((inter >> i) & 1) == 0 || ((b >> i) & 1) != 0) c.a[arity++] = a.a[i];
+            c.r = (uint8_t)arity;
+            if (arity == 0) {
+                f = zn_add(Z, f, v);
+            } else {
+                okey[count] = glimdd_set_skey(&c);
+                odig[count] = (glimdd_dig_t)((popcnt_uint64(b) & 1) != 0 ? zn_neg(Z, v) : v);
+                count++;
+            }
+            if (b == 0) break;
+        }
+    }
+    glimdd_digits_sort(count, okey, odig);
+
+    uint32_t out = 0;
+    for (uint32_t i = 0; i < count;) {
+        const uint64_t k = okey[i];
+        uint32_t sum = odig[i++];
+        while (i < count && okey[i] == k) sum = zn_add(Z, sum, odig[i++]);
+        if (sum != 0) {
+            okey[out] = k;
+            odig[out] = (glimdd_dig_t)sum;
+            out++;
+        }
+    }
+    *phi = f;
+    return out;
+}
+
+static inline EVBDD_WGT
+times_phase(EVBDD_WGT w, uint32_t phi)
+{
+    return phi != 0 ? wgt_mul(w, glimdd_phase(phi)) : w;
+}
+
+/* The label w D(d) X^x of a routine that holds its digits in increasing skey: a build, then one LIM lookup. */
+static LIMDD_LIM
+label_of(const glimdd_xmask_t *x, uint32_t n, const uint64_t *key, const glimdd_dig_t *dig, const glimdd_sparse_t *const *inputs,
+         uint32_t ninputs, EVBDD_WGT w)
+{
+    if (w == EVBDD_ZERO) return LIMDD_LIM_ZERO;
+    const uint64_t body = glimdd_body_build(x, n, key, dig, inputs, ninputs);
+    return glimdd_lim_intern(body, glimdd_summary_of(x, n, key), w);
+}
+
+/* --- The label algebra: the group law, on decoded forms ------------------------- */
+
+static LIMDD_LIM
+sparse_mul(LIMDD_LIM a, LIMDD_LIM b)
+{
+    if (a == LIMDD_LIM_ZERO || b == LIMDD_LIM_ZERO) return LIMDD_LIM_ZERO;
+    const EVBDD_WGT w = wgt_mul(glimdd_lim_weight(a), glimdd_lim_weight(b));
+    /* An identity body: a scalar on the left has x = 0, so that nothing conjugates either way. */
+    if (glimdd_lim_body(a) == 0) return glimdd_lim_with_weight(b, w);
+    if (glimdd_lim_body(b) == 0) return glimdd_lim_with_weight(a, w);
+
+    const glimdd_frame_t f = glimdd_scratch_open();
+    glimdd_sparse_t Da, Db;
+    glimdd_lim_decode(a, &Da);
+    glimdd_lim_decode(b, &Db);
+
+    uint32_t phi = 0, nb = Db.n;
+    const uint64_t *kb = Db.key;
+    const glimdd_dig_t *db = Db.dig;
+    if (!glimdd_xmask_is_zero(&Da.x)) {
+        uint64_t *pk = keys_alloc(psi_room(Db.n));
+        glimdd_dig_t *pd = digs_alloc(psi_room(Db.n));
+        nb = psi_phi(Db.n, Db.key, Db.dig, &Da.x, pk, pd, &phi);
+        kb = pk;
+        db = pd;
+    }
+    uint64_t *key = keys_alloc((size_t)Da.n + nb);
+    glimdd_dig_t *dig = digs_alloc((size_t)Da.n + nb);
+    const uint32_t n = merge_add(Da.n, Da.key, Da.dig, nb, kb, db, key, dig);
+
+    const glimdd_xmask_t x = glimdd_xmask_xor(&Da.x, &Db.x);
+    const glimdd_sparse_t *const inputs[2] = { &Da, &Db };
+    const LIMDD_LIM r = label_of(&x, n, key, dig, inputs, 2, times_phase(w, phi));
+    glimdd_scratch_close(f);
+    return r;
+}
+
+static LIMDD_LIM
+sparse_inv(LIMDD_LIM a)
+{
+    /* At once, before any division. */
+    if (a == LIMDD_LIM_ZERO) return LIMDD_LIM_ZERO;
+    const EVBDD_WGT w = wgt_div(EVBDD_ONE, glimdd_lim_weight(a));
+
+    const glimdd_frame_t f = glimdd_scratch_open();
+    glimdd_sparse_t D;
+    glimdd_lim_decode(a, &D);
+    glimdd_dig_t *neg = digs_alloc(D.n);
+    digits_negate(D.n, D.dig, neg);
+
+    uint32_t phi = 0, n = D.n;
+    const uint64_t *key = D.key;
+    const glimdd_dig_t *dig = neg;
+    if (!glimdd_xmask_is_zero(&D.x)) {
+        uint64_t *pk = keys_alloc(psi_room(D.n));
+        glimdd_dig_t *pd = digs_alloc(psi_room(D.n));
+        n = psi_phi(D.n, D.key, neg, &D.x, pk, pd, &phi);
+        key = pk;
+        dig = pd;
+    }
+    const glimdd_sparse_t *const inputs[1] = { &D };
+    const LIMDD_LIM r = label_of(&D.x, n, key, dig, inputs, 1, times_phase(w, phi));
+    glimdd_scratch_close(f);
+    return r;
+}
+
+static LIMDD_LIM
+sparse_ldiv(LIMDD_LIM a, LIMDD_LIM b)
+{
+    assert(a != LIMDD_LIM_ZERO);
+    if (b == LIMDD_LIM_ZERO) return LIMDD_LIM_ZERO;
+    /* One division, of the scalars as they are: 1 / la is never interned, for the float's sake. */
+    const EVBDD_WGT w = wgt_div(glimdd_lim_weight(b), glimdd_lim_weight(a));
+
+    const glimdd_frame_t f = glimdd_scratch_open();
+    glimdd_sparse_t Da, Db;
+    glimdd_lim_decode(a, &Da);
+    glimdd_lim_decode(b, &Db);
+
+    /* d_b - d_a. */
+    glimdd_dig_t *neg = digs_alloc(Da.n);
+    digits_negate(Da.n, Da.dig, neg);
+    uint64_t *key = keys_alloc((size_t)Da.n + Db.n);
+    glimdd_dig_t *dig = digs_alloc((size_t)Da.n + Db.n);
+    uint32_t n = merge_add(Db.n, Db.key, Db.dig, Da.n, Da.key, neg, key, dig);
+
+    uint32_t phi = 0;
+    if (!glimdd_xmask_is_zero(&Da.x)) {
+        uint64_t *pk = keys_alloc(psi_room(n));
+        glimdd_dig_t *pd = digs_alloc(psi_room(n));
+        n = psi_phi(n, key, dig, &Da.x, pk, pd, &phi);
+        key = pk;
+        dig = pd;
+    }
+    const glimdd_xmask_t x = glimdd_xmask_xor(&Da.x, &Db.x);
+    const glimdd_sparse_t *const inputs[2] = { &Da, &Db };
+    const LIMDD_LIM r = label_of(&x, n, key, dig, inputs, 2, times_phase(w, phi));
+    glimdd_scratch_close(f);
+    return r;
+}
+
+static LIMDD_LIM
+sparse_rdiv(LIMDD_LIM a, LIMDD_LIM b)
+{
+    assert(b != LIMDD_LIM_ZERO);
+    if (a == LIMDD_LIM_ZERO) return LIMDD_LIM_ZERO;
+    const EVBDD_WGT w = wgt_div(glimdd_lim_weight(a), glimdd_lim_weight(b));
+
+    const glimdd_frame_t f = glimdd_scratch_open();
+    glimdd_sparse_t Da, Db;
+    glimdd_lim_decode(a, &Da);
+    glimdd_lim_decode(b, &Db);
+    const glimdd_xmask_t x = glimdd_xmask_xor(&Da.x, &Db.x);
+
+    /* Psi(-d_b, x), with x = xa ^ xb, onto d_a. */
+    glimdd_dig_t *neg = digs_alloc(Db.n);
+    digits_negate(Db.n, Db.dig, neg);
+    uint32_t phi = 0, nb = Db.n;
+    const uint64_t *kb = Db.key;
+    const glimdd_dig_t *db = neg;
+    if (!glimdd_xmask_is_zero(&x)) {
+        uint64_t *pk = keys_alloc(psi_room(Db.n));
+        glimdd_dig_t *pd = digs_alloc(psi_room(Db.n));
+        nb = psi_phi(Db.n, Db.key, neg, &x, pk, pd, &phi);
+        kb = pk;
+        db = pd;
+    }
+    uint64_t *key = keys_alloc((size_t)Da.n + nb);
+    glimdd_dig_t *dig = digs_alloc((size_t)Da.n + nb);
+    const uint32_t n = merge_add(Da.n, Da.key, Da.dig, nb, kb, db, key, dig);
+
+    const glimdd_sparse_t *const inputs[2] = { &Da, &Db };
+    const LIMDD_LIM r = label_of(&x, n, key, dig, inputs, 2, times_phase(w, phi));
+    glimdd_scratch_close(f);
+    return r;
+}
+
+/* --- The label algebra: what walks the cells ----------------------------------- */
+
+/* The next entry of arity r of the digit list at *i, reading the cells it passes; false past its end. */
+static inline bool
+next_of_arity(uint64_t *i, uint32_t r, uint64_t *key, glimdd_dig_t *dig)
+{
+    while (*i != 0) {
+        const glimdd_cell_t c = glimdd_cell_read(*i);
+        *i = glimdd_cell_tail(c);
+        if (glimdd_skey_arity(glimdd_cell_key(c)) == r) {
+            *key = glimdd_cell_key(c);
+            *dig = glimdd_cell_digit(c);
+            return true;
+        }
+    }
+    return false;
+}
+
+static int
+sparse_cmp(LIMDD_LIM a, LIMDD_LIM b)
+{
+    if (a == b) return 0;
+    if (a == LIMDD_LIM_ZERO) return -1;
+    if (b == LIMDD_LIM_ZERO) return 1;
+
+    uint64_t ia = glimdd_lim_body(a), ib = glimdd_lim_body(b);
+    if (ia != ib) {
+        uint32_t top, nnz;
+        bool xa, xb, low;
+        glimdd_lim_summary(a, &top, &xa, &low, &nnz);
+        glimdd_lim_summary(b, &top, &xb, &low, &nnz);
+
+        /* The X-parts, from the X cells, before any digit. Only one has any: it is the larger, unread. */
+        if (xa != xb) return xa ? 1 : -1;
+        if (xa) {
+            for (;;) {
+                glimdd_cell_t ca = { 0, 0 }, cb = { 0, 0 };
+                bool ax = false, bx = false;
+                if (ia != 0) {
+                    ca = glimdd_cell_read(ia);
+                    ax = glimdd_cell_is_x(ca);
+                }
+                if (ib != 0) {
+                    cb = glimdd_cell_read(ib);
+                    bx = glimdd_cell_is_x(cb);
+                }
+                if (!ax && !bx) break;
+                /* A word with a cell on one side decides for that side: its lowest bit is the lowest
+                 * qubit in which they differ. */
+                if (ax != bx) return ax ? 1 : -1;
+                const uint32_t wa = glimdd_cell_xword(ca), wb = glimdd_cell_xword(cb);
+                if (wa != wb) return wa < wb ? 1 : -1;
+                const uint64_t ma = glimdd_cell_mask(ca), mb = glimdd_cell_mask(cb), diff = ma ^ mb;
+                if (diff != 0) return (ma & diff & -diff) != 0 ? 1 : -1;
+                ia = glimdd_cell_tail(ca);
+                ib = glimdd_cell_tail(cb);
+                if (wa == LIMDD_PAULI_WORDS - 1) break;
+            }
+        }
+
+        /* Equal X-parts, so two digit heads, and two different ones, as equal heads would be one body. One
+         * pass per arity, each of them lexicographic in both lists, up to the first difference: on two
+         * canonical high labels the first pass has it. */
+        for (uint32_t r = glimdd_session.k + 1; r >= 1; r--) {
+            uint64_t pa = ia, pb = ib;
+            for (;;) {
+                uint64_t ka = 0, kb = 0;
+                glimdd_dig_t da = 0, db = 0;
+                const bool ha = next_of_arity(&pa, r, &ka, &da), hb = next_of_arity(&pb, r, &kb, &db);
+                if (!ha && !hb) break;
+                /* The smaller key's holder has a nonzero digit where the other has 0. */
+                if (!hb || (ha && ka < kb)) return 1;
+                if (!ha || kb < ka) return -1;
+                if (da != db) return da < db ? -1 : 1;
+            }
+        }
+    }
+    return glimdd_wgt_cmp(glimdd_lim_weight(a), glimdd_lim_weight(b));
+}
+
+/* X cells of x on the tail t, from the highest nonzero word down: a lookup per nonzero word. */
+static uint64_t
+xcells_cons(const glimdd_xmask_t *x, uint64_t t)
+{
+    int created;
+    for (uint32_t w = LIMDD_PAULI_WORDS; w-- > 0;) {
+        if (x->w[w] != 0) t = glimdd_lookup(glimdd_session.body, "body", x->w[w], (GLIMDD_XFLAG | w) << GLIMDD_INDEX_BITS | t, &created);
+    }
+    return t;
+}
+
+/* The least qubit of x and of the first digit, whose top qubit is given: 255 for none. */
+static inline uint32_t
+top_of(const glimdd_xmask_t *x, uint32_t digit_top)
+{
+    const uint32_t lead = glimdd_xmask_lead(x);
+    return lead < digit_top ? lead : digit_top;
+}
+
+/*
+ * k >= 1, and P, the digits with top qubit var, not empty: the rest of the list after the first digit
+ * cell, already read, is read here, once each. lo's digit list is the tail after P as it stands. hi's
+ * is gt's digits merge-added into it, down to the deepest set of gt, on its own X cells.
+ */
+static void
+split_with_prefix(uint32_t var, const glimdd_xmask_t *x, uint64_t head, glimdd_cell_t first, uint32_t nnz, EVBDD_WGT w, LIMDD_LIM *lo,
+                  LIMDD_LIM *hi)
+{
+    const glimdd_frame_t f = glimdd_scratch_open();
+    /* A saturated nnz sizes nothing, and has the list walked first. */
+    const uint32_t cap = nnz == GLIMDD_NNZ_SAT ? glimdd_body_nnz(head) : nnz;
+    uint64_t *key = keys_alloc(cap);
+    glimdd_dig_t *dig = digs_alloc(cap);
+    uint64_t *cell = keys_alloc(cap);
+    uint32_t n = 0;
+    uint64_t i = head;
+    glimdd_cell_t c = first;
+    for (;;) {
+        key[n] = glimdd_cell_key(c);
+        dig[n] = glimdd_cell_digit(c);
+        cell[n] = i;
+        n++;
+        i = glimdd_cell_tail(c);
+        if (i == 0) break;
+        c = glimdd_cell_read(i);
+    }
+    uint32_t np = 0;
+    while (np < n && glimdd_skey_top(key[np]) == var) np++;
+
+    /* {var} gives gt's phase, and {var} u b gives gt's digit on b. */
+    uint32_t phase = 0, ng = 0;
+    uint64_t *gk = keys_alloc(np);
+    glimdd_dig_t *gd = digs_alloc(np);
+    for (uint32_t e = 0; e < np; e++) {
+        glimdd_set_t a;
+        glimdd_skey_set(key[e], &a);
+        if (a.r == 1) {
+            phase = dig[e];
+            continue;
+        }
+        glimdd_set_t b;
+        memset(&b, 0, sizeof(b));
+        b.r = (uint8_t)(a.r - 1);
+        for (uint32_t j = 1; j < a.r; j++) b.a[j - 1] = a.a[j];
+        gk[ng] = glimdd_set_skey(&b);
+        gd[ng] = dig[e];
+        ng++;
+    }
+
+    /* The tail as a decoded form with no X-part, so that build shares its digits and no X cell. */
+    glimdd_sparse_t T;
+    memset(&T, 0, sizeof(T));
+    T.n = n - np;
+    T.key = key + np;
+    T.dig = dig + np;
+    T.cell = cell + np;
+    const glimdd_sparse_t *const inputs[1] = { &T };
+
+    const uint64_t lo_body = glimdd_body_build(x, T.n, T.key, T.dig, inputs, 1);
+    const uint32_t lo_summary = glimdd_summary_of(x, T.n, T.key);
+    uint64_t hi_body = lo_body;
+    uint32_t hi_summary = lo_summary;
+    if (ng != 0) {
+        glimdd_digits_sort(ng, gk, gd);
+        uint64_t *hk = keys_alloc((size_t)ng + T.n);
+        glimdd_dig_t *hd = digs_alloc((size_t)ng + T.n);
+        const uint32_t hn = merge_add(ng, gk, gd, T.n, T.key, T.dig, hk, hd);
+        hi_body = glimdd_body_build(x, hn, hk, hd, inputs, 1);
+        hi_summary = glimdd_summary_of(x, hn, hk);
+    }
+    *lo = glimdd_lim_intern(lo_body, lo_summary, w);
+    *hi = glimdd_lim_intern(hi_body, hi_summary, times_phase(w, phase));
+    glimdd_scratch_close(f);
+}
+
+static void
+sparse_split(LIMDD_LIM l, uint32_t var, bool *flip, LIMDD_LIM *lo, LIMDD_LIM *hi)
+{
+    uint32_t top, nnz;
+    bool has_x, has_low;
+    glimdd_lim_summary(l, &top, &has_x, &has_low, &nnz);
+    assert(top >= var);
+
+    /* No entry at var. */
+    if (top > var) {
+        *flip = false;
+        *lo = *hi = l;
+        return;
+    }
+    const EVBDD_WGT w = glimdd_lim_weight(l);
+    const uint32_t v = var / 64;
+
+    /* The X cells, and the first digit cell, each read once. Only the cell of word v, the head, can hold var. */
+    glimdd_xmask_t x;
+    memset(&x, 0, sizeof(x));
+    uint64_t i = glimdd_lim_body(l), vtail = 0;
+    glimdd_cell_t first = { 0, 0 };
+    while (i != 0) {
+        first = glimdd_cell_read(i);
+        if (!glimdd_cell_is_x(first)) break;
+        const uint32_t word = glimdd_cell_xword(first);
+        x.w[word] = glimdd_cell_mask(first);
+        if (word == v) vtail = glimdd_cell_tail(first);
+        i = glimdd_cell_tail(first);
+    }
+    const uint32_t first_top = i != 0 ? glimdd_skey_top(glimdd_cell_key(first)) : 255;
+
+    *flip = glimdd_xmask_has(&x, var);
+    if (*flip) glimdd_xmask_flip(&x, var);
+    const bool x_left = !glimdd_xmask_is_zero(&x);
+
+    if (first_top != var) {
+        /* P is empty, so var is in the X-part and gt = I. The digit list and the words above v stay, and
+         * has_low and nnz with them. Word v of x' keeps its tail: a lookup, or if it is 0 that tail is
+         * the head, which is the word boundary too. */
+        assert(*flip);
+        int created;
+        const uint64_t body = x.w[v] != 0
+            ? glimdd_lookup(glimdd_session.body, "body", x.w[v], (GLIMDD_XFLAG | v) << GLIMDD_INDEX_BITS | vtail, &created)
+            : vtail;
+        *lo = *hi = glimdd_lim_intern(body, glimdd_summary_pack(top_of(&x, first_top), x_left, has_low, nnz), w);
+        return;
+    }
+    if (glimdd_session.k == 0) {
+        /* g~ is a scalar: lo and hi share a body, which needs the X cells of x' on the tail. No digit is
+         * of arity <= k, and nnz <= n never saturates. */
+        assert(nnz < GLIMDD_NNZ_SAT);
+        const uint64_t after = glimdd_cell_tail(first);
+        const uint32_t next_top = after != 0 ? glimdd_skey_top(glimdd_cell_key(glimdd_cell_read(after))) : 255;
+        const uint64_t body = xcells_cons(&x, after);
+        const uint32_t summary = glimdd_summary_pack(top_of(&x, next_top), x_left, false, nnz - 1);
+        *lo = glimdd_lim_intern(body, summary, w);
+        *hi = glimdd_lim_intern(body, summary, wgt_mul(w, glimdd_phase(glimdd_cell_digit(first))));
+        return;
+    }
+    split_with_prefix(var, &x, i, first, nnz, w, lo, hi);
+}
+
+static LIMDD_LIM
+sparse_ctl(uint32_t var, LIMDD_LIM g)
+{
+    uint32_t top, nnz;
+    bool has_x, has_low;
+    glimdd_lim_summary(g, &top, &has_x, &has_low, &nnz);
+    assert(top > var);
+    if (has_x) return 0;
+    uint32_t phase;
+    if (!glimdd_wgt_phase_digit(glimdd_lim_weight(g), glimdd_session.q, &phase)) return 0;
+
+    const uint64_t head = glimdd_lim_body(g);
+    const glimdd_frame_t f = glimdd_scratch_open();
+    const size_t room = (size_t)(nnz == GLIMDD_NNZ_SAT ? glimdd_body_nnz(head) : nnz) + 1;
+    uint64_t *key = keys_alloc(room);
+    glimdd_dig_t *dig = digs_alloc(room);
+    uint32_t n = 0;
+    for (uint64_t i = head; i != 0;) {
+        const glimdd_cell_t c = glimdd_cell_read(i);
+        glimdd_set_t a;
+        glimdd_skey_set(glimdd_cell_key(c), &a);
+        if (a.r == glimdd_session.k + 1) {
+            glimdd_scratch_close(f);
+            return 0;
+        }
+        /* {var} u b: var is below every qubit of b. */
+        for (uint32_t j = a.r; j > 0; j--) a.a[j] = a.a[j - 1];
+        a.a[0] = (uint8_t)var;
+        a.r++;
+        key[n] = glimdd_set_skey(&a);
+        dig[n] = glimdd_cell_digit(c);
+        n++;
+        i = glimdd_cell_tail(c);
+    }
+    if (phase != 0) {
+        glimdd_set_t a;
+        memset(&a, 0, sizeof(a));
+        a.r = 1;
+        a.a[0] = (uint8_t)var;
+        key[n] = glimdd_set_skey(&a);
+        dig[n] = (glimdd_dig_t)phase;
+        n++;
+    }
+    glimdd_digits_sort(n, key, dig);
+    glimdd_xmask_t none;
+    memset(&none, 0, sizeof(none));
+    const LIMDD_LIM r = label_of(&none, n, key, dig, NULL, 0, EVBDD_ONE);
+    glimdd_scratch_close(f);
+    return r;
+}
+
+static uint32_t
+sparse_apply_basis(LIMDD_LIM l, uint32_t level, uint64_t *bits)
+{
+#ifndef NDEBUG
+    uint32_t top, nnz;
+    bool has_x, has_low;
+    glimdd_lim_summary(l, &top, &has_x, &has_low, &nnz);
+    assert(top >= level);
+#else
+    (void)level;
+#endif
+    /* The X cells come first in the chain, and the digits read the bits as they came in: the masks
+     * are only collected on the way, and XORed in last. */
+    glimdd_xmask_t x;
+    memset(&x, 0, sizeof(x));
+    uint64_t j = 0;
+    for (uint64_t i = glimdd_lim_body(l); i != 0;) {
+        const glimdd_cell_t c = glimdd_cell_read(i);
+        if (glimdd_cell_is_x(c)) {
+            x.w[glimdd_cell_xword(c)] = glimdd_cell_mask(c);
+        } else {
+            glimdd_set_t a;
+            glimdd_skey_set(glimdd_cell_key(c), &a);
+            bool inside = true;
+            for (uint32_t e = 0; e < a.r && inside; e++) inside = ((bits[a.a[e] / 64] >> (a.a[e] % 64)) & 1) != 0;
+            if (inside) j += glimdd_cell_digit(c);
+        }
+        i = glimdd_cell_tail(c);
+    }
+    for (uint32_t w = 0; w < LIMDD_PAULI_WORDS; w++) bits[w] ^= x.w[w];
+    return (uint32_t)(j % glimdd_session.q);
+}
+
+static LIMDD_LIM
+sparse_drop_low(LIMDD_LIM l)
+{
+    uint32_t top, nnz;
+    bool has_x, has_low;
+    glimdd_lim_summary(l, &top, &has_x, &has_low, &nnz);
+    if (!has_low) return l;
+
+    const glimdd_frame_t f = glimdd_scratch_open();
+    glimdd_sparse_t D;
+    glimdd_lim_decode(l, &D);
+    uint64_t *key = keys_alloc(D.n);
+    glimdd_dig_t *dig = digs_alloc(D.n);
+    uint32_t n = 0;
+    for (uint32_t e = 0; e < D.n; e++) {
+        if (glimdd_skey_arity(D.key[e]) == glimdd_session.k + 1) {
+            key[n] = D.key[e];
+            dig[n] = D.dig[e];
+            n++;
+        }
+    }
+    const glimdd_sparse_t *const inputs[1] = { &D };
+    const LIMDD_LIM r = label_of(&D.x, n, key, dig, inputs, 1, glimdd_lim_weight(l));
+    glimdd_scratch_close(f);
+    return r;
+}
+
+/* --- The label algebra: through the session's codec ------------------------------ */
+
+LIMDD_LIM
+glimdd_lim_mul(LIMDD_LIM a, LIMDD_LIM b)
+{
+    return glimdd_session.codec->mul(a, b);
+}
+
+LIMDD_LIM
+glimdd_lim_inverse(LIMDD_LIM a)
+{
+    return glimdd_session.codec->inv(a);
+}
+
+LIMDD_LIM
+glimdd_lim_ldiv(LIMDD_LIM a, LIMDD_LIM b)
+{
+    return glimdd_session.codec->ldiv(a, b);
+}
+
+LIMDD_LIM
+glimdd_lim_rdiv(LIMDD_LIM a, LIMDD_LIM b)
+{
+    return glimdd_session.codec->rdiv(a, b);
+}
+
+int
+glimdd_lim_cmp(LIMDD_LIM a, LIMDD_LIM b)
+{
+    return glimdd_session.codec->cmp(a, b);
+}
+
+void
+glimdd_lim_split(LIMDD_LIM l, uint32_t var, bool *flip, LIMDD_LIM *lo, LIMDD_LIM *hi)
+{
+    glimdd_session.codec->split(l, var, flip, lo, hi);
+}
+
+LIMDD_LIM
+glimdd_lim_ctl_at(uint32_t var, LIMDD_LIM g)
+{
+    return glimdd_session.codec->ctl(var, g);
+}
+
+uint32_t
+glimdd_lim_apply_basis(LIMDD_LIM l, uint32_t level, uint64_t *bits)
+{
+    return glimdd_session.codec->apply_basis(l, level, bits);
+}
+
+LIMDD_LIM
+glimdd_lim_drop_low(LIMDD_LIM l)
+{
+    return glimdd_session.codec->drop_low(l);
+}
+
+LIMDD_LIM
+glimdd_lim_flip_at(uint32_t var)
+{
+    assert(glimdd_session.x && var < glimdd_session.n);
+    glimdd_xmask_t x;
+    memset(&x, 0, sizeof(x));
+    glimdd_xmask_flip(&x, var);
+    return glimdd_lim_make(&x, 0, NULL, NULL, EVBDD_ONE);
+}
+
+bool
+glimdd_lim_is_high_shape(LIMDD_LIM l)
+{
+    uint32_t top, nnz;
+    bool has_x, has_low;
+    glimdd_lim_summary(l, &top, &has_x, &has_low, &nnz);
+    return !has_low;
+}
+
+/* wgt_fprint, without what it has at its ends: on qisq2 a tab and a newline, which a label must not hold. */
+static void
+scalar_fprint(FILE *out, EVBDD_WGT w)
+{
+    char *text = NULL;
+    size_t len = 0;
+    FILE *mem = open_memstream(&text, &len);
+    if (mem == NULL) {
+        fprintf(stderr, "sylvan: glimdd cannot print a weight: no memory for its text\n");
+        exit(1);
+    }
+    wgt_fprint(mem, w);
+    fclose(mem);
+    size_t from = 0;
+    while (from < len && isspace((unsigned char)text[from])) from++;
+    while (len > from && isspace((unsigned char)text[len - 1])) len--;
+    fwrite(text + from, 1, len - from, out);
+    free(text);
+}
+
+typedef struct {
+    glimdd_set_t set;
+    uint32_t digit;
+} printed_digit_t;
+
+/* The sets read as words: {0} before {0,2} before {0,2,3} before {0,3} before {1}. */
+static int
+printed_digit_cmp(const void *pa, const void *pb)
+{
+    const glimdd_set_t *a = &((const printed_digit_t *)pa)->set, *b = &((const printed_digit_t *)pb)->set;
+    for (uint32_t i = 0; i < a->r && i < b->r; i++)
+        if (a->a[i] != b->a[i]) return a->a[i] < b->a[i] ? -1 : 1;
+    return a->r < b->r ? -1 : a->r > b->r ? 1 : 0;
+}
+
+void
+glimdd_lim_fprint(FILE *out, LIMDD_LIM l)
+{
+    scalar_fprint(out, glimdd_lim_weight(l));
+    fprintf(out, " *");
+
+    const glimdd_frame_t f = glimdd_scratch_open();
+    glimdd_sparse_t D;
+    glimdd_lim_decode(l, &D);
+    bool any = false;
+    for (uint32_t j = 0; j < glimdd_session.n; j++) {
+        if (glimdd_xmask_has(&D.x, j)) {
+            fprintf(out, "%s%u", any ? "," : " X[", j);
+            any = true;
+        }
+    }
+    if (any) fprintf(out, "]");
+
+    printed_digit_t *e = (printed_digit_t *)glimdd_scratch_alloc((size_t)D.n * sizeof(printed_digit_t));
+    for (uint32_t i = 0; i < D.n; i++) {
+        glimdd_skey_set(D.key[i], &e[i].set);
+        e[i].digit = D.dig[i];
+    }
+    qsort(e, D.n, sizeof(printed_digit_t), printed_digit_cmp);
+    for (uint32_t i = 0; i < D.n; i++) {
+        fprintf(out, " R%u[", glimdd_session.q);
+        for (uint32_t j = 0; j < e[i].set.r; j++) fprintf(out, "%s%u", j > 0 ? "," : "", e[i].set.a[j]);
+        fprintf(out, "]^%u", e[i].digit);
+    }
+    if (!any && D.n == 0) fprintf(out, " I");
+    glimdd_scratch_close(f);
+}
+
 /* --- The session ---------------------------------------------------------- */
 
 static llmsset_t
@@ -669,7 +1514,15 @@ const glimdd_body_ops_t glimdd_body_codecs[GLIMDD_BODY_CODECS] = {
         .make        = sparse_make,
         .decode      = sparse_decode,
         .xmask       = sparse_xmask,
-        /* mul, inv, ldiv, rdiv, split, ctl, drop_low, cmp and apply_basis: step S6 */
+        .mul         = sparse_mul,
+        .inv         = sparse_inv,
+        .ldiv        = sparse_ldiv,
+        .rdiv        = sparse_rdiv,
+        .split       = sparse_split,
+        .ctl         = sparse_ctl,
+        .drop_low    = sparse_drop_low,
+        .cmp         = sparse_cmp,
+        .apply_basis = sparse_apply_basis,
         .mark        = sparse_mark,
         .nnz         = sparse_nnz,
     },

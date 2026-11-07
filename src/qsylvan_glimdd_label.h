@@ -91,6 +91,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include <sylvan_int.h>
 
@@ -363,6 +364,119 @@ EVBDD_WGT glimdd_omega2q_entry(uint32_t j);
 /** w_q^j for j < q. */
 EVBDD_WGT glimdd_phase(uint32_t j);
 
+/**
+ * The p with w = w_P^p, for P = q or P = 2q; false if w is no such power. On exact weights by
+ * index with the omega table, as equal values have equal indices there. On complex weights
+ * | |w| - 1 | and the distance of arg(w) to the nearest multiple of 2 pi / P are both within
+ * limdd_lim_float_tol: that distance in units of 2 pi / P, or in radians once such a unit
+ * is shorter than a radian, as the rounding of an argument is in radians and at large P
+ * exceeds the band in those short units.
+ */
+bool glimdd_wgt_phase_digit(EVBDD_WGT w, uint32_t P, uint32_t *p);
+
+/**
+ * The e in p0 + step Z (mod 2q) with the least arg(lambda w_2q^e) in [0, 2 pi), for a step that
+ * divides 2q and with p0 below 2q. Three candidates around -floor(arg / unit), compared by
+ * glimdd_wgt_cmp. On qisq2 at q = 8 p0 and step must be even, which a Debug build asserts.
+ */
+uint32_t glimdd_wgt_best_exponent(EVBDD_WGT lambda, uint32_t p0, uint32_t step);
+
+/**
+ * The note's order on scalars: by |w|, then by arg w in [0, 2 pi), on the double images; negative,
+ * 0 or positive as a precedes, equals or follows b. Equal weights give 0. On complex weights a
+ * comparison decides only outside the band of limdd_lim_float_tol relative to the larger modulus,
+ * floored at limdd_lim_float_tol_abs, and an argument within the band of 2 pi counts as 0. On
+ * exact weights the moduli compare with a relative band of 1e-13, as lambda and lambda w^j have
+ * equal moduli whose images may differ in the last bit, and the arguments compare exactly. A
+ * deterministic function of the values, not transitive within a band.
+ */
+int glimdd_wgt_cmp(EVBDD_WGT a, EVBDD_WGT b);
+
+/* --- The label algebra ------------------------------------------------------- */
+
+/*
+ * What each routine costs in body cells is the design's table "Cells per operation", for a label
+ * whose nnz is not saturated; a saturated one is walked first, and its reads double. A lookup is
+ * one glimdd_lookup, hit or miss. "Build" is the count of glimdd_body_build. All compute in one
+ * scratch frame, of their own, and make no Lace call.
+ */
+
+/**
+ * a b, as matrices in that order, the zero map if either is:
+ *     (la D_a X^xa)(lb D_b X^xb) = la lb w_q^Phi(d_b, xa) D(d_a + Psi(d_b, xa)) X^(xa ^ xb).
+ * A zero factor or an identity body touches no cell. Otherwise reads c(xa) + c(xb) + nnz_a +
+ * nnz_b, the lookups of a build with both as inputs.
+ */
+LIMDD_LIM glimdd_lim_mul(LIMDD_LIM a, LIMDD_LIM b);
+
+/** a^-1, LIMDD_LIM_ZERO for the zero map. Reads c(x) + nnz, the lookups of a build with a as input. */
+LIMDD_LIM glimdd_lim_inverse(LIMDD_LIM a);
+
+/**
+ * a^-1 b, with one division of the scalars and without interning 1 / la. a is not the zero map,
+ * which a Debug build asserts; a zero b gives ZERO with no cell touched. Costs as glimdd_lim_mul.
+ */
+LIMDD_LIM glimdd_lim_ldiv(LIMDD_LIM a, LIMDD_LIM b);
+
+/** a b^-1, as glimdd_lim_ldiv: b is not the zero map, and a zero a gives ZERO with no cell touched. */
+LIMDD_LIM glimdd_lim_rdiv(LIMDD_LIM a, LIMDD_LIM b);
+
+/**
+ * The note's def:order: the X-parts, top-most qubit first; the digits in order (15); the scalars by
+ * glimdd_wgt_cmp, with ZERO least. Negative, 0 or positive as a precedes, equals or follows b. It walks
+ * the cells and decodes nothing: no lookup, no read if the bodies are equal or only one has an
+ * X-part, at most 2 W reads for the X-parts, and at most (k + 1)(nnz_a + nnz_b) for the digits, one
+ * pass per arity up to the first difference.
+ */
+int glimdd_lim_cmp(LIMDD_LIM a, LIMDD_LIM b);
+
+/**
+ * The note's lem:split of l, a label on Q_var, which a Debug build asserts: l = ctl_var(gt) X_var^flip
+ * (I (x) A'), with *lo = A' and *hi = gt A'. Without an entry at var, flip = 0 and lo = hi = l, with no
+ * read and no lookup of either kind. At k = 0, or with no digit whose top qubit is var, it walks the
+ * cells it needs and decodes nothing:
+ *   no such digit: at most c(x) + 1 reads, and a lookup if word var / 64 of x' is not 0;
+ *   k = 0, with one: c(x) + 2 reads at most, and c' lookups, c' the nonzero words of x';
+ *   k >= 1, with some: c(x) + nnz reads, and c' lookups, and if gt has digits a build for hi on the
+ *   tail, with c' more.
+ * LIM lookups: one if hi = lo, otherwise two.
+ */
+void glimdd_lim_split(LIMDD_LIM l, uint32_t var, bool *flip, LIMDD_LIM *lo, LIMDD_LIM *hi);
+
+/** X_var with scalar 1, in a group with X, which a Debug build asserts: one body lookup, one LIM lookup. */
+LIMDD_LIM glimdd_lim_flip_at(uint32_t var);
+
+/**
+ * ctl_var(g) with scalar 1, for a label g on qubits past var, which a Debug build asserts, when g is in
+ * D_{k-1}: no X-part, no digit of arity k + 1, a scalar w_q^c. Otherwise 0, which is no label. It
+ * reads nothing if g has an X-part or no such scalar. Otherwise reads g's digits, stopping at one of
+ * arity k + 1, and then a lookup per digit and one if c is not 0.
+ */
+LIMDD_LIM glimdd_lim_ctl_at(uint32_t var, LIMDD_LIM g);
+
+/**
+ * The bra action of l = lambda D(d) X^x, a label on Q_level, which a Debug build asserts, on a basis state
+ * of LIMDD_PAULI_WORDS words: <b| l = lambda w_q^j <b ^ x|. bits becomes b ^ x. Returns j mod q, summed in
+ * 64 bits over the digits of b as it came in. It walks the cells, c(x) + nnz reads, and no lookup.
+ */
+uint32_t glimdd_lim_apply_basis(LIMDD_LIM l, uint32_t level, uint64_t *bits);
+
+/**
+ * The label, for example "w * X[0,3] R8[0]^3 R8[0,2]^5", or "w * I" on the identity body, with the
+ * scalar as wgt_fprint has it but for white space at its ends, the X qubits ascending and the digits by
+ * their sets read as words. No newline.
+ */
+void glimdd_lim_fprint(FILE *out, LIMDD_LIM l);
+
+/** Whether l has only a scalar, X cells and digits of arity k + 1, the shape of a canonical high label. From the summary. */
+bool glimdd_lim_is_high_shape(LIMDD_LIM l);
+
+/**
+ * l without its digits of arity <= k. Returns l if it has none, with no cell touched. Otherwise reads
+ * c(x) + nnz, the lookups of a build with l as input.
+ */
+LIMDD_LIM glimdd_lim_drop_low(LIMDD_LIM l);
+
 /* --- Row words ------------------------------------------------------------- */
 
 /** A row word: phase:24 | body index:40. */
@@ -391,8 +505,8 @@ glimdd_rowword_body(uint64_t word)
  * A representation of bodies, chosen at init from glimdd_body_codecs[]. The entries are whole
  * operations: "build with inputs" is the sparse codec's own and sits behind them, and a codec
  * without cells fills only n, x, key and dig of the decoded form, so that the design's cell costs
- * are those of `sparse`. M2's only instance is `sparse`. Step S6 fills the entries of its
- * operations, which are NULL until then.
+ * are those of `sparse`. M2's only instance is `sparse`. flip_at goes through make and has no
+ * entry of its own, as do fprint, through decode, and is_high_shape, from the summary.
  */
 typedef struct glimdd_body_ops {
     const char *name;
