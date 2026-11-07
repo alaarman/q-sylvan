@@ -26,7 +26,9 @@
  *   L8   on make: sessions over the design's grid of groups; the canonical form from the
  *        raw cells, the summary, decode(make(x, d)) = (x, d), the digit head, the X-part in
  *        one word, masks that look like keys, the conversions of elements; and in a Debug
- *        build what make, decode, the X-parts and build cost, by the counters;
+ *        build what make, decode, the X-parts and build cost, by the counters. Beyond the
+ *        grid, each cheap: labels at k = 3 to 6, and indices past 32 bits, in the fields
+ *        everywhere and in real tables where the system gives such virtual memory;
  *   L9   full tables and init's limits, in forked children.
  * Beyond the fixtures, which stop at q = 8, k = 2 and 4 qubits:
  *   L2x  every routine on elements against an exact monomial oracle written here
@@ -51,8 +53,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#if defined(__APPLE__)
+#include <malloc/malloc.h>
+#endif
 
 #include <lace.h>
 #include <sylvan.h>
@@ -76,6 +83,18 @@
 #if __has_feature(address_sanitizer)
 #define TEST_ASAN 1
 #endif
+#endif
+
+#ifdef NDEBUG
+/*
+ * With NDEBUG the library has no counters of cells (D33): no symbol and no instruction. This
+ * program defines the names itself, as the check of that which a test run can make: if the
+ * library's object has them too, this test does not link. It uses none of them.
+ */
+uint64_t glimdd_tls_lookups = 0, glimdd_tls_reads = 0;
+void glimdd_count_reset(void) {}
+uint64_t glimdd_count_lookups(void) { return 0; }
+uint64_t glimdd_count_reads(void) { return 0; }
 #endif
 
 /* --- Helpers -------------------------------------------------------------- */
@@ -163,13 +182,12 @@ child_leave(void)
 }
 #endif
 
-/*
- * Run body(arg) in a child, its stderr in a pipe; it must end with the exit status, and
- * with status 0 say nothing and otherwise say <text>. Lace is not running: a fork copies
- * a single thread.
- */
+/* What the last child said on stderr. */
+static char child_said[4096];
+
+/* Run body(arg) in a child, its stderr in child_said, and tell its wait status. Lace is not running: a fork copies a single thread. */
 static int
-child_run(void (*body)(const void *), const void *arg, int status, const char *text, const char *what)
+child_wait(void (*body)(const void *), const void *arg, int *st)
 {
     int fd[2];
     test_assert(pipe(fd) == 0);
@@ -188,22 +206,29 @@ child_run(void (*body)(const void *), const void *arg, int status, const char *t
     }
     close(fd[1]);
 
-    char out[4096];
     size_t len = 0;
     for (;;) {
-        const ssize_t r = read(fd[0], out + len, sizeof(out) - 1 - len);
+        const ssize_t r = read(fd[0], child_said + len, sizeof(child_said) - 1 - len);
         if (r <= 0) break;
         len += (size_t)r;
     }
-    out[len] = '\0';
+    child_said[len] = '\0';
     close(fd[0]);
 
+    test_assert(waitpid(pid, st, 0) == pid);
+    return 0;
+}
+
+/* Run body(arg) in a child: it must end with the exit status, and with status 0 say nothing and otherwise say <text>. */
+static int
+child_run(void (*body)(const void *), const void *arg, int status, const char *text, const char *what)
+{
     int st = 0;
-    test_assert(waitpid(pid, &st, 0) == pid);
-    const bool said = status == 0 ? len == 0 : strstr(out, text) != NULL;
+    if (child_wait(body, arg, &st)) return 1;
+    const bool said = status == 0 ? child_said[0] == '\0' : strstr(child_said, text) != NULL;
     if (!WIFEXITED(st) || WEXITSTATUS(st) != status || !said) {
         fprintf(stderr, "%s: wanted exit status %d saying \"%s\"; wait status %d, it said:\n%s\n",
-                what, status, status == 0 ? "" : text, st, out);
+                what, status, status == 0 ? "" : text, st, child_said);
         return 1;
     }
     return 0;
@@ -388,6 +413,7 @@ l1_key_round_trip(const glimdd_set_t *a)
 {
     const uint64_t skey = glimdd_set_skey(a), okey = glimdd_set_okey(a);
     test_assert(glimdd_skey_top(skey) == a->a[0] && glimdd_skey_arity(skey) == a->r);
+    test_assert(glimdd_skey_kind(skey) == 8u - a->r);
     glimdd_set_t u;
     memset(&u, 0xa5, sizeof(u));
     glimdd_skey_set(skey, &u);
@@ -1858,6 +1884,8 @@ struct session {
     size_t nodes, body, lim, stab, weights;
     int (*fn)(const session_t *);
     size_t wide_n;      /* if not 0, the qubits init is told, where they do not fit n */
+    double tol;         /* the weight table's tolerance; negative for its default */
+    bool huge;          /* tables of virtual memory: nothing may walk their bitmaps, so no table counts */
     uint32_t mode;      /* for fn */
     uint64_t seed;      /* for fn */
 };
@@ -1878,13 +1906,18 @@ session_of(uint32_t n, uint32_t k, uint32_t q, bool x, int backend, int (*fn)(co
     S.lim = (size_t)1 << 14;
     S.stab = (size_t)1 << 14;
     S.weights = (size_t)1 << 14;
+    S.tol = -1.0;
     S.fn = fn;
     S.seed = test_seed;
     return S;
 }
 
+/* All of the session's record is zero between sessions: "clear the static state", design 4.2. */
+static const glimdd_session_t no_session = { .body = NULL };
+
 TASK_1(int, session_task, const session_t *, S)
 {
+    test_assert(memcmp(&glimdd_session, &no_session, sizeof(no_session)) == 0);
     const limdd_group_spec_t spec = { .k = S->k, .q = S->q, .x = S->x };
     const limdd_group_t *const g = glimdd_group(spec);
     limdd_nodes_init_with(g, S->wide_n != 0 ? S->wide_n : S->n, S->nodes, S->body, S->lim, S->stab);
@@ -1896,8 +1929,7 @@ TASK_1(int, session_task, const session_t *, S)
     /* What the session's quit leaves behind (design 4.2). */
     test_assert(limdd_group == &limdd_group_pauli);
     test_assert(LIMDD_LIM_IDENTITY == 0 && LIMDD_LIM_ZERO == 0);
-    test_assert(glimdd_session.body == NULL && glimdd_session.lim == NULL && glimdd_session.stab == NULL);
-    test_assert(glimdd_session.omega2q == NULL);
+    test_assert(memcmp(&glimdd_session, &no_session, sizeof(no_session)) == 0);
     return rc;
 }
 
@@ -1907,7 +1939,7 @@ session_run(const session_t *S)
     lace_start(S->workers, 0);
     sylvan_set_sizes(1LL << 14, 1LL << 14, 1LL << 14, 1LL << 14);
     sylvan_init_package();
-    qsylvan_init_simulator(S->weights, S->weights, -1, S->backend, NORM_LOW);
+    qsylvan_init_simulator(S->weights, S->weights, S->tol, S->backend, NORM_LOW);
     const int rc = RUN(session_task, S);
     sylvan_quit();
     lace_stop();
@@ -2388,6 +2420,9 @@ readers_check(const part_t *P, LIMDD_LIM l, const raw_t *R)
 
 /* --- L8 (h): the conversions ---------------------------------------------------------- */
 
+/* Past this many lanes at a level an element is too large to make for every label. Above any level of the design's grid at W <= 2. */
+#define CONV_LANES ((uint32_t)1 << 20)
+
 /* e against the part it should hold: the digits at their columns, every other lane 0. */
 static int
 elem_same_part(const glimdd_xel_t *e, const part_t *P)
@@ -2421,15 +2456,22 @@ conversions_check(const session_t *S, uint64_t *rng, const part_t *P, LIMDD_LIM 
 
     /* The same at a level above its own, where the session's layout is larger. */
     if (level > 0 && glimdd_level_M(0) <= 4096) {
+        COUNT_OPEN();
         const glimdd_xel_t up = xel_from_lim(l, 0, &lambda);
+        COUNT_IS(0, c + nd);
+        COUNT_OPEN();
         test_assert(up.level == 0 && xel_to_lim(&up, lambda) == l);
+        COUNT_IS(nd + c, 0);
     }
 
     /* A phase on the element goes into the scalar: lambda w_2q^p, and ZERO stays ZERO. */
     const bool all_powers = !(S->backend == QISQ2_MAP && S->q == 8);
     const uint32_t p = (uint32_t)rnd_below(rng, 2 * (uint64_t)S->q) & (all_powers ? UINT32_MAX : ~UINT32_C(1));
     e.p = p;
-    test_assert(xel_to_lim(&e, lambda) == limdd_group->with_weight(l, p == 0 ? lambda : wgt_mul(lambda, glimdd_omega2q(p))));
+    const LIMDD_LIM phased = limdd_group->with_weight(l, p == 0 ? lambda : wgt_mul(lambda, glimdd_omega2q(p)));
+    COUNT_OPEN();
+    test_assert(xel_to_lim(&e, lambda) == phased);
+    COUNT_IS(nd + c, 0);
     COUNT_OPEN();
     test_assert(xel_to_lim(&e, EVBDD_ZERO) == LIMDD_LIM_ZERO);
     COUNT_IS(0, 0);
@@ -2449,7 +2491,9 @@ conversions_check(const session_t *S, uint64_t *rng, const part_t *P, LIMDD_LIM 
     const uint64_t bare = xel_to_body(&e, GLIMDD_WORD_BODY);
     COUNT_IS(nd + c, 0);
     test_assert(bare == body);
+    COUNT_OPEN();
     const glimdd_xel_t eb = xel_from_body(bare, GLIMDD_WORD_BODY, level);
+    COUNT_IS(0, c + nd);
     test_assert(eb.p == 0);
     if (elem_same_part(&eb, P)) return 1;
 
@@ -2468,9 +2512,13 @@ conversions_check(const session_t *S, uint64_t *rng, const part_t *P, LIMDD_LIM 
     const glimdd_xel_t rb = xel_from_body(row, GLIMDD_WORD_ROW, level);
     COUNT_IS(0, nd);
     test_assert(xel_eq(&rb, &er));
+    COUNT_OPEN();
     const uint64_t rowbare = xel_to_body(&er, GLIMDD_WORD_BODY);
+    COUNT_IS(nd, 0);
     test_assert(rowbare == dhead);
+    COUNT_OPEN();
     const glimdd_xel_t rc = xel_from_body(rowbare, GLIMDD_WORD_BODY, level);
+    COUNT_IS(0, nd);
     test_assert(rc.p == 0 && glimdd_xmask_is_zero(&rc.x));
     FRAME_CLOSE(f);
     return 0;
@@ -2479,6 +2527,14 @@ conversions_check(const session_t *S, uint64_t *rng, const part_t *P, LIMDD_LIM 
 /* --- L8 on make: one part, through every route S5 has ------------------------------------ */
 
 static uint64_t l8_labels = 0, l8_with_x = 0, l8_with_digits = 0, l8_two_words = 0, l8_low = 0, l8_x_and_digits = 0;
+
+/* The table counts, or zeroes on a session too large to count, where a test of "no new cell" then says nothing. */
+static void
+counts_of(const session_t *S, size_t *body, size_t *lim, size_t *stab)
+{
+    *body = *lim = *stab = 0;
+    if (!S->huge) glimdd_table_counts(body, lim, stab);
+}
 
 /* All that holds of the label of a part. */
 static int
@@ -2491,11 +2547,11 @@ part_check(const session_t *S, uint64_t *rng, const part_t *P)
     size_t b0, l0, s0, b1, l1, s1;
 
     /* A zero scalar is ZERO, with no cell touched. */
-    glimdd_table_counts(&b0, &l0, &s0);
+    counts_of(S, &b0, &l0, &s0);
     COUNT_OPEN();
     test_assert(glimdd_lim_make(&P->x, nd, P->key, P->dig, EVBDD_ZERO) == LIMDD_LIM_ZERO);
     COUNT_IS(0, 0);
-    glimdd_table_counts(&b1, &l1, &s1);
+    counts_of(S, &b1, &l1, &s1);
     test_assert(b1 == b0 && l1 == l0 && s1 == s0);
 
     /* make: a lookup per digit and per nonzero word, and no read. */
@@ -2522,7 +2578,7 @@ part_check(const session_t *S, uint64_t *rng, const part_t *P)
     }
 
     /* Equal group parts have equal handles, in any order of the digits, and no new cell. */
-    glimdd_table_counts(&b0, &l0, &s0);
+    counts_of(S, &b0, &l0, &s0);
     uint64_t *key = (uint64_t *)glimdd_scratch_alloc(((size_t)nd + 1) * sizeof(uint64_t));
     glimdd_dig_t *dig = dig_alloc(nd + 1);
     memcpy(key, P->key, (size_t)nd * sizeof(uint64_t));
@@ -2542,7 +2598,7 @@ part_check(const session_t *S, uint64_t *rng, const part_t *P)
     COUNT_OPEN();
     test_assert(glimdd_body_make(&P->x, nd, key, dig) == body);
     COUNT_IS(nd + c, 0);
-    glimdd_table_counts(&b1, &l1, &s1);
+    counts_of(S, &b1, &l1, &s1);
     test_assert(b1 == b0 && l1 == l0 && s1 == s0);
 
     /* The sort that make uses, by itself: what the cells hold. */
@@ -2577,7 +2633,7 @@ part_check(const session_t *S, uint64_t *rng, const part_t *P)
     test_assert((body2 == body) == (glimdd_xmask_cmp(&other, &P->x) == 0));
 
     /* (h). */
-    if (conversions_check(S, rng, P, l, w)) return 1;
+    if (glimdd_level_M(P->level) <= CONV_LANES && conversions_check(S, rng, P, l, w)) return 1;
 
     l8_labels++;
     if (c != 0) l8_with_x++;
@@ -2896,7 +2952,7 @@ constants_check(const session_t *S)
         /* The conversions at any level: the identity element, and the scalar apart. */
         EVBDD_WGT lambda = 0;
         COUNT_OPEN();
-        const glimdd_xel_t e = xel_from_lim(both[i], S->n / 2, &lambda);
+        const glimdd_xel_t e = xel_from_lim(both[i], glimdd_level_M(S->n / 2) <= CONV_LANES ? S->n / 2 : S->n, &lambda);
         COUNT_IS(0, 0);
         test_assert(lambda == g->weight(both[i]) && e.p == 0 && glimdd_xmask_is_zero(&e.x));
         COUNT_OPEN();
@@ -2945,6 +3001,12 @@ constants_check(const session_t *S)
     return 0;
 }
 
+static int
+word_cmp(const void *a, const void *b)
+{
+    return sign_of(*(const uint64_t *)a, *(const uint64_t *)b);
+}
+
 /* How far a weight is from exp(pi i j / q). */
 static double
 omega_error(EVBDD_WGT w, uint32_t j, uint32_t q)
@@ -2977,6 +3039,17 @@ omega_check(const session_t *S)
         /* The exact table holds no two equal, and neither does a float one at these q. */
         if (j > 0) test_assert(w != glimdd_omega2q_entry(0));
     }
+    /* No two the same, whichever the session's q, of those the table holds. */
+    const glimdd_frame_t f = glimdd_scratch_open();
+    uint64_t *seen = (uint64_t *)glimdd_scratch_alloc((size_t)q2 * sizeof(uint64_t));
+    uint64_t present = 0;
+    for (uint64_t j = 0; j < q2; j++) {
+        if (!(exact && q == 8 && j % 2 == 1)) seen[present++] = glimdd_omega2q_entry((uint32_t)j);
+    }
+    qsort(seen, present, sizeof(uint64_t), word_cmp);
+    for (uint64_t i = 1; i < present; i++) test_assert(seen[i - 1] != seen[i]);
+    FRAME_CLOSE(f);
+
     /* Quarter turns are exact on both backends. */
     const complex_t half = weight_as_complex(glimdd_omega2q(q));
     test_assert(half.r == -1.0 && half.i == 0.0);
@@ -3071,9 +3144,6 @@ l8_grid(void)
            " in two words or more, %" PRIu64 " with digits, %" PRIu64 " with both, %" PRIu64 " with has_low; %" PRIu64
            " builds with inputs\n", sessions, exact, l8_labels, l8_with_x, l8_two_words, l8_with_digits, l8_x_and_digits, l8_low,
            build_cases);
-#ifndef NDEBUG
-    printf("L8 (i), in a build without NDEBUG: %" PRIu64 " counted operations\n", count_checks);
-#endif
     return 0;
 }
 
@@ -3166,6 +3236,281 @@ l8_top_q(void)
     return 0;
 }
 
+/* --- Beyond the grid of 5.2: labels at k = 3 to 6, the rest of 0.3's range ------------------- */
+
+static uint64_t arity_labels = 0, arity_runs = 0;
+
+/*
+ * All of a grid session; and for each arity a run of neighbouring columns, sets that differ in their
+ * last qubit only, so that a key's lowest field decides between them. At arity r that is the field
+ * of a_r, which at r > 3 a key's top 32 bits do not hold.
+ */
+static int
+arity_session(const session_t *S)
+{
+    uint64_t rng = S->seed ^ ((uint64_t)S->n << 40) ^ ((uint64_t)S->k << 32) ^ ((uint64_t)S->q << 16) ^ (S->x ? 2 : 0);
+    if (session_checks(S)) return 1;
+    for (uint32_t r = S->k + 1; r >= 1; r--) {
+        const uint32_t level = (uint32_t)rnd_below(&rng, S->n - (S->k + 1) + 1);
+        const uint32_t from = glimdd_level_off(level, r), to = glimdd_level_off(level, r - 1);
+        const uint32_t count = to - from < PART_MAX ? to - from : PART_MAX;
+        test_assert(count >= 1);
+        const uint32_t first = from + (uint32_t)rnd_below(&rng, to - from - count + 1);
+        const glimdd_frame_t f = glimdd_scratch_open();
+        part_t P = part_alloc(level, count);
+        x_random(S, &rng, level, &P.x);
+        /* From the last to the first, so that make must sort them. */
+        for (uint32_t i = count; i-- > 0;) {
+            glimdd_set_t a;
+            glimdd_col_set(level, first + i, &a);
+            test_assert(a.r == r);
+            part_add(&P, &a, digit_random(S, &rng));
+        }
+        if (part_check(S, &rng, &P)) {
+            fprintf(stderr, "a run of %u columns of arity %u at level %u\n", count, r, level);
+            return 1;
+        }
+        FRAME_CLOSE(f);
+        arity_runs++;
+    }
+    arity_labels += 12 * test_scale;
+    return 0;
+}
+
+static int
+l8_arity(void)
+{
+    /* At n = 64, k <= 6, and at n = 128, k <= 4 (design 0.3). */
+    static const struct { uint32_t n, k; } grid[] = {
+        { 16, 3 }, { 16, 4 }, { 16, 5 }, { 16, 6 }, { 64, 3 }, { 64, 4 }, { 64, 5 }, { 64, 6 }, { 128, 3 }, { 128, 4 },
+    };
+    static const uint32_t qs[] = { 2, 3, 8 };
+    uint32_t sessions = 0, largest = 0;
+    for (size_t i = 0; i < sizeof(grid) / sizeof(grid[0]); i++) {
+        if (grid[i].n > TEST_MAX_QUBITS) continue;
+        for (size_t iq = 0; iq < sizeof(qs) / sizeof(qs[0]); iq++) {
+            for (uint32_t x = 0; x < 2; x++) {
+                const session_t S = session_of(grid[i].n, grid[i].k, qs[iq], x != 0, COMP_HASHMAP, arity_session);
+                if (session_run(&S)) {
+                    fprintf(stderr, "session n = %u, k = %u, q = %u, X %s\n", grid[i].n, grid[i].k, qs[iq], x != 0 ? "on" : "off");
+                    return 1;
+                }
+                sessions++;
+                if (grid[i].n > largest) largest = grid[i].n;
+            }
+        }
+    }
+    printf("L8 beyond the grid: %u sessions at k = 3 to 6, n up to %u: %" PRIu64 " random labels, %" PRIu64 " runs of neighbouring sets\n",
+           sessions, largest, arity_labels, arity_runs);
+    return 0;
+}
+
+/* --- Indices past 32 bits: the 40-bit tails of 2.2, the index field of 2.3 ---------------------- */
+
+/*
+ * What a word holds needs no table of that size: an index is a number to the routines that only pass it
+ * on. So these run everywhere, on cells whose tails lead nowhere, which nothing here follows.
+ */
+static int
+wide_fields_session(const session_t *S)
+{
+    static const uint64_t wide[] = { UINT64_C(1) << 32, (UINT64_C(1) << 32) + 5, (UINT64_C(1) << 39) + 5, (UINT64_C(1) << 40) - 1 };
+    const uint32_t xw = (S->n - 1) / 64, last = LIMDD_PAULI_WORDS - 1, digit = S->q - 1;
+    const glimdd_set_t a0 = set_first(0, 1), a1 = set_first(1, 1);
+    const uint64_t key0 = glimdd_set_skey(&a0), key1 = glimdd_set_skey(&a1);
+    const uint64_t flag = UINT64_C(0x800000);
+    for (size_t i = 0; i < sizeof(wide) / sizeof(wide[0]); i++) {
+        const uint64_t t = wide[i];
+
+        /* The accessors, on a cell as its two words. */
+        const glimdd_cell_t xc = { 5, (flag | last) << 40 | t }, dc = { key0, (uint64_t)digit << 40 | t };
+        test_assert(glimdd_cell_is_x(xc) && glimdd_cell_tail(xc) == t && glimdd_cell_xword(xc) == last && glimdd_cell_mask(xc) == 5);
+        test_assert(!glimdd_cell_is_x(dc) && glimdd_cell_tail(dc) == t && glimdd_cell_key(dc) == key0 && glimdd_cell_digit(dc) == digit);
+
+        /* A row word. */
+        const uint64_t word = glimdd_rowword(digit, t);
+        test_assert(word == ((uint64_t)digit << 40 | t) && glimdd_rowword_body(word) == t && glimdd_rowword_phase(word) == digit);
+
+        /* A label's bucket holds the index beside its summary, and with_weight keeps both. */
+        const uint32_t want = (9u << 16) | (1u << 15) | (1u << 14) | 21u;
+        const LIMDD_LIM l = glimdd_lim_intern(t, want, EVBDD_MIN_ONE);
+        const LIMDD_LIM l2 = limdd_group->with_weight(l, EVBDD_ONE);
+        const LIMDD_LIM both[2] = { l, l2 };
+        for (uint32_t j = 0; j < 2; j++) {
+            uint32_t top, nnz;
+            bool has_x, has_low;
+            glimdd_lim_summary(both[j], &top, &has_x, &has_low, &nnz);
+            test_assert(glimdd_lim_body(both[j]) == t);
+            test_assert(top == 9 && has_x && has_low && nnz == 21);
+        }
+
+        /* An X cell of the last word: the walks of the X cells give its tail unread. */
+        int created = 0;
+        const uint64_t cell = glimdd_lookup(glimdd_session.body, "body", 5, (flag | last) << 40 | t, &created);
+        test_assert(created == 1);
+        test_assert(glimdd_body_digit_head(cell) == t);
+
+        /* build compares and passes on the cells of its inputs, and reads none. */
+        uint64_t ikey[1] = { key1 }, icell[1] = { t };
+        glimdd_dig_t idig[1] = { (glimdd_dig_t)digit };
+        glimdd_sparse_t I;
+        memset(&I, 0, sizeof(I));
+        I.n = 1;
+        I.key = ikey;
+        I.dig = idig;
+        I.cell = icell;
+        I.x.w[xw] = 5;
+        I.xcell[xw] = (UINT64_C(1) << 39) + 77;
+        const glimdd_sparse_t *const in[1] = { &I };
+        glimdd_xmask_t x;
+        memset(&x, 0, sizeof(x));
+        x.w[xw] = 5;
+        uint64_t w0, w1;
+
+        /* The input's digits give t. An X cell whose tail has t's low 32 bits and not t: no reuse. */
+        I.xtail[xw] = t & UINT64_C(0xffffffff);
+        COUNT_OPEN();
+        uint64_t head = glimdd_body_build(&x, 1, ikey, idig, in, 1);
+        COUNT_IS(1, 0);
+        test_assert(head != I.xcell[xw]);
+        glimdd_body_cell(head, &w0, &w1);
+        test_assert(w0 == 5 && w1 == ((flag | xw) << 40 | t));
+
+        /* Its tail is t: reuse, and no lookup. */
+        I.xtail[xw] = t;
+        COUNT_OPEN();
+        head = glimdd_body_build(&x, 1, ikey, idig, in, 1);
+        COUNT_IS(0, 0);
+        test_assert(head == I.xcell[xw]);
+
+        /* A digit consed on t. */
+        const uint64_t key2[2] = { key0, key1 };
+        const glimdd_dig_t dig2[2] = { 1, (glimdd_dig_t)digit };
+        glimdd_xmask_t none;
+        memset(&none, 0, sizeof(none));
+        COUNT_OPEN();
+        head = glimdd_body_build(&none, 2, key2, dig2, in, 1);
+        COUNT_IS(1, 0);
+        glimdd_body_cell(head, &w0, &w1);
+        test_assert(w0 == key0 && w1 == (UINT64_C(1) << 40 | t));
+    }
+    return 0;
+}
+
+/*
+ * And on real cells, of a table of 2^33 buckets or more: each worker's regions start at its share of the
+ * table (sylvan_table.c, claim_data_bucket), so worker 1 of 2 makes indices from half way. All the virtual
+ * memory such a table asks for need not be there, so nothing here may walk a bitmap.
+ */
+#define HIGH_LABELS 48
+
+static struct {
+    int rc;
+    const session_t *S;
+    uint64_t max_body, max_lim;
+    LIMDD_LIM label[HIGH_LABELS];
+} high;
+
+static int
+high_on_worker(const session_t *S)
+{
+    uint64_t rng = S->seed ^ UINT64_C(0x68696768) ^ S->body;
+    for (uint32_t t = 0; t < HIGH_LABELS; t++) {
+        const glimdd_frame_t f = glimdd_scratch_open();
+        const part_t P = part_random(S, &rng, level_random(S, &rng));
+        const LIMDD_LIM l = glimdd_lim_make(&P.x, P.nd, P.key, P.dig, EVBDD_ONE);
+        const uint64_t body = glimdd_lim_body(l);
+        if (body > high.max_body) high.max_body = body;
+        if (l > high.max_lim) high.max_lim = l;
+        high.label[t] = l;
+        if (part_check(S, &rng, &P)) return 1;
+        if (t % 4 == 0 && l8_build(S, &rng)) return 1;
+        FRAME_CLOSE(f);
+    }
+    return 0;
+}
+
+VOID_TASK_0(high_task)
+{
+    if (lace_get_worker()->worker == 1) high.rc = high_on_worker(high.S);
+}
+
+static int
+high_session(const session_t *S)
+{
+    high.rc = 1;
+    high.S = S;
+    TOGETHER(high_task);
+    test_assert(high.rc == 0);
+    test_assert(high.max_body >= S->body / 2);
+    test_assert(high.max_lim >= S->lim / 2 && high.max_lim < LIMDD_LIM_MAX);
+
+    /* The collector's walk, past 32 bits: half the labels marked, each cell of theirs marked, and the others' buckets not. */
+    const limdd_group_t *const g = limdd_group;
+    llmsset_t const body = glimdd_session.body;
+    g->gc_clear();
+    for (uint32_t t = 0; t < HIGH_LABELS; t += 2) g->gc_mark_lim(high.label[t]);
+    uint32_t walked = 0, unmarked = 0;
+    for (uint32_t t = 0; t < HIGH_LABELS; t += 2) {
+        test_assert(llmsset_is_marked(glimdd_session.lim, high.label[t]));
+        uint64_t w0, w1;
+        for (uint64_t i = glimdd_lim_body(high.label[t]); i != 0; i = w1 & UINT64_C(0xffffffffff)) {
+            test_assert(llmsset_is_marked(body, i));
+            glimdd_body_cell(i, &w0, &w1);
+            walked++;
+        }
+    }
+    for (uint32_t t = 1; t < HIGH_LABELS; t += 2) unmarked += llmsset_is_marked(glimdd_session.lim, high.label[t]) == 0;
+    test_assert(walked > 0 && unmarked > 0);
+    printf("L8 past 32 bits: tables of 2^%d, 2^%d and 2^%d buckets: largest body index %#" PRIx64 ", largest handle %#" PRIx64 ", %u marked cells walked\n",
+           ctz_uint64(S->body), ctz_uint64(S->lim), ctz_uint64(S->stab), high.max_body, high.max_lim, walked);
+    return 0;
+}
+
+/* A session that must pass, in a child, as its tables' size is more than a refusal should cost the test. */
+static void
+session_must_pass(const void *arg)
+{
+    if (session_run((const session_t *)arg)) _exit(5);
+    fflush(stdout);
+}
+
+static int
+l8_wide(void)
+{
+    {
+        const session_t S = session_of(TEST_MAX_QUBITS, 1, 8, true, COMP_HASHMAP, wide_fields_session);
+        if (session_run(&S)) return 1;
+    }
+    uint32_t ran = 0, refused = 0;
+    /* The largest of 0.3 is among them, all three tables at their exact limits. Without mmap the tables would be written out. */
+    static const struct { int body, lim, stab; } sizes[] = { { 33, 32, 14 }, { 40, 32, 40 } };
+    for (size_t i = 0; SYLVAN_USE_MMAP && i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        session_t S = session_of(TEST_MAX_QUBITS, 1, 8, true, COMP_HASHMAP, high_session);
+        S.workers = 2;
+        S.huge = true;
+        S.body = (size_t)1 << sizes[i].body;
+        S.lim = (size_t)1 << sizes[i].lim;
+        S.stab = (size_t)1 << sizes[i].stab;
+        int st = 0;
+        if (child_wait(session_must_pass, &S, &st)) return 1;
+        if (WIFEXITED(st) && WEXITSTATUS(st) == 0 && child_said[0] == '\0') {
+            ran++;
+        } else if (WIFEXITED(st) && WEXITSTATUS(st) == 1 && strstr(child_said, "Unable to allocate memory") != NULL) {
+            /* llmsset_create's own stop, as overcommit on Linux may refuse so much at once. */
+            printf("L8 past 32 bits: NOT RUN at tables of 2^%d, 2^%d and 2^%d buckets, the system gives no such virtual memory\n",
+                   sizes[i].body, sizes[i].lim, sizes[i].stab);
+            refused++;
+        } else {
+            fprintf(stderr, "L8 past 32 bits: wait status %d, it said:\n%s\n", st, child_said);
+            return 1;
+        }
+    }
+    printf("L8 past 32 bits: the fields at 4 indices, and sessions on real cells: %u run, %u refused by the system%s\n", ran, refused,
+           SYLVAN_USE_MMAP ? "" : ", none tried without mmap");
+    return 0;
+}
+
 /* --- Workers, codecs and the session's sizes ----------------------------------------------- */
 
 static int
@@ -3240,6 +3585,121 @@ sessions_shapes(void)
            GLIMDD_BODY_CODECS);
     return 0;
 }
+
+/* --- The counters between threads, and what quit frees --------------------------------------- */
+
+#ifndef NDEBUG
+/* D33: a thread's counters are its own. Each round runs on one of two workers, with a barrier between rounds. */
+static int counters_rc;
+
+static int
+counters_round(uint32_t round, uint32_t me)
+{
+    if (me != round % 2) return 0;
+    /* What each does: another count of lookups and of reads, so that one thread's numbers do not pass for the other's. */
+    const uint32_t digits = me == 0 ? 3 : 5, reads = me == 0 ? 1 : 2;
+    if (round < 2) {
+        test_assert(glimdd_count_lookups() == 0 && glimdd_count_reads() == 0);
+        glimdd_count_reset();
+        uint64_t key[5];
+        glimdd_dig_t dig[5];
+        for (uint32_t i = 0; i < digits; i++) {
+            const glimdd_set_t a = set_first(i, 1);
+            key[i] = glimdd_set_skey(&a);
+            dig[i] = 1;
+        }
+        glimdd_xmask_t x;
+        memset(&x, 0, sizeof(x));
+        const uint64_t body = glimdd_body_make(&x, digits, key, dig);
+        for (uint32_t i = 0; i < reads; i++) (void)glimdd_cell_read(body);
+    }
+    /* Then, and after the other's round. */
+    test_assert(glimdd_count_lookups() == digits && glimdd_count_reads() == reads);
+    return 0;
+}
+
+VOID_TASK_1(counters_task, uint32_t, round)
+{
+    if (counters_round(round, (uint32_t)lace_get_worker()->worker)) counters_rc = 1;
+}
+
+static int
+counters_session(const session_t *S)
+{
+    (void)S;
+    counters_rc = 0;
+    for (uint32_t round = 0; round < 4; round++) TOGETHER(counters_task, round);
+    test_assert(counters_rc == 0);
+    return 0;
+}
+#endif
+
+/*
+ * What quit frees: the arena of each worker and the omega table. The session's record says nothing of
+ * it, as its pointer is zero with or without a free. So by what the heap holds, over sessions that
+ * leave it a megabyte or more if they keep either. On Linux the CI job's LeakSanitizer sees these; on
+ * macOS Apple's ASan has no leak detection, so this asks the allocator, as macOS and ASan have a call for it.
+ */
+#if defined(__APPLE__)
+#ifdef TEST_ASAN
+extern size_t __sanitizer_get_current_allocated_bytes(void);
+#endif
+
+static uint64_t
+heap_in_use(void)
+{
+#ifdef TEST_ASAN
+    return __sanitizer_get_current_allocated_bytes();
+#else
+    malloc_statistics_t st;
+    malloc_zone_statistics(NULL, &st);
+    return st.size_in_use;
+#endif
+}
+
+VOID_TASK_0(quit_frees_task)
+{
+    const glimdd_frame_t f = glimdd_scratch_open();
+    (void)glimdd_scratch_alloc((size_t)4 << 20);
+    glimdd_scratch_close(f);
+}
+
+static int
+quit_frees_session(const session_t *S)
+{
+    (void)S;
+    TOGETHER(quit_frees_task);
+    return 0;
+}
+
+static int
+quit_frees(void)
+{
+    session_t S = session_of(4, 0, 65536, true, COMP_HASHMAP, quit_frees_session);
+    S.workers = 2;
+    S.weights = (size_t)1 << 19;
+    /* The first for what stays after any session. */
+    if (session_run(&S)) return 1;
+    const uint64_t before = heap_in_use();
+    test_assert(before > 0);
+    for (uint32_t i = 0; i < 4; i++)
+        if (session_run(&S)) return 1;
+    const uint64_t after = heap_in_use();
+    if (after >= before + ((uint64_t)1 << 20)) {
+        fprintf(stderr, "4 sessions left the heap holding %" PRIu64 " bytes more\n", after - before);
+    }
+    test_assert(after < before + ((uint64_t)1 << 20));
+    printf("What quit frees: 4 sessions of q = 65536 with arenas of 4 MiB on 2 workers, the heap in use %" PRIu64 " to %" PRIu64 " bytes\n", before, after);
+    return 0;
+}
+#else
+static int
+quit_frees(void)
+{
+    printf("What quit frees: only by LeakSanitizer on this system\n");
+    return 0;
+}
+#endif
 
 /* --- The collector's label entries, as far as they go without a rehash ----------------------- */
 
@@ -3326,10 +3786,14 @@ gc_entries_session(const session_t *S)
     g->gc_mark_lim(lb);
     glimdd_table_counts(&b, &l, &s);
     test_assert(b == 2 * xa + 3 && l == 5);
-    /* And a sweep frees nothing, with nothing on the heap. */
+    /* A stab cell marked, as the walk of step S7 will: gc_clear took the count to 0 above. */
+    test_assert(llmsset_mark(glimdd_session.stab, cell) == 1);
+    glimdd_table_counts(&b, &l, &s);
+    test_assert(s == 1);
+    /* And a sweep frees nothing in any of the three, with nothing on the heap. */
     g->gc_sweep();
     glimdd_table_counts(&b, &l, &s);
-    test_assert(b == 2 * xa + 3 && l == 5);
+    test_assert(b == 2 * xa + 3 && l == 5 && s == 1);
     return 0;
 }
 
@@ -3367,6 +3831,9 @@ no_such_codec(const void *arg)
 /* In every mode at least a new cell a label, so 4096 labels overflow 4096 buckets. */
 #define FILL_LABELS 4096
 
+/* How many labels a fill finished, in memory shared with its parent, which reads it when the child has stopped. */
+static volatile uint64_t *fill_made;
+
 static int
 fill_x_only(const session_t *S)
 {
@@ -3377,6 +3844,7 @@ fill_x_only(const session_t *S)
         if (S->mode != 1) x.w[0] = i;
         if (S->mode != 0) x.w[last] = i;
         (void)glimdd_lim_make(&x, 0, NULL, NULL, EVBDD_ONE);
+        *fill_made = i;
     }
     return 0;
 }
@@ -3411,9 +3879,26 @@ fill_scalars(const session_t *S)
         const EVBDD_WGT w = complex_lookup(1.0 + (double)i / 16.0, 0.0);
         if (S->mode == 0) (void)limdd_group->scalar(w);
         else (void)limdd_group->with_weight(LIMDD_LIM_IDENTITY, w);
+        *fill_made = i;
     }
     return 0;
 }
+
+/* The numbers of the message in child_said: of <size> buckets, and <used> between the two bounds. */
+static int
+full_numbers(uint64_t least, uint64_t most, uint64_t size, const char *what)
+{
+    const char *const s = strstr(child_said, "table is full (");
+    unsigned long long used = 0, of = 0;
+    test_assert(s != NULL);
+    test_assert(sscanf(s, "table is full (%llu of %llu buckets used)", &used, &of) == 2);
+    if (used < least || used > most || of != size) {
+        fprintf(stderr, "%s: wanted %" PRIu64 " to %" PRIu64 " of %" PRIu64 " buckets used; it said:\n%s\n", what, least, most, size, child_said);
+        return 1;
+    }
+    return 0;
+}
+
 
 static int
 l9_full_tables(void)
@@ -3422,6 +3907,8 @@ l9_full_tables(void)
     const uint32_t nmax = TEST_MAX_QUBITS;
     const uint32_t x_modes = TEST_MAX_QUBITS > 64 ? 3 : 1;
     const char *const body_full = "sylvan: glimdd body table is full (", *const lim_full = "sylvan: glimdd LIM table is full (";
+    fill_made = (volatile uint64_t *)mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
+    test_assert(fill_made != (volatile uint64_t *)MAP_FAILED);
 
     /* (a) A body table of 4096 buckets and a large LIM table: stage 2 of build meets it. */
     for (uint32_t mode = 0; mode < x_modes; mode++) {
@@ -3429,12 +3916,13 @@ l9_full_tables(void)
         S.body = 4096;
         S.lim = (size_t)1 << 16;
         S.mode = mode;
+        *fill_made = 0;
         if (child_run(session_in_child, &S, 1, body_full, "L9 (a), a body table full of X cells")) return 1;
+        /* The 2 reserved buckets and the cells of the labels it finished: one each, or two, and then the last may have made one. */
+        const uint64_t cells = mode == 2 ? 2 * *fill_made : *fill_made;
+        if (full_numbers(cells + 2, mode == 2 ? cells + 3 : cells + 2, 4096, "L9 (a), its numbers")) return 1;
+        test_assert(*fill_made > 0);
         cases++;
-        if (mode == 0) {
-            if (child_run(session_in_child, &S, 1, "of 4096 buckets used", "L9 (a), its numbers")) return 1;
-            cases++;
-        }
     }
 
     /* (a) again with diagonal labels: stage 1 of build meets it. */
@@ -3443,6 +3931,7 @@ l9_full_tables(void)
         S.body = 4096;
         S.lim = (size_t)1 << 16;
         if (child_run(session_in_child, &S, 1, body_full, "L9 (a), a body table full of digit cells")) return 1;
+        if (full_numbers(2048, 4096, 4096, "L9 (a), its numbers")) return 1;
         cases++;
     }
 
@@ -3452,7 +3941,11 @@ l9_full_tables(void)
         S.body = (size_t)1 << 16;
         S.lim = 4096;
         S.mode = mode;
+        *fill_made = 0;
         if (child_run(session_in_child, &S, 1, lim_full, "L9 (b), a LIM table full of X-only labels")) return 1;
+        /* The 2 reserved buckets, IDENTITY and ZERO, and a bucket per label it finished. */
+        if (full_numbers(*fill_made + 4, *fill_made + 4, 4096, "L9 (b), its numbers")) return 1;
+        test_assert(*fill_made > 0);
         cases++;
     }
 
@@ -3461,9 +3954,14 @@ l9_full_tables(void)
         session_t S = session_of(8, 0, 2, true, COMP_HASHMAP, fill_scalars);
         S.lim = 4096;
         S.mode = mode;
+        *fill_made = 0;
         if (child_run(session_in_child, &S, 1, lim_full, mode == 0 ? "L9 (b), by scalar" : "L9 (b), by with_weight")) return 1;
+        if (full_numbers(*fill_made + 4, *fill_made + 4, 4096, "L9 (b), its numbers")) return 1;
+        test_assert(*fill_made > 0);
         cases++;
     }
+    test_assert(munmap((void *)fill_made, 4096) == 0);
+    fill_made = NULL;
 
     /* (c) init with a table below the least size of 0.3. */
     static const struct { const char *name; size_t body, lim, stab; unsigned workers; } small[] = {
@@ -3513,6 +4011,44 @@ l9_full_tables(void)
         if (child_run(session_in_child, &S, 1, want, "L9 (c), a table above the largest size")) return 1;
         if (child_run(session_in_child, &S, 1, "buckets is above the largest size", "L9 (c), its words")) return 1;
         cases += 2;
+    }
+
+    /*
+     * Exactly the largest sizes pass, all three at once. So that this holds on a system that would not give so much virtual
+     * memory, the next limit stops it: k, in the codec, before any table is made. A lower limit on any table says so instead.
+     */
+    {
+        session_t S = session_of(8, GLIMDD_SET_MAX, 2, true, COMP_HASHMAP, NULL);
+        S.body = (size_t)1 << 40;
+        S.lim = (size_t)1 << 32;
+        S.stab = (size_t)1 << 40;
+        if (child_run(session_in_child, &S, 1, "k + 1", "L9 (c), tables of exactly the largest sizes")) return 1;
+        cases++;
+    }
+
+    /*
+     * A tolerance that merges powers of w_2q stops init. At the first two, w_2q itself stays apart from 1 and
+     * others merge; at the last, some merge with 0. At the end one that merges none starts.
+     */
+    static const struct { uint32_t q; double tol; const char *text; } coarse[] = {
+        { 16, 0.3, "sylvan: glimdd cannot tell w_32^" },
+        { 65536, 4e-5, "sylvan: glimdd cannot tell w_131072^" },
+        { 16, 0.5, "sylvan: glimdd cannot tell w_32^" },
+        { 65536, 1e-4, "sylvan: glimdd cannot tell w_131072^" },
+        { 3, 2.0, "from 0: the weight table's tolerance merges them" },
+    };
+    for (size_t i = 0; i < sizeof(coarse) / sizeof(coarse[0]); i++) {
+        session_t S = session_of(4, 0, coarse[i].q, true, COMP_HASHMAP, NULL);
+        S.tol = coarse[i].tol;
+        S.weights = (size_t)1 << 19;
+        if (child_run(session_in_child, &S, 1, coarse[i].text, "a tolerance that merges powers of w_2q")) return 1;
+        cases++;
+    }
+    {
+        session_t S = session_of(4, 0, 8, true, COMP_HASHMAP, NULL);
+        S.tol = 0.5;
+        if (child_run(session_must_pass, &S, 0, "", "a coarse tolerance that merges no power")) return 1;
+        cases++;
     }
 
     /* The other limits of 0.3: q, the weights, and what the codec keeps. */
@@ -3628,6 +4164,11 @@ MISUSE(mis_key_empty, const glimdd_set_t a = { 0, { 0 } }; (void)glimdd_set_skey
 MISUSE(mis_key_kind0_set, glimdd_set_t a; glimdd_skey_set(UINT64_C(3) << 56, &a);)
 MISUSE(mis_key_kind8_set, glimdd_set_t a; glimdd_skey_set((UINT64_C(3) << 56) | (UINT64_C(8) << 48), &a);)
 MISUSE(mis_key_kind0_okey, (void)glimdd_skey_to_okey(UINT64_C(3) << 56);)
+MISUSE(mis_key_kind8_okey, (void)glimdd_skey_to_okey((UINT64_C(3) << 56) | (UINT64_C(8) << 48));)
+MISUSE(mis_key_kind0_arity, (void)glimdd_skey_arity(UINT64_C(3) << 56);)
+MISUSE(mis_key_kind8_arity, (void)glimdd_skey_arity((UINT64_C(3) << 56) | (UINT64_C(8) << 48));)
+MISUSE(mis_key_kind0_skey, (void)glimdd_okey_to_skey(UINT64_C(3) << 48);)
+MISUSE(mis_key_kind8_skey, (void)glimdd_okey_to_skey((UINT64_C(8) << 56) | (UINT64_C(3) << 48));)
 
 static glimdd_zn_t mis_Z;
 
@@ -3685,6 +4226,11 @@ static const misuse_t misuses[] = {
     { mis_key_kind0_set, "kind >= 1", "a key of kind 0 as a set" },
     { mis_key_kind8_set, "kind <= GLIMDD_SET_MAX", "a key of kind 8 as a set" },
     { mis_key_kind0_okey, ">= 1", "the okey of a key of kind 0" },
+    { mis_key_kind8_okey, "<= GLIMDD_SET_MAX", "the okey of a key of kind 8" },
+    { mis_key_kind0_arity, "kind >= 1", "the arity of a key of kind 0" },
+    { mis_key_kind8_arity, "kind <= GLIMDD_SET_MAX", "the arity of a key of kind 8" },
+    { mis_key_kind0_skey, "okey >> 56 >= 1", "the skey of an okey of kind 0" },
+    { mis_key_kind8_skey, "okey >> 56 <= GLIMDD_SET_MAX", "the skey of an okey of kind 8" },
     { mis_mul_levels, "a->level == b->level", "a product across levels" },
     { mis_mul_digit, "xel_ok", "a digit of q" },
     { mis_mul_phase, "xel_ok", "a phase of 2q" },
@@ -3751,6 +4297,9 @@ MIS_MAKE(mis_make_past_n, mis_key(0, UINT32_MAX), 1, mis_key(8, UINT32_MAX), 1)
 MIS_MAKE(mis_make_second_past_n, mis_key(0, UINT32_MAX), 1, mis_key(1, 8), 1)
 MIS_MAKE(mis_make_field, mis_key(0, UINT32_MAX), 1, mis_key(1, UINT32_MAX) | UINT64_C(3), 1)
 MIS_MAKE(mis_make_unsorted_set, mis_key(0, UINT32_MAX), 1, (UINT64_C(3) << 56) | (UINT64_C(6) << 48) | (UINT64_C(1) << 40), 1)
+
+/* At k = 3, its session below: the fourth qubit of a set. */
+MIS_MAKE(mis_make_fourth_qubit, mis_key(0, UINT32_MAX), 1, (UINT64_C(1) << 56) | (UINT64_C(4) << 48) | (UINT64_C(2) << 40) | (UINT64_C(4) << 32) | (UINT64_C(3) << 24), 1)
 
 static int
 mis_make_arity(const session_t *S)
@@ -3998,9 +4547,11 @@ session_misuse_check(void)
         const session_t S = session_of(8, 1, m->q, m->x, m->backend, m->fn);
         if (child_run(session_misuse_body, &S, 3, m->text, m->what)) return 1;
     }
+    const session_t Sk = session_of(8, 3, 4, true, COMP_HASHMAP, mis_make_fourth_qubit);
+    if (child_run(session_misuse_body, &Sk, 3, "parts_of_session", "a key with its fourth qubit out of order")) return 1;
     const session_t S = session_of(8, 1, 4, true, COMP_HASHMAP, NULL);
     if (child_run(after_session_body, &S, 3, "sets.ready", "the codec's tables after a session's quit")) return 1;
-    printf("Sessions: %zu misuses and one after its quit\n", count);
+    printf("Sessions: %zu misuses and one after its quit\n", count + 1);
     return 0;
 }
 #endif
@@ -4034,10 +4585,19 @@ main(void)
     if (test_part("misuse") && l1_l2_misuses()) return 1;
 #endif
     if (test_part("session")) {
-        if (sessions_shapes() || gc_entries() || stubs_check()) return 1;
+        if (sessions_shapes() || gc_entries() || stubs_check() || quit_frees()) return 1;
+#ifndef NDEBUG
+        session_t S = session_of(8, 1, 4, true, COMP_HASHMAP, counters_session);
+        S.workers = 2;
+        if (session_run(&S)) return 1;
+        printf("The counters of D33: each thread's its own, on 2 workers\n");
+#endif
     }
     if (test_part("l8")) {
-        if (l8_grid() || l8_saturation() || l8_top_q()) return 1;
+        if (l8_grid() || l8_saturation() || l8_top_q() || l8_arity() || l8_wide()) return 1;
+#ifndef NDEBUG
+        printf("L8 (i), in a build without NDEBUG: %" PRIu64 " counted operations\n", count_checks);
+#endif
     }
     if (test_part("l9") && l9_full_tables()) return 1;
 #ifndef NDEBUG

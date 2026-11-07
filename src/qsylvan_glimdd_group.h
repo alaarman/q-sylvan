@@ -31,7 +31,8 @@
  *     q     1 <= q <= 2^16
  *     sizes each table at least max(4096, 512 x the Lace workers) buckets; body and stab at
  *           most 2^40, and LIM at most 2^32
- *     weights complex always, and qisq2 only if q divides 8
+ *     weights complex always, and qisq2 only if q divides 8; on complex weights a tolerance
+ *           that keeps the 2q powers of w_2q apart
  *
  * The entries that later steps of milestone M2 and later milestones write are stubs or NULL
  * until then; the file's table says which.

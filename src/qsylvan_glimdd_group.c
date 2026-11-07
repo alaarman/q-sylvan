@@ -60,6 +60,11 @@ static floors_t floors;
 
 /* --- The session ---------------------------------------------------------- */
 
+/*
+ * The least size holds with mmap, the default. With -DSYLVAN_USE_MMAP=OFF sylvan_table.c reads a block of
+ * size / 4096 bytes as 64-bit words, which overflows it in any llmsset table below 2^15 buckets, of any
+ * user, so that this limit is not what stands between such a build and that.
+ */
 static void
 check_table_size(const char *name, size_t size, uint64_t most)
 {

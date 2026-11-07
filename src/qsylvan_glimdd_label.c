@@ -204,7 +204,7 @@ glimdd_body_digit_head(uint64_t i)
 static bool
 key_of_session(uint64_t key)
 {
-    const uint32_t kind = (uint32_t)(key >> 48) & 0xff;
+    const uint32_t kind = glimdd_skey_kind(key);
     if (kind < 1 || kind > GLIMDD_SET_MAX || glimdd_skey_arity(key) > glimdd_session.k + 1) return false;
     glimdd_set_t a;
     glimdd_skey_set(key, &a);
@@ -477,6 +477,37 @@ complex_w2q_pow(uint32_t j, uint32_t q)
     return complex_lookup(flt_cos(theta), flt_sin(theta));
 }
 
+/*
+ * On complex weights a coarse tolerance can merge powers of w_2q, or merge one with 0, and they
+ * need not be neighbours, as the weight table merges what falls in one cell of its grid. Then
+ * phase(j) is no longer a function of j mod q that a phase digit can be read back from, so the run
+ * stops, as lim.c does when i merges with 1 or -1. Exact weights merge nothing.
+ */
+static void
+omega_check_distinct(const EVBDD_WGT *omega, size_t count)
+{
+    /* Sorted as digit entries are, the weight as the key and its power as the digit. */
+    const glimdd_frame_t f = glimdd_scratch_open();
+    digit_entry_t *e = (digit_entry_t *)glimdd_scratch_alloc(count * sizeof(digit_entry_t));
+    for (size_t j = 0; j < count; j++) {
+        if (omega[j] == EVBDD_ZERO) {
+            fprintf(stderr, "sylvan: glimdd cannot tell w_%zu^%zu from 0: the weight table's tolerance merges them\n", count, j);
+            exit(1);
+        }
+        e[j].key = omega[j];
+        e[j].dig = j;
+    }
+    qsort(e, count, sizeof(digit_entry_t), digit_entry_cmp);
+    for (size_t i = 1; i < count; i++) {
+        if (e[i].key == e[i - 1].key) {
+            fprintf(stderr, "sylvan: glimdd cannot tell w_%zu^%llu from w_%zu^%llu: the weight table's tolerance merges them\n", count,
+                    (unsigned long long)e[i - 1].dig, count, (unsigned long long)e[i].dig);
+            exit(1);
+        }
+    }
+    glimdd_scratch_close(f);
+}
+
 /* The table of 2.5. It is kept through a collection by gc_remap_weights, and only there. */
 static void
 omega_init(uint32_t q)
@@ -496,10 +527,7 @@ omega_init(uint32_t q)
             omega[j] = complex_w2q_pow(j, q);
         }
     }
-    if (!glimdd_session.exact && omega[1] == EVBDD_ONE) {
-        fprintf(stderr, "sylvan: glimdd cannot tell w_%zu from 1: the weight table's tolerance merges them\n", count);
-        exit(1);
-    }
+    if (!glimdd_session.exact) omega_check_distinct(omega, count);
     glimdd_session.omega2q = omega;
 }
 

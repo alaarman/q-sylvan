@@ -139,7 +139,8 @@ extern glimdd_session_t glimdd_session;
 /**
  * The tables and the omega table of a session of glimdd_sets_n() qubits, with the codec tables
  * built, and IDENTITY and ZERO. The sizes are in range (glimdd_group's init checks them), and so
- * are q and the weight type. From a Lace worker.
+ * are q and the weight type. On complex weights it stops the run with a message if the weight
+ * table's tolerance merges two of the 2q powers of w_2q, or one of them with 0. From a Lace worker.
  */
 void glimdd_label_init(uint32_t q, bool x, const struct glimdd_body_ops *codec, size_t body_tablesize,
                        size_t lim_tablesize, size_t stab_tablesize);

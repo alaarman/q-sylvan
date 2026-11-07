@@ -113,11 +113,21 @@ glimdd_skey_top(uint64_t skey)
     return (uint32_t)(skey >> 56);
 }
 
+/**
+ * The kind field of a word read as a skey, unchecked: 8 - r for the key of a set of r
+ * qubits, so in 1 to 7. For a check of a word that may be no key; the readers below assert it.
+ */
+static inline uint32_t
+glimdd_skey_kind(uint64_t skey)
+{
+    return (uint32_t)(skey >> 48) & 0xff;
+}
+
 /** The arity of the set with this skey. */
 static inline uint32_t
 glimdd_skey_arity(uint64_t skey)
 {
-    const uint32_t kind = (uint32_t)(skey >> 48) & 0xff;
+    const uint32_t kind = glimdd_skey_kind(skey);
     assert(kind >= 1 && kind <= GLIMDD_SET_MAX);
     return 8 - kind;
 }
@@ -134,7 +144,7 @@ glimdd_key_swap(uint64_t key)
 static inline uint64_t
 glimdd_skey_to_okey(uint64_t skey)
 {
-    assert((skey >> 48 & 0xff) >= 1 && (skey >> 48 & 0xff) <= GLIMDD_SET_MAX);
+    assert(glimdd_skey_kind(skey) >= 1 && glimdd_skey_kind(skey) <= GLIMDD_SET_MAX);
     return glimdd_key_swap(skey);
 }
 
@@ -150,7 +160,7 @@ glimdd_okey_to_skey(uint64_t okey)
 static inline void
 glimdd_skey_set(uint64_t skey, glimdd_set_t *a)
 {
-    const uint32_t kind = (uint32_t)(skey >> 48) & 0xff;
+    const uint32_t kind = glimdd_skey_kind(skey);
     assert(kind >= 1 && kind <= GLIMDD_SET_MAX);
     const uint32_t r = 8 - kind;
     a->r = (uint8_t)r;
