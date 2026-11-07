@@ -34,6 +34,27 @@
 
 glimdd_session_t glimdd_session = { .body = NULL };
 
+/*
+ * The two reads of a table's words that do not go through glimdd_cell_read: a LIM bucket, which is no
+ * cell, and a tail in the collector's walk, which is not counted. Past them the compiler holds the
+ * rule of label.h: no routine of this file reaches a table's words by llmsset_index_to_ptr.
+ */
+static inline const uint64_t *
+lim_bucket(LIMDD_LIM l)
+{
+    assert(l >= 2 && l < llmsset_get_size(glimdd_session.lim));
+    return (const uint64_t *)llmsset_index_to_ptr(glimdd_session.lim, l);
+}
+
+static inline uint64_t
+mark_tail(llmsset_t body, uint64_t i)
+{
+    const uint64_t *p = (const uint64_t *)llmsset_index_to_ptr(body, i);
+    return p[1] & GLIMDD_INDEX_MASK;
+}
+
+#pragma GCC poison llmsset_index_to_ptr
+
 /* The sparse codec is the only one that knows cells: see glimdd_body_codecs at the end. */
 static uint64_t sparse_make(const glimdd_xmask_t *x, uint32_t n, const uint64_t *key, const glimdd_dig_t *dig);
 static uint64_t sparse_decode(uint64_t i, uint32_t cap, glimdd_sparse_t *D);
@@ -44,18 +65,16 @@ static void     sparse_mark(uint64_t i);
 /* 2 pi, to all the bits a double holds. */
 #define GLIMDD_TAU 6.283185307179586476925286766559
 
-/* The relative band on the moduli of exact weights, design 2.5. */
-#define GLIMDD_EXACT_MODULUS_BAND 1e-13
-
 /* --- The checked lookup ---------------------------------------------------- */
 
 #ifndef NDEBUG
-SYLVAN_TLS uint64_t glimdd_tls_lookups, glimdd_tls_reads;
+SYLVAN_TLS uint64_t glimdd_tls_lookups, glimdd_tls_lim_lookups, glimdd_tls_reads;
 
 void
 glimdd_count_reset(void)
 {
     glimdd_tls_lookups = 0;
+    glimdd_tls_lim_lookups = 0;
     glimdd_tls_reads = 0;
 }
 
@@ -66,18 +85,30 @@ glimdd_count_lookups(void)
 }
 
 uint64_t
+glimdd_count_lim_lookups(void)
+{
+    return glimdd_tls_lim_lookups;
+}
+
+uint64_t
 glimdd_count_reads(void)
 {
     return glimdd_tls_reads;
 }
 #endif
 
-/* The message of a full table, as lim.c's die, and the end of the run. */
+/*
+ * The message of a full table, as lim.c's die, and the end of the run. It counts for itself, bucket by
+ * bucket: llmsset_count_marked is a Lace task, and a lookup can be here with a scratch frame open (design 4.4).
+ */
 static void
 table_is_full(llmsset_t table, const char *name)
 {
-    fprintf(stderr, "sylvan: glimdd %s table is full (%llu of %llu buckets used)\n", name,
-            (unsigned long long)llmsset_count_marked(table), (unsigned long long)llmsset_get_size(table));
+    const size_t size = llmsset_get_size(table);
+    size_t used = 0;
+    for (size_t i = 0; i < size; i++) used += (size_t)llmsset_is_marked(table, i);
+    fprintf(stderr, "sylvan: glimdd %s table is full (%llu of %llu buckets used)\n", name, (unsigned long long)used,
+            (unsigned long long)size);
     exit(1);
 }
 
@@ -86,6 +117,7 @@ glimdd_lookup(llmsset_t table, const char *name, uint64_t a, uint64_t b, int *cr
 {
 #ifndef NDEBUG
     if (table == glimdd_session.body) glimdd_tls_lookups++;
+    else if (table == glimdd_session.lim) glimdd_tls_lim_lookups++;
 #endif
     const uint64_t i = llmsset_lookup(table, a, b, created);
     if (i == 0) table_is_full(table, name);
@@ -331,13 +363,6 @@ glimdd_body_make(const glimdd_xmask_t *x, uint32_t n, const uint64_t *key, const
 /* --- Labels ------------------------------------------------------------------ */
 
 #define SUMMARY_IDENTITY (UINT32_C(255) << 16)
-
-static inline const uint64_t *
-lim_bucket(LIMDD_LIM l)
-{
-    assert(l >= 2 && l < llmsset_get_size(glimdd_session.lim));
-    return (const uint64_t *)llmsset_index_to_ptr(glimdd_session.lim, l);
-}
 
 uint32_t
 glimdd_summary_of(const glimdd_xmask_t *x, uint32_t n, const uint64_t *key)
@@ -588,6 +613,120 @@ glimdd_wgt_phase_digit(EVBDD_WGT w, uint32_t P, uint32_t *p)
     return true;
 }
 
+/*
+ * Exact weights, the numbers (a + b sqrt2) + i (c + d sqrt2) with rational a, b, c, d. A double image of such a
+ * number adds two doubles, so that where a and b have opposite signs it has lost its relative accuracy, and can
+ * be nan past the doubles' range. The order of the note is therefore worked out on the numbers themselves. They
+ * are read where the table keeps them, which is never written once stored; the rationals below live on no
+ * table and are cleared on the way out.
+ */
+static inline const qisq2_t *
+exact_value(EVBDD_WGT w)
+{
+    return (const qisq2_t *)wgt_store_get(wgt_storage, w);
+}
+
+/* The sign of u + v sqrt2. As sqrt2 is irrational u^2 = 2 v^2 only at u = v = 0, so that the squares decide opposite signs. */
+static int
+qsqrt2_sign(mpq_srcptr u, mpq_srcptr v)
+{
+    const int su = mpq_sgn(u), sv = mpq_sgn(v);
+    if (su == 0 || sv == 0 || su == sv) return su != 0 ? su : sv;
+    mpq_t uu, vv;
+    mpq_init(uu);
+    mpq_init(vv);
+    mpq_mul(uu, u, u);
+    mpq_mul(vv, v, v);
+    mpq_add(vv, vv, vv);
+    const int first_larger = mpq_cmp(uu, vv);
+    mpq_clear(uu);
+    mpq_clear(vv);
+    return first_larger > 0 ? su : sv;
+}
+
+/* r += x y, or r -= x y; t is the caller's room. */
+static inline void
+q_addmul(mpq_ptr r, mpq_srcptr x, mpq_srcptr y, bool minus, mpq_ptr t)
+{
+    mpq_mul(t, x, y);
+    if (minus) mpq_sub(r, r, t);
+    else mpq_add(r, r, t);
+}
+
+/* u + v sqrt2 +=, or -=, |z|^2 = (a^2 + 2 b^2 + c^2 + 2 d^2) + 2 (a b + c d) sqrt2. */
+static void
+modulus2_addto(mpq_ptr u, mpq_ptr v, const qisq2_t *z, bool minus, mpq_ptr t)
+{
+    q_addmul(u, z->a, z->a, minus, t);
+    q_addmul(u, z->b, z->b, minus, t);
+    q_addmul(u, z->b, z->b, minus, t);
+    q_addmul(u, z->c, z->c, minus, t);
+    q_addmul(u, z->d, z->d, minus, t);
+    q_addmul(u, z->d, z->d, minus, t);
+    q_addmul(v, z->a, z->b, minus, t);
+    q_addmul(v, z->a, z->b, minus, t);
+    q_addmul(v, z->c, z->d, minus, t);
+    q_addmul(v, z->c, z->d, minus, t);
+}
+
+/* The half of the circle arg z lies in, of a z that is not 0: 0 for [0, pi), 1 for [pi, 2 pi). */
+static int
+exact_half(const qisq2_t *z)
+{
+    const int im = qsqrt2_sign(z->c, z->d);
+    if (im != 0) return im > 0 ? 0 : 1;
+    return qsqrt2_sign(z->a, z->b) > 0 ? 0 : 1;
+}
+
+/* arg x against arg y in [0, 2 pi], of two numbers that are not 0: negative, 0 or positive. */
+static int
+exact_arg_cmp(const qisq2_t *x, const qisq2_t *y)
+{
+    const int hx = exact_half(x), hy = exact_half(y);
+    if (hx != hy) return hx < hy ? -1 : 1;
+    /*
+     * In one half, arg x < arg y iff re x im y - im x re y > 0. That is u + v sqrt2, with
+     *   u = ax cy + 2 bx dy - cx ay - 2 dx by,    v = ax dy + bx cy - cx by - dx ay.
+     */
+    mpq_t u, v, t;
+    mpq_init(u);
+    mpq_init(v);
+    mpq_init(t);
+    q_addmul(u, x->a, y->c, false, t);
+    q_addmul(u, x->b, y->d, false, t);
+    q_addmul(u, x->b, y->d, false, t);
+    q_addmul(u, x->c, y->a, true, t);
+    q_addmul(u, x->d, y->b, true, t);
+    q_addmul(u, x->d, y->b, true, t);
+    q_addmul(v, x->a, y->d, false, t);
+    q_addmul(v, x->b, y->c, false, t);
+    q_addmul(v, x->c, y->b, true, t);
+    q_addmul(v, x->d, y->a, true, t);
+    const int cross = qsqrt2_sign(u, v);
+    mpq_clear(u);
+    mpq_clear(v);
+    mpq_clear(t);
+    return -cross;
+}
+
+/* def:order on two different exact weights: by the modulus, then by the argument. Equal weights have equal indices. */
+static int
+exact_cmp(EVBDD_WGT a, EVBDD_WGT b)
+{
+    const qisq2_t *x = exact_value(a), *y = exact_value(b);
+    mpq_t u, v, t;
+    mpq_init(u);
+    mpq_init(v);
+    mpq_init(t);
+    modulus2_addto(u, v, x, false, t);
+    modulus2_addto(u, v, y, true, t);
+    const int modulus = qsqrt2_sign(u, v);
+    mpq_clear(u);
+    mpq_clear(v);
+    mpq_clear(t);
+    return modulus != 0 ? modulus : exact_arg_cmp(x, y);
+}
+
 /* arg c in [0, 2 pi]; one within band of 2 pi counts as 0, and 2 pi itself stays with no band. */
 static double
 arg02(complex_t c, double band)
@@ -601,15 +740,10 @@ int
 glimdd_wgt_cmp(EVBDD_WGT a, EVBDD_WGT b)
 {
     if (a == b) return 0;
+    if (glimdd_session.exact) return exact_cmp(a, b);
     const complex_t ca = weight_as_complex(a), cb = weight_as_complex(b);
     const double ma = hypot((double)ca.r, (double)ca.i), mb = hypot((double)cb.r, (double)cb.i);
     const double larger = fmax(ma, mb);
-    if (glimdd_session.exact) {
-        /* An image can overflow, and a band relative to inf decides nothing. */
-        if (fabs(ma - mb) > GLIMDD_EXACT_MODULUS_BAND * fmin(ma, mb)) return ma < mb ? -1 : 1;
-        const double aa = arg02(ca, 0.0), ab = arg02(cb, 0.0);
-        return aa < ab ? -1 : aa > ab ? 1 : 0;
-    }
     const double band = fmax(limdd_lim_float_tol() * larger, limdd_lim_float_tol_abs());
     if (fabs(ma - mb) > band) return ma < mb ? -1 : 1;
     /* The same band, as a distance along the circle of the larger modulus. */
@@ -625,6 +759,24 @@ glimdd_wgt_best_exponent(EVBDD_WGT lambda, uint32_t p0, uint32_t step)
     const uint32_t q2 = 2 * glimdd_session.q;
     assert(step >= 1 && step <= q2 && q2 % step == 0 && p0 < q2);
     const uint32_t count = q2 / step;
+    if (glimdd_session.exact) {
+        /*
+         * Every candidate, as an image says nothing of where the least one lies, and q divides 8, so that they
+         * are few. One modulus, so the arguments decide. They start at j0 - 1 of a zero argument, as below,
+         * so that lambda = 0, where all tie, has the same answer on both kinds of weight.
+         */
+        uint32_t best = 0;
+        EVBDD_WGT least = EVBDD_ZERO;
+        for (uint32_t i = 0; i < count; i++) {
+            const uint32_t e = (p0 + step * ((i + count - 1) % count)) % q2;
+            const EVBDD_WGT mu = wgt_mul(lambda, glimdd_omega2q(e));
+            if (i == 0 || (mu != least && exact_arg_cmp(exact_value(mu), exact_value(least)) < 0)) {
+                best = e;
+                least = mu;
+            }
+        }
+        return best;
+    }
     const double unit = GLIMDD_TAU * (double)step / (double)q2;
     /* One step up or down may be the one, as the floor is of an image. */
     const complex_t c = weight_as_complex(wgt_mul(lambda, glimdd_omega2q(p0)));
@@ -1462,10 +1614,7 @@ static void
 sparse_mark(uint64_t i)
 {
     llmsset_t const body = glimdd_session.body;
-    while (i != 0 && llmsset_mark(body, i) == 1) {
-        const uint64_t *p = (const uint64_t *)llmsset_index_to_ptr(body, i);
-        i = p[1] & GLIMDD_INDEX_MASK;
-    }
+    while (i != 0 && llmsset_mark(body, i) == 1) i = mark_tail(body, i);
 }
 
 void

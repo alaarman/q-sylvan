@@ -25,7 +25,10 @@
  *        placements that cross a word boundary where the width has one, and on labels;
  *   L3   the label algebra against the oracle's dense monomials, n <= 5, and five qubits
  *        placed across a word boundary at W = 2;
- *   L4   the order against lgo_cmp, placed the same way; L5 the scalars;
+ *   L4   the order against lgo_cmp, placed the same way, and scalars of one group part against the test's own order;
+ *   L5   the scalars of design 2.5: the omega table, the phase digit, the bands of the order within and just past, at moduli
+ *        where the floor and where the relative band rule, and on exact weights the order and the least exponent against
+ *        floats of 4096 bits and against integers, where a double image has lost its accuracy, overflows or is nan;
  *   L8   sessions over the design's grid of groups, on make and on the results of every
  *        operation: the canonical form from the raw cells, the summary, decode(make(x, d)) =
  *        (x, d), the digit head, the X-part in one word, a split across the word boundary, masks
@@ -40,7 +43,8 @@
  *        2^16 and k up to 6, and algebra on elements of thousands of digits.
  *
  * L6 and L7 come with the collector, in step S8. L1, L2 on elements and L2x need no Lace and no
- * session, and run off a worker.
+ * session, and run off a worker. L2 on labels, L3, L4 and L5 run on every entry of glimdd_body_codecs, and
+ * what reads cells or their counters, L8, L8 (f) and L9, on `sparse` alone (design 1.5).
  *
  * For runs by hand; the defaults are what ctest runs. GLIMDD_TEST_SEED and
  * GLIMDD_TEST_SCALE (a factor on the random cases) go deeper, GLIMDD_TEST_WALK is how
@@ -96,9 +100,10 @@
  * program defines the names itself, as the check of that which a test run can make: if the
  * library's object has them too, this test does not link. It uses none of them.
  */
-uint64_t glimdd_tls_lookups = 0, glimdd_tls_reads = 0;
+uint64_t glimdd_tls_lookups = 0, glimdd_tls_lim_lookups = 0, glimdd_tls_reads = 0;
 void glimdd_count_reset(void) {}
 uint64_t glimdd_count_lookups(void) { return 0; }
+uint64_t glimdd_count_lim_lookups(void) { return 0; }
 uint64_t glimdd_count_reads(void) { return 0; }
 #endif
 
@@ -1968,6 +1973,16 @@ backend_name(int backend)
         test_assert(glimdd_count_lookups() == count_l_ && glimdd_count_reads() == count_r_); \
         count_checks++;                                                                      \
     } while (0)
+/* The LIM lookups of the same window, hits too: 2.4's "no lookup of either kind". */
+#define COUNT_LIM_IS(lookups)                                                                \
+    do {                                                                                     \
+        const uint64_t count_m_ = (lookups);                                                 \
+        if (glimdd_count_lim_lookups() != count_m_) {                                        \
+            fprintf(stderr, "wanted %" PRIu64 " LIM lookups, counted %" PRIu64 "\n", count_m_, \
+                    glimdd_count_lim_lookups());                                             \
+        }                                                                                    \
+        test_assert(glimdd_count_lim_lookups() == count_m_);                                 \
+    } while (0)
 static uint64_t count_checks = 0;
 #else
 #define COUNT_OPEN() ((void)0)
@@ -1976,6 +1991,7 @@ static uint64_t count_checks = 0;
         (void)(lookups);                                                                     \
         (void)(reads);                                                                       \
     } while (0)
+#define COUNT_LIM_IS(lookups) ((void)(lookups))
 #endif
 
 /* --- Group parts, as the test makes them ------------------------------------------------ */
@@ -2151,6 +2167,34 @@ typedef struct {
     uint64_t *cell;
 } raw_t;
 
+/*
+ * The codec the next sessions take, by the test (design 1.5). Cells, the counters of L8 (i) and every clause that names them are
+ * those of `sparse`: L8, L8 (f) and L9 run on it alone, and what loops over the codecs reads a label through label_read.
+ */
+static uint32_t test_codec = 0;
+
+static void
+codec_use(uint32_t c)
+{
+    glimdd_group_set_codec(c);
+    test_codec = c;
+}
+
+static bool
+codec_is_sparse(uint32_t c)
+{
+    return strcmp(glimdd_body_codecs[c].name, "sparse") == 0;
+}
+
+/* The first entry of that name: the one the parts of `sparse` run on. */
+static uint32_t
+codec_sparse(void)
+{
+    for (uint32_t c = 0; c < GLIMDD_BODY_CODECS; c++)
+        if (codec_is_sparse(c)) return c;
+    return UINT32_MAX;
+}
+
 /* Fills R in the frame. Anything out of canonical form, design 2.2, fails here. */
 static int
 raw_read(const session_t *S, uint64_t head, raw_t *R)
@@ -2213,6 +2257,22 @@ raw_read(const session_t *S, uint64_t head, raw_t *R)
             R->nd++;
         }
     }
+    return 0;
+}
+
+/* What a label holds, in the frame: on `sparse` its raw cells, and on another codec what that codec decodes (n, x, key and dig: design 2.2). */
+static int
+label_read(const session_t *S, LIMDD_LIM l, raw_t *R)
+{
+    if (codec_is_sparse(test_codec)) return raw_read(S, glimdd_lim_body(l), R);
+    glimdd_sparse_t D;
+    glimdd_lim_decode(l, &D);
+    memset(R, 0, sizeof(*R));
+    R->x = D.x;
+    R->nx = x_words(&D.x);
+    R->nd = D.n;
+    R->key = D.key;
+    R->dig = D.dig;
     return 0;
 }
 
@@ -2445,6 +2505,7 @@ conversions_check(const session_t *S, uint64_t *rng, const part_t *P, LIMDD_LIM 
     COUNT_OPEN();
     test_assert(xel_to_lim(&e, lambda) == l);
     COUNT_IS(nd + c, 0);
+    COUNT_LIM_IS(1);
 
     /* The same at a level above its own, where the session's layout is larger. */
     if (level > 0 && glimdd_level_M(0) <= 4096) {
@@ -2467,6 +2528,7 @@ conversions_check(const session_t *S, uint64_t *rng, const part_t *P, LIMDD_LIM 
     COUNT_OPEN();
     test_assert(xel_to_lim(&e, EVBDD_ZERO) == LIMDD_LIM_ZERO);
     COUNT_IS(0, 0);
+    COUNT_LIM_IS(0);
 
     /* A fibre: its X cells and digits, and the phase word p in Z_2q, unhalved. */
     COUNT_OPEN();
@@ -2577,9 +2639,11 @@ label_check(const session_t *S, uint64_t *rng, const part_t *P, LIMDD_LIM l, EVB
     COUNT_OPEN();
     test_assert(glimdd_lim_make(&P->x, nd, key, dig, w) == l);
     COUNT_IS(nd + c, 0);
+    COUNT_LIM_IS(1);
     COUNT_OPEN();
     test_assert(glimdd_body_make(&P->x, nd, key, dig) == body);
     COUNT_IS(nd + c, 0);
+    COUNT_LIM_IS(0);
     counts_of(S, &b1, &l1, &s1);
     test_assert(b1 == b0 && l1 == l0 && s1 == s0);
 
@@ -2597,6 +2661,7 @@ label_check(const session_t *S, uint64_t *rng, const part_t *P, LIMDD_LIM l, EVB
     COUNT_OPEN();
     const LIMDD_LIM l2 = limdd_group->with_weight(l, w2);
     COUNT_IS(0, 0);
+    COUNT_LIM_IS(1);
     test_assert(glimdd_lim_body(l2) == body && limdd_group->weight(l2) == w2);
     test_assert((w2 == w) == (l2 == l));
     if (summary_check(S, P, l2, &R)) return 1;
@@ -2648,6 +2713,7 @@ part_check(const session_t *S, uint64_t *rng, const part_t *P)
     COUNT_OPEN();
     test_assert(glimdd_lim_make(&P->x, nd, P->key, P->dig, EVBDD_ZERO) == LIMDD_LIM_ZERO);
     COUNT_IS(0, 0);
+    COUNT_LIM_IS(0);
     counts_of(S, &b1, &l1, &s1);
     test_assert(b1 == b0 && l1 == l0 && s1 == s0);
 
@@ -2655,6 +2721,7 @@ part_check(const session_t *S, uint64_t *rng, const part_t *P)
     COUNT_OPEN();
     const LIMDD_LIM l = glimdd_lim_make(&P->x, nd, P->key, P->dig, w);
     COUNT_IS(nd + c, 0);
+    COUNT_LIM_IS(1);
     return label_check(S, rng, P, l, w, CONV_LANES);
 }
 
@@ -2930,6 +2997,37 @@ l8_build_example(const session_t *S)
 
 /* --- IDENTITY, ZERO, the group's table and the scalars ------------------------------------ */
 
+/* What holds of a session on any codec: the group's table and the session's record of itself. It reads no cell and counts nothing. */
+static int
+table_check(const session_t *S)
+{
+    const limdd_group_t *const g = limdd_group;
+    /* The table of design 4.2: what S5 sets, and what stays NULL for later milestones. */
+    test_assert(g->spec.k == S->k && g->spec.q == S->q && g->spec.x == S->x && g->phase_order == S->q);
+    test_assert(g->mul == glimdd_lim_mul && g->inverse == glimdd_lim_inverse && g->ldiv == glimdd_lim_ldiv && g->rdiv == glimdd_lim_rdiv);
+    test_assert(g->cmp == glimdd_lim_cmp && g->fprint == glimdd_lim_fprint && g->split == glimdd_lim_split);
+    test_assert(g->ctl_at == glimdd_lim_ctl_at && g->apply_basis == glimdd_lim_apply_basis);
+    test_assert(g->flip_at == (S->x ? glimdd_lim_flip_at : NULL));
+    test_assert(g->stab_of_node == NULL && g->stab_extend == NULL && g->min_coset == NULL);
+    test_assert(g->gate_label == NULL && g->split_gate == NULL && g->cofactors == NULL);
+    test_assert(!g->gc_wanted());
+    test_assert(!g->trivially_trivial(0, 0, 0));
+
+    /* The session's own record of itself. */
+    test_assert(glimdd_session.n == S->n && glimdd_session.k == S->k && glimdd_session.q == S->q && glimdd_session.x == S->x);
+    test_assert(glimdd_session.exact == (S->backend == QISQ2_MAP) && !glimdd_session.dual_storage);
+    test_assert(glimdd_session.codec == &glimdd_body_codecs[test_codec]);
+    test_assert(glimdd_session.codec->name != NULL);
+    test_assert(glimdd_session.codec->make != NULL && glimdd_session.codec->decode != NULL && glimdd_session.codec->xmask != NULL);
+    test_assert(glimdd_session.codec->mark != NULL && glimdd_session.codec->nnz != NULL);
+    test_assert(glimdd_session.codec->mul != NULL && glimdd_session.codec->inv != NULL && glimdd_session.codec->ldiv != NULL);
+    test_assert(glimdd_session.codec->rdiv != NULL && glimdd_session.codec->split != NULL && glimdd_session.codec->ctl != NULL);
+    test_assert(glimdd_session.codec->drop_low != NULL && glimdd_session.codec->cmp != NULL && glimdd_session.codec->apply_basis != NULL);
+    test_assert(glimdd_session.Z.N == S->q);
+    test_assert(glimdd_sets_n() == S->n && glimdd_sets_k() == S->k);
+    return 0;
+}
+
 static int
 constants_check(const session_t *S)
 {
@@ -2986,34 +3084,21 @@ constants_check(const session_t *S)
     /* And a scalar on any other weight is another bucket on body 0, with that summary. */
     glimdd_table_counts(&b, &l, &s);
     test_assert(b == 0 && l == 2 && s == 0);
+    /* A zero scalar looks nothing up, of either kind, and another scalar one LIM bucket. */
+    COUNT_OPEN();
+    test_assert(g->scalar(EVBDD_ZERO) == Z && g->with_weight(I, EVBDD_ZERO) == Z && glimdd_lim_make(&none, 0, NULL, NULL, EVBDD_ZERO) == Z);
+    COUNT_IS(0, 0);
+    COUNT_LIM_IS(0);
+    COUNT_OPEN();
     const LIMDD_LIM minus = g->scalar(EVBDD_MIN_ONE);
+    COUNT_IS(0, 0);
+    COUNT_LIM_IS(1);
     test_assert(minus != I && minus != Z && g->weight(minus) == EVBDD_MIN_ONE && glimdd_lim_body(minus) == 0);
     test_assert(g->with_weight(minus, EVBDD_ONE) == I);
     glimdd_table_counts(&b, &l, &s);
     test_assert(b == 0 && l == 3 && s == 0);
 
-    /* The table of design 4.2: what S5 sets, and what stays NULL for later milestones. */
-    test_assert(g->spec.k == S->k && g->spec.q == S->q && g->spec.x == S->x && g->phase_order == S->q);
-    test_assert(g->mul == glimdd_lim_mul && g->inverse == glimdd_lim_inverse && g->ldiv == glimdd_lim_ldiv && g->rdiv == glimdd_lim_rdiv);
-    test_assert(g->cmp == glimdd_lim_cmp && g->fprint == glimdd_lim_fprint && g->split == glimdd_lim_split);
-    test_assert(g->ctl_at == glimdd_lim_ctl_at && g->apply_basis == glimdd_lim_apply_basis);
-    test_assert(g->flip_at == (S->x ? glimdd_lim_flip_at : NULL));
-    test_assert(g->stab_of_node == NULL && g->stab_extend == NULL && g->min_coset == NULL);
-    test_assert(g->gate_label == NULL && g->split_gate == NULL && g->cofactors == NULL);
-    test_assert(!g->gc_wanted());
-    test_assert(!g->trivially_trivial(0, 0, 0));
-
-    /* The session's own record of itself. */
-    test_assert(glimdd_session.n == S->n && glimdd_session.k == S->k && glimdd_session.q == S->q && glimdd_session.x == S->x);
-    test_assert(glimdd_session.exact == (S->backend == QISQ2_MAP) && !glimdd_session.dual_storage);
-    test_assert(strcmp(glimdd_session.codec->name, "sparse") == 0);
-    test_assert(glimdd_session.codec->make != NULL && glimdd_session.codec->decode != NULL && glimdd_session.codec->xmask != NULL);
-    test_assert(glimdd_session.codec->mark != NULL && glimdd_session.codec->nnz != NULL);
-    test_assert(glimdd_session.codec->mul != NULL && glimdd_session.codec->inv != NULL && glimdd_session.codec->ldiv != NULL);
-    test_assert(glimdd_session.codec->rdiv != NULL && glimdd_session.codec->split != NULL && glimdd_session.codec->ctl != NULL);
-    test_assert(glimdd_session.codec->drop_low != NULL && glimdd_session.codec->cmp != NULL && glimdd_session.codec->apply_basis != NULL);
-    test_assert(glimdd_session.Z.N == S->q);
-    test_assert(glimdd_sets_n() == S->n && glimdd_sets_k() == S->k);
+    if (table_check(S)) return 1;
 
     /* What cmp will read: the tolerance of float weights, none on exact ones [P8]. */
     if (S->backend == QISQ2_MAP) test_assert(limdd_lim_float_tol() == 0.0);
@@ -3373,6 +3458,7 @@ mul_check(const session_t *S, uint64_t *rng, const operand_t *a, const operand_t
     COUNT_OPEN();
     const LIMDD_LIM r = limdd_group->mul(a->l, b->l);
     COUNT_IS(lookups, reads);
+    COUNT_LIM_IS(1);
     if (result_check(S, rng, &want, r, own_phase(wgt_mul(a->w, b->w), phi))) return 1;
     if (dense_check(&want, phi, a->l, b->l, 0)) return 1;
     FRAME_CLOSE(f);
@@ -3390,6 +3476,7 @@ inverse_check(const session_t *S, uint64_t *rng, const operand_t *a)
     COUNT_OPEN();
     const LIMDD_LIM r = limdd_group->inverse(a->l);
     COUNT_IS(lookups, reads_of(a));
+    COUNT_LIM_IS(1);
     if (result_check(S, rng, &want, r, own_phase(wgt_div(EVBDD_ONE, a->w), phi))) return 1;
     if (dense_check(&want, phi, a->l, 0, 1)) return 1;
     FRAME_CLOSE(f);
@@ -3397,11 +3484,8 @@ inverse_check(const session_t *S, uint64_t *rng, const operand_t *a)
     /* a a^-1 = a^-1 a = 1, on the identity body. At q = 2, k = 0 the inverse has a's body. */
     if (S->q == 2 && S->k == 0) test_assert(glimdd_lim_body(r) == glimdd_lim_body(a->l));
     const LIMDD_LIM one[2] = { limdd_group->mul(a->l, r), limdd_group->mul(r, a->l) };
-    for (uint32_t i = 0; i < 2; i++) {
-        test_assert(glimdd_lim_body(one[i]) == 0);
-        if (S->backend == QISQ2_MAP) test_assert(one[i] == LIMDD_LIM_IDENTITY);
-        else test_assert(omega_error(limdd_group->weight(one[i]), 0, 1) < 1e-11);
-    }
+    /* The very bucket on complex weights too, as makenode tests lab1 == IDENTITY. */
+    for (uint32_t i = 0; i < 2; i++) test_assert(glimdd_lim_body(one[i]) == 0 && one[i] == LIMDD_LIM_IDENTITY);
     return 0;
 }
 
@@ -3442,6 +3526,7 @@ div_check(const session_t *S, uint64_t *rng, const operand_t *a, const operand_t
         COUNT_OPEN();
         const LIMDD_LIM r = limdd_group->ldiv(a->l, b->l);
         COUNT_IS(lookups, reads_of(a) + reads_of(b));
+        COUNT_LIM_IS(1);
         if (result_check(S, rng, &want, r, own_phase(wgt_div(b->w, a->w), phi))) return 1;
         if (dense_check(&want, phi, a->l, b->l, 2)) return 1;
         /* a (a^-1 b) = b: the group part always, and on exact weights the handle. */
@@ -3455,6 +3540,7 @@ div_check(const session_t *S, uint64_t *rng, const operand_t *a, const operand_t
         COUNT_OPEN();
         const LIMDD_LIM r = limdd_group->rdiv(a->l, b->l);
         COUNT_IS(lookups, reads_of(a) + reads_of(b));
+        COUNT_LIM_IS(1);
         if (result_check(S, rng, &want, r, own_phase(wgt_div(a->w, b->w), phi))) return 1;
         if (dense_check(&want, phi, a->l, b->l, 3)) return 1;
         const LIMDD_LIM back = limdd_group->mul(r, b->l);
@@ -3473,11 +3559,15 @@ zero_checks(const session_t *S, const operand_t *a)
     const LIMDD_LIM Z = LIMDD_LIM_ZERO, I = LIMDD_LIM_IDENTITY;
     size_t b0, l0, s0, b1, l1, s1;
     counts_of(S, &b0, &l0, &s0);
+    /* ZERO at once, before any wgt_div (2.4): 1 / 0 would be a new weight on complex weights. */
+    const uint64_t weights = sylvan_edge_weights_count_entries();
     COUNT_OPEN();
     test_assert(g->mul(Z, a->l) == Z && g->mul(a->l, Z) == Z && g->inverse(Z) == Z);
     test_assert(g->ldiv(a->l, Z) == Z && g->rdiv(Z, a->l) == Z);
     test_assert(g->mul(Z, Z) == Z);
     COUNT_IS(0, 0);
+    COUNT_LIM_IS(0);
+    test_assert(sylvan_edge_weights_count_entries() == weights);
     counts_of(S, &b1, &l1, &s1);
     test_assert(b1 == b0 && l1 == l0 && s1 == s0);
 
@@ -3485,21 +3575,25 @@ zero_checks(const session_t *S, const operand_t *a)
     COUNT_OPEN();
     test_assert(g->mul(I, a->l) == a->l && g->mul(a->l, I) == a->l);
     COUNT_IS(0, 0);
+    COUNT_LIM_IS(2);
     const EVBDD_WGT w2 = weight_random(S, &(uint64_t){ a->l });
     const LIMDD_LIM sc = g->scalar(w2);
     const LIMDD_LIM want = g->with_weight(a->l, wgt_mul(w2, a->w));
     COUNT_OPEN();
     const LIMDD_LIM left = g->mul(sc, a->l), right = g->mul(a->l, sc);
     COUNT_IS(0, 0);
+    COUNT_LIM_IS(2);
     test_assert(left == want && right == want);
 
     /* A division by a scalar or of one goes the long way, and costs what it reads. */
     COUNT_OPEN();
     test_assert(g->ldiv(I, a->l) == a->l);
     COUNT_IS(0, reads_of(a));
+    COUNT_LIM_IS(1);
     COUNT_OPEN();
     test_assert(g->rdiv(a->l, I) == a->l);
     COUNT_IS(0, reads_of(a));
+    COUNT_LIM_IS(1);
 
     /* ZERO is least, of a scalar too small for the band to tell from 0 on the absolute rule. */
     if (S->backend != QISQ2_MAP) {
@@ -3523,8 +3617,53 @@ zero_checks(const session_t *S, const operand_t *a)
         g->split(both[i], 0, &flip, &lo, &hi);
         test_assert(glimdd_lim_is_high_shape(both[i]) && glimdd_lim_drop_low(both[i]) == both[i]);
         COUNT_IS(0, 0);
+        COUNT_LIM_IS(0);
         test_assert(!flip && lo == both[i] && hi == both[i]);
         test_assert(memcmp(bits, before, sizeof(bits)) == 0);
+    }
+    return 0;
+}
+
+static uint64_t zero_scalar_cases = 0;
+
+/*
+ * D59: a product or a quotient whose scalar comes out as 0 is ZERO, with no build. On the absolute rule 1e-8 times 1e-8
+ * and 1e-8 / 1e8 merge with 0. It reads its operands, as it knows the scalar only then, and makes nothing of them.
+ */
+static int
+zero_scalar_checks(const session_t *S)
+{
+    if (S->backend == QISQ2_MAP || S->n < 2 || S->q < 2) return 0;
+    const limdd_group_t *const g = limdd_group;
+    const EVBDD_WGT small = complex_lookup(1e-8, 0.0), large = complex_lookup(1e8, 0.0);
+    /* A rule with no collapse to 0 has no such scalar. */
+    if (small == EVBDD_ZERO || wgt_mul(small, small) != EVBDD_ZERO || wgt_div(small, large) != EVBDD_ZERO) return 0;
+    for (uint32_t i = 0; i + 1 < S->n && i < 4; i++) {
+        const glimdd_frame_t f = glimdd_scratch_open();
+        part_t Pa = part_alloc(i, 1), Pb = part_alloc(i, 1);
+        const glimdd_set_t sa = set_first(i, 1), sb = set_first(i + 1, 1);
+        part_add(&Pa, &sa, 1);
+        part_add(&Pb, &sb, 1);
+        operand_t a, b, c;
+        if (operand_of(S, &Pa, small, &a) || operand_of(S, &Pb, small, &b) || operand_of(S, &Pb, large, &c)) return 1;
+        size_t b0, l0, s0, b1, l1, s1;
+        counts_of(S, &b0, &l0, &s0);
+        COUNT_OPEN();
+        test_assert(g->mul(a.l, b.l) == LIMDD_LIM_ZERO);
+        COUNT_IS(0, reads_of(&a) + reads_of(&b));
+        COUNT_LIM_IS(0);
+        COUNT_OPEN();
+        test_assert(g->ldiv(c.l, a.l) == LIMDD_LIM_ZERO);
+        COUNT_IS(0, reads_of(&c) + reads_of(&a));
+        COUNT_LIM_IS(0);
+        COUNT_OPEN();
+        test_assert(g->rdiv(a.l, c.l) == LIMDD_LIM_ZERO);
+        COUNT_IS(0, reads_of(&a) + reads_of(&c));
+        COUNT_LIM_IS(0);
+        counts_of(S, &b1, &l1, &s1);
+        test_assert(b1 == b0 && l1 == l0 && s1 == s0);
+        FRAME_CLOSE(f);
+        zero_scalar_cases++;
     }
     return 0;
 }
@@ -3568,6 +3707,25 @@ digit_walk_reads(const session_t *S, const glimdd_sparse_t *A, const glimdd_spar
     }
     return reads;
 }
+
+/* The X walk as 2.4 words it, in reads: each side's next cell, up to the word that decides. */
+static uint64_t
+x_walk_cmp_reads(const glimdd_sparse_t *A, const glimdd_sparse_t *B)
+{
+    uint64_t reads = 0;
+    uint32_t pa = 0, pb = 0;
+    for (;;) {
+        while (pa < LIMDD_PAULI_WORDS && A->x.w[pa] == 0) pa++;
+        while (pb < LIMDD_PAULI_WORDS && B->x.w[pb] == 0) pb++;
+        const bool ax = pa < LIMDD_PAULI_WORDS, bx = pb < LIMDD_PAULI_WORDS;
+        reads += (ax || A->n > 0 ? 1 : 0) + (bx || B->n > 0 ? 1 : 0);
+        if (!ax && !bx) return reads;
+        if (ax != bx || pa != pb || A->x.w[pa] != B->x.w[pb]) return reads;
+        if (pa == LIMDD_PAULI_WORDS - 1) return reads;
+        pa++;
+        pb++;
+    }
+}
 #endif
 
 static int
@@ -3582,7 +3740,7 @@ cmp_case(const session_t *S, const operand_t *a, const operand_t *b)
     const int got = limdd_group->cmp(a->l, b->l);
 #ifndef NDEBUG
     const uint64_t lookups = glimdd_count_lookups(), reads = glimdd_count_reads();
-    test_assert(lookups == 0);
+    test_assert(lookups == 0 && glimdd_count_lim_lookups() == 0);
     count_checks++;
     const bool hx_a = a->c != 0, hx_b = b->c != 0;
     if (same_body || hx_a != hx_b) {
@@ -3593,11 +3751,14 @@ cmp_case(const session_t *S, const operand_t *a, const operand_t *b)
         const bool xsame = glimdd_xmask_cmp(&a->P.x, &b->P.x) == 0;
         /* The table's bound. */
         test_assert(reads <= xr + (S->k + 1) * ((uint64_t)a->P.nd + b->P.nd));
+        /* And the walk the text words, cell by cell, so that a read past the accessor shows here too. */
+        const uint64_t xwalk = hx_a ? x_walk_cmp_reads(&a->D, &b->D) : 0;
+        test_assert(xwalk <= xr);
         if (!xsame) {
             /* X-parts apart: from the X cells, before any digit. */
-            test_assert(reads <= xr);
+            test_assert(reads == xwalk);
         } else {
-            test_assert(reads <= xr + digit_walk_reads(S, &a->D, &b->D));
+            test_assert(reads == xwalk + digit_walk_reads(S, &a->D, &b->D));
         }
     }
 #endif
@@ -3619,6 +3780,7 @@ cmp_check(const session_t *S, const operand_t *a, const operand_t *b)
     test_assert(limdd_group->cmp(Z, Z) == 0);
     test_assert(limdd_group->cmp(Z, a->l) < 0 && limdd_group->cmp(a->l, Z) > 0);
     COUNT_IS(0, 0);
+    COUNT_LIM_IS(0);
     if (cmp_case(S, a, b)) return 1;
 
     /* Equal group parts: the scalars decide, with no read at all. */
@@ -3738,6 +3900,7 @@ split_case(const session_t *S, uint64_t *rng, const operand_t *a, uint32_t var, 
         COUNT_OPEN();
         limdd_group->split(a->l, var, &flip, &lo, &hi);
         COUNT_IS(0, 0);
+        COUNT_LIM_IS(0);
         counts_of(S, &b1, &l1, &s1);
         test_assert(b1 == b0 && l1 == l0 && s1 == s0);
         test_assert(!flip && lo == a->l && hi == a->l);
@@ -3763,6 +3926,8 @@ split_case(const session_t *S, uint64_t *rng, const operand_t *a, uint32_t var, 
     COUNT_OPEN();
     limdd_group->split(a->l, var, &flip, &lo, &hi);
     COUNT_IS(lookups, reads);
+    /* LIM lookups: one if hi = lo, otherwise two (2.4). */
+    COUNT_LIM_IS(O.ng == 0 && O.phase == 0 ? 1 : 2);
     counts_of(S, &b1, &l1, &s1);
 
     /* New cells: at most what it looked up, so at k = 0, W = 1 at most one (L8 (d)). And LIM buckets: at most two, and one if hi = lo. */
@@ -3837,6 +4002,7 @@ ctl_check(const session_t *S, uint64_t *rng, const operand_t *a)
     COUNT_OPEN();
     const LIMDD_LIM r = g->ctl_at(var, g0.l);
     COUNT_IS((uint64_t)G.nd + (c != 0 ? 1 : 0), G.nd);
+    COUNT_LIM_IS(1);
     test_assert(r != 0);
     if (result_check(S, rng, &want, r, EVBDD_ONE)) return 1;
     ctl_count++;
@@ -3850,6 +4016,7 @@ ctl_check(const session_t *S, uint64_t *rng, const operand_t *a)
         COUNT_OPEN();
         test_assert(g->ctl_at(var, l) == 0);
         COUNT_IS(0, 0);
+        COUNT_LIM_IS(0);
         ctl_refused_count++;
     }
     /* A scalar that is no power of w_q: no read needed, and no lookup. */
@@ -3859,7 +4026,7 @@ ctl_check(const session_t *S, uint64_t *rng, const operand_t *a)
         COUNT_OPEN();
         test_assert(g->ctl_at(var, l) == 0);
 #ifndef NDEBUG
-        test_assert(glimdd_count_lookups() == 0 && glimdd_count_reads() <= G.nd);
+        test_assert(glimdd_count_lookups() == 0 && glimdd_count_lim_lookups() == 0 && glimdd_count_reads() <= G.nd);
         count_checks++;
 #endif
         test_assert(g->ctl_at(var, LIMDD_LIM_ZERO) == 0);
@@ -3871,7 +4038,7 @@ ctl_check(const session_t *S, uint64_t *rng, const operand_t *a)
         COUNT_OPEN();
         test_assert(g->ctl_at(var, l) == 0);
 #ifndef NDEBUG
-        test_assert(glimdd_count_lookups() == 0 && glimdd_count_reads() <= G.nd);
+        test_assert(glimdd_count_lookups() == 0 && glimdd_count_lim_lookups() == 0 && glimdd_count_reads() <= G.nd);
         count_checks++;
 #endif
         ctl_refused_count++;
@@ -3886,7 +4053,7 @@ ctl_check(const session_t *S, uint64_t *rng, const operand_t *a)
         COUNT_OPEN();
         test_assert(g->ctl_at(var, l) == 0);
 #ifndef NDEBUG
-        test_assert(glimdd_count_lookups() == 0 && glimdd_count_reads() <= P.nd);
+        test_assert(glimdd_count_lookups() == 0 && glimdd_count_lim_lookups() == 0 && glimdd_count_reads() <= P.nd);
         count_checks++;
 #endif
         ctl_refused_count++;
@@ -3908,6 +4075,7 @@ flip_check(const session_t *S, uint64_t *rng, const operand_t *a)
     COUNT_OPEN();
     const LIMDD_LIM r = g->flip_at(var);
     COUNT_IS(1, 0);
+    COUNT_LIM_IS(1);
     if (result_check(S, rng, &want, r, EVBDD_ONE)) return 1;
     /* X_var squared is the identity, and made the other way is the same label. */
     test_assert(g->mul(r, r) == LIMDD_LIM_IDENTITY);
@@ -3954,6 +4122,7 @@ apply_check(const session_t *S, uint64_t *rng, const operand_t *a)
         COUNT_OPEN();
         const uint32_t j = limdd_group->apply_basis(a->l, a->P.level, bits);
         COUNT_IS(0, (uint64_t)a->c + a->P.nd);
+        COUNT_LIM_IS(0);
         test_assert(j == want);
         for (uint32_t i = 0; i < LIMDD_PAULI_WORDS; i++) test_assert(bits[i] == (before[i] ^ a->P.x.w[i]));
     }
@@ -3967,11 +4136,13 @@ shape_check(const session_t *S, uint64_t *rng, const operand_t *a)
     COUNT_OPEN();
     const bool high = glimdd_lim_is_high_shape(a->l);
     COUNT_IS(0, 0);
+    COUNT_LIM_IS(0);
     test_assert(high == !low);
     if (!low) {
         COUNT_OPEN();
         test_assert(glimdd_lim_drop_low(a->l) == a->l);
         COUNT_IS(0, 0);
+        COUNT_LIM_IS(0);
         return 0;
     }
     const glimdd_frame_t f = glimdd_scratch_open();
@@ -3986,6 +4157,7 @@ shape_check(const session_t *S, uint64_t *rng, const operand_t *a)
     COUNT_OPEN();
     const LIMDD_LIM r = glimdd_lim_drop_low(a->l);
     COUNT_IS(lookups, reads_of(a));
+    COUNT_LIM_IS(1);
     if (result_check(S, rng, &want, r, a->w)) return 1;
     test_assert(glimdd_lim_is_high_shape(r));
     test_assert(glimdd_lim_drop_low(r) == r);
@@ -4066,7 +4238,7 @@ ops_round(const session_t *S, uint64_t *rng, uint32_t most)
     if (mul_check(S, rng, &a, &b) || mul_check(S, rng, &b, &a)) return 1;
     if (inverse_check(S, rng, &a)) return 1;
     if (div_check(S, rng, &a, &b) || quotient_check(S)) return 1;
-    if (zero_checks(S, &a)) return 1;
+    if (zero_checks(S, &a) || zero_scalar_checks(S)) return 1;
     if (cmp_check(S, &a, &b)) return 1;
     if (split_check(S, rng, &a) || split_check(S, rng, &b)) return 1;
     if (ctl_check(S, rng, &a)) return 1;
@@ -4350,7 +4522,7 @@ fx_label_same(const session_t *S, const char *what, LIMDD_LIM l, const part_t *w
     const glimdd_frame_t f = glimdd_scratch_open();
     raw_t R;
     const sorted_t *e = part_sorted(want);
-    if (raw_read(S, glimdd_lim_body(l), &R)) return 1;
+    if (label_read(S, l, &R)) return 1;
     bool same = R.nd == want->nd && glimdd_xmask_cmp(&R.x, &want->x) == 0;
     for (uint32_t j = 0; same && j < want->nd; j++) same = R.key[j] == glimdd_set_skey(&e[j].s) && R.dig[j] == e[j].d;
     uint32_t p = UINT32_MAX;
@@ -4367,6 +4539,9 @@ fx_label_same(const session_t *S, const char *what, LIMDD_LIM l, const part_t *w
 }
 
 static uint64_t l2_mul_cases = 0, l2_conj_cases = 0, l2_split_cases = 0, l2_apply_cases = 0, l2_free_cases = 0;
+
+/* Which records ran, one by one. */
+static bool l2_ran_mul[LGF_N_MUL], l2_ran_conj[LGF_N_CONJ], l2_ran_split[LGF_N_SPLIT], l2_ran_apply[LGF_N_APPLY];
 
 static int
 l2_mul(const session_t *S, const lgf_mul_t *R, uint32_t l0)
@@ -4511,7 +4686,7 @@ l2_placements(uint32_t n, uint32_t m, uint32_t *l0)
     return count;
 }
 
-#define L2_LABEL_LOOP(what, count, recs, match, fn)                                          \
+#define L2_LABEL_LOOP(what, count, recs, ran, match, fn)                                     \
     for (uint32_t i = 0; i < (count); i++) {                                                 \
         const __typeof__((recs)[0]) *R = &(recs)[i];                                         \
         if (!(match)) continue;                                                              \
@@ -4522,17 +4697,18 @@ l2_placements(uint32_t n, uint32_t m, uint32_t *l0)
                 fprintf(stderr, what " record %u at placement %u of %u\n", i, l0[p], S->n);  \
                 return 1;                                                                    \
             }                                                                                \
+            (ran)[i] = true;                                                                 \
         }                                                                                    \
     }
 
 static int
 l2_labels_session(const session_t *S)
 {
-    L2_LABEL_LOOP("mul", LGF_N_MUL, lgf_mul, R->k == S->k && R->q == S->q && (R->X != 0) == S->x, l2_mul)
-    L2_LABEL_LOOP("split", LGF_N_SPLIT, lgf_split, R->k == S->k && R->q == S->q && (R->X != 0) == S->x, l2_split)
-    L2_LABEL_LOOP("apply", LGF_N_APPLY, lgf_apply, R->k == S->k && R->q == S->q && (R->X != 0) == S->x, l2_apply)
+    L2_LABEL_LOOP("mul", LGF_N_MUL, lgf_mul, l2_ran_mul, R->k == S->k && R->q == S->q && (R->X != 0) == S->x, l2_mul)
+    L2_LABEL_LOOP("split", LGF_N_SPLIT, lgf_split, l2_ran_split, R->k == S->k && R->q == S->q && (R->X != 0) == S->x, l2_split)
+    L2_LABEL_LOOP("apply", LGF_N_APPLY, lgf_apply, l2_ran_apply, R->k == S->k && R->q == S->q && (R->X != 0) == S->x, l2_apply)
     /* A conj record has no X field: it needs a group with X. */
-    L2_LABEL_LOOP("conj", LGF_N_CONJ, lgf_conj, S->x && R->k == S->k && R->q == S->q, l2_conj)
+    L2_LABEL_LOOP("conj", LGF_N_CONJ, lgf_conj, l2_ran_conj, S->x && R->k == S->k && R->q == S->q, l2_conj)
     return 0;
 }
 
@@ -4541,6 +4717,10 @@ l2_labels(void)
 {
     uint32_t ns[3] = { 4, 8, TEST_MAX_QUBITS };
     uint32_t sessions = 0;
+    memset(l2_ran_mul, 0, sizeof(l2_ran_mul));
+    memset(l2_ran_conj, 0, sizeof(l2_ran_conj));
+    memset(l2_ran_split, 0, sizeof(l2_ran_split));
+    memset(l2_ran_apply, 0, sizeof(l2_ran_apply));
     for (uint32_t in = 0; in < 3; in++) {
         for (uint32_t k = 0; k < GRID_K; k++) {
             for (size_t iq = 0; iq < sizeof(grid_q) / sizeof(grid_q[0]); iq++) {
@@ -4560,8 +4740,11 @@ l2_labels(void)
             }
         }
     }
-    /* Every record ran: each at least at its placements of n = 4, on complex weights. */
-    test_assert(l2_mul_cases >= 3 * LGF_N_MUL && l2_conj_cases >= 3 * LGF_N_CONJ && l2_split_cases >= 3 * LGF_N_SPLIT && l2_apply_cases >= 3 * LGF_N_APPLY);
+    /* Every record ran, each by itself. */
+    for (uint32_t i = 0; i < LGF_N_MUL; i++) test_assert(l2_ran_mul[i]);
+    for (uint32_t i = 0; i < LGF_N_CONJ; i++) test_assert(l2_ran_conj[i]);
+    for (uint32_t i = 0; i < LGF_N_SPLIT; i++) test_assert(l2_ran_split[i]);
+    for (uint32_t i = 0; i < LGF_N_APPLY; i++) test_assert(l2_ran_apply[i]);
     printf("L2 on labels: %d mul, %d conj, %d split, %d apply records, byte for byte, in %u sessions, n in {4, 8, %d}; "
            "%" PRIu64 " mul, %" PRIu64 " conj, %" PRIu64 " split and %" PRIu64 " apply cases; %" PRIu64 " of them on labels without scalars, whose phases are odd on qisq2\n",
            LGF_N_MUL, LGF_N_CONJ, LGF_N_SPLIT, LGF_N_APPLY, sessions, TEST_MAX_QUBITS, l2_mul_cases, l2_conj_cases, l2_split_cases, l2_apply_cases, l2_free_cases);
@@ -4654,7 +4837,7 @@ lgo_of_label(const session_t *S, const lgo_group_t *G, uint32_t l0, LIMDD_LIM l,
 {
     const glimdd_frame_t f = glimdd_scratch_open();
     raw_t R;
-    if (raw_read(S, glimdd_lim_body(l), &R)) return 1;
+    if (label_read(S, l, &R)) return 1;
     memset(out, 0, sizeof(*out));
     out->x = fx_from_xmask(&R.x, (uint32_t)G->m, l0);
     test_assert(out->x != UINT32_MAX);
@@ -4976,6 +5159,138 @@ l3_dense(void)
     return 0;
 }
 
+/* --- The scalar order by the test's own numbers ----------------------------------------------- */
+
+static int
+sign_int(int c)
+{
+    return c < 0 ? -1 : c > 0 ? 1 : 0;
+}
+
+/*
+ * The order of 2.5 on complex weights, written out from its text and D52 on the double images: by the modulus outside the
+ * band, then by the argument outside the band over the larger modulus, an argument within that of 2 pi counting as 0. *sure
+ * is false if a comparison lies within 1 % of a band's edge, where a rounding decides.
+ */
+static int
+own_float_order(lgo_cx a, lgo_cx b, bool *sure)
+{
+    const double tol = limdd_lim_float_tol(), tol_abs = limdd_lim_float_tol_abs();
+    const double ma = hypot(a.re, a.im), mb = hypot(b.re, b.im), larger = fmax(ma, mb);
+    const double band = fmax(tol * larger, tol_abs);
+    *sure = true;
+    const double dm = fabs(ma - mb);
+    if (fabs(dm - band) <= 0.01 * band) *sure = false;
+    if (dm > band) return ma < mb ? -1 : 1;
+    const double aband = larger > 0.0 ? band / larger : 0.0;
+    double ta = atan2(a.im, a.re), tb = atan2(b.im, b.re);
+    if (ta < 0.0) ta += LGO_TAU;
+    if (tb < 0.0) tb += LGO_TAU;
+    if (fabs(ta - (LGO_TAU - aband)) <= 0.01 * aband || fabs(tb - (LGO_TAU - aband)) <= 0.01 * aband) *sure = false;
+    if (ta > LGO_TAU - aband) ta = 0.0;
+    if (tb > LGO_TAU - aband) tb = 0.0;
+    const double da = fabs(ta - tb);
+    if (fabs(da - aband) <= 0.01 * aband) *sure = false;
+    if (da > aband) return ta < tb ? -1 : 1;
+    return 0;
+}
+
+/*
+ * The order of def:order on exact weights, by the test's own arithmetic: not in Q(sqrt2), as the library, but on floats of
+ * OWN_BITS bits, where a number of this test is either below 2^-OWN_ZERO of its scale, which is 0, or far above it: its
+ * rationals have some hundred bits, and a cancellation in a + b sqrt2 costs what they have.
+ */
+#define OWN_BITS 4096
+#define OWN_ZERO 2000
+
+static int
+own_sign(mpf_srcptr x, mpf_srcptr scale)
+{
+    mpf_t eps, a;
+    mpf_init2(eps, OWN_BITS);
+    mpf_init2(a, OWN_BITS);
+    mpf_div_2exp(eps, scale, OWN_ZERO);
+    mpf_abs(a, x);
+    const int zero = mpf_cmp(a, eps) <= 0;
+    mpf_clear(eps);
+    mpf_clear(a);
+    return zero ? 0 : mpf_sgn(x);
+}
+
+static void
+own_exact_image(EVBDD_WGT w, mpf_ptr re, mpf_ptr im)
+{
+    const qisq2_t *v = (const qisq2_t *)wgt_store_get(wgt_storage, w);
+    mpf_t root, t;
+    mpf_init2(root, OWN_BITS);
+    mpf_init2(t, OWN_BITS);
+    mpf_sqrt_ui(root, 2);
+    mpf_set_q(re, v->a);
+    mpf_set_q(t, v->b);
+    mpf_mul(t, t, root);
+    mpf_add(re, re, t);
+    mpf_set_q(im, v->c);
+    mpf_set_q(t, v->d);
+    mpf_mul(t, t, root);
+    mpf_add(im, im, t);
+    mpf_clear(root);
+    mpf_clear(t);
+}
+
+/* -1, 0 or 1: 0 for one number only. */
+static int
+own_exact_cmp(EVBDD_WGT a, EVBDD_WGT b)
+{
+    mpf_t ra, ia, rb, ib, ma, mb, t, scale, root;
+    mpf_init2(ra, OWN_BITS);
+    mpf_init2(ia, OWN_BITS);
+    mpf_init2(rb, OWN_BITS);
+    mpf_init2(ib, OWN_BITS);
+    mpf_init2(ma, OWN_BITS);
+    mpf_init2(mb, OWN_BITS);
+    mpf_init2(t, OWN_BITS);
+    mpf_init2(scale, OWN_BITS);
+    mpf_init2(root, OWN_BITS);
+    own_exact_image(a, ra, ia);
+    own_exact_image(b, rb, ib);
+    mpf_mul(ma, ra, ra);
+    mpf_mul(t, ia, ia);
+    mpf_add(ma, ma, t);
+    mpf_mul(mb, rb, rb);
+    mpf_mul(t, ib, ib);
+    mpf_add(mb, mb, t);
+    mpf_add(scale, ma, mb);
+    mpf_sub(t, ma, mb);
+    int r = own_sign(t, scale);
+    if (r == 0) {
+        /* One modulus. [0, pi) comes before [pi, 2 pi), and within one half the cross product says. */
+        mpf_sqrt(root, scale);
+        const int ya = own_sign(ia, root), yb = own_sign(ib, root), xa = own_sign(ra, root), xb = own_sign(rb, root);
+        const int ha = ya > 0 || (ya == 0 && xa > 0) ? 0 : 1, hb = yb > 0 || (yb == 0 && xb > 0) ? 0 : 1;
+        if (ha != hb) {
+            r = ha < hb ? -1 : 1;
+        } else {
+            mpf_t c;
+            mpf_init2(c, OWN_BITS);
+            mpf_mul(c, ra, ib);
+            mpf_mul(t, ia, rb);
+            mpf_sub(c, c, t);
+            r = -own_sign(c, scale);
+            mpf_clear(c);
+        }
+    }
+    mpf_clear(ra);
+    mpf_clear(ia);
+    mpf_clear(rb);
+    mpf_clear(ib);
+    mpf_clear(ma);
+    mpf_clear(mb);
+    mpf_clear(t);
+    mpf_clear(scale);
+    mpf_clear(root);
+    return r;
+}
+
 /* --- L4: the order, against lgo_cmp ------------------------------------------------------------ */
 
 static uint64_t l4_pairs = 0, l4_both_decide = 0, l4_cmp_ties = 0, l4_oracle_ties = 0, l4_triples = 0, l4_one_sided = 0, l4_word_diff = 0, l4_snapped = 0, l4_by_argument = 0;
@@ -5090,16 +5405,15 @@ l4_pair(const lgo_group_t *G, uint32_t l0, const duo_t *a, const duo_t *b)
         if (snapped) l4_snapped++;
     }
     if (same_part && a->l != b->l) {
-        /* One modulus: the arguments in [0, 2 pi) decide, outside the band, cmp's own. */
-        const double ma = lgo_cabs(a->g.mu), mb = lgo_cabs(b->g.mu), tol = limdd_lim_float_tol(), band = tol > 0.0 ? fmax(4.0 * tol, 1e-11) : 0.0;
-        if (fabs(ma - mb) <= 1e-13 * fmin(ma, mb)) {
-            double ta = atan2(a->g.mu.im, a->g.mu.re), tb = atan2(b->g.mu.im, b->g.mu.re);
-            if (ta < 0.0) ta += LGO_TAU;
-            if (tb < 0.0) tb += LGO_TAU;
-            if (ta < LGO_TAU - band && tb < LGO_TAU - band && fabs(ta - tb) > band) {
-                test_assert((s < 0) == (ta < tb) && s != 0);
-                l4_by_argument++;
+        /* Equal group parts: the scalars by the test's own order, which what lgo_cmp ties or snaps cannot say. */
+        bool sure = true;
+        const int own = glimdd_session.exact ? own_exact_cmp(a->w, b->w) : own_float_order(a->g.mu, b->g.mu, &sure);
+        if (sure) {
+            if (sign_int(s) != own) {
+                fprintf(stderr, "cmp says %d, the test's own order %d, of (%.17g, %.17g) and (%.17g, %.17g)\n", s, own, a->g.mu.re, a->g.mu.im, b->g.mu.re, b->g.mu.im);
             }
+            test_assert(sign_int(s) == own);
+            l4_by_argument++;
         }
     }
     /* The lowest word where the X-parts differ held by one side only: the label holding it is the larger. With an X cell on both sides elsewhere, only a label placed across a boundary has that. */
@@ -5166,40 +5480,427 @@ l4_order(void)
     if (placed_grid(l4_session, "L4", &sessions)) return 1;
     test_assert((l4_one_sided > 0) == (TEST_MAX_QUBITS >= 66));
     printf("L4: %" PRIu64 " pairs in %u sessions against lgo_cmp: %" PRIu64 " where both decide, %" PRIu64 " ties of cmp, %" PRIu64 " ties of lgo_cmp, %" PRIu64 " within 1e-7 below 2 pi, which only lgo_cmp takes for 0; "
-           "%" PRIu64 " scalars of one modulus against their arguments; %" PRIu64 " triples; X-parts apart in %" PRIu64 " pairs, on a word held by one side, both with X cells, in %" PRIu64 "\n",
+           "%" PRIu64 " pairs of one group part against the test's own order of the scalars; %" PRIu64 " triples; X-parts apart in %" PRIu64 " pairs, on a word held by one side, both with X cells, in %" PRIu64 "\n",
            l4_pairs, sessions, l4_both_decide, l4_cmp_ties, l4_oracle_ties, l4_snapped, l4_by_argument, l4_triples, l4_word_diff, l4_one_sided);
     return 0;
 }
 
 /* --- L5: scalars ------------------------------------------------------------------------------ */
 
-static uint64_t l5_digits = 0, l5_exponents = 0;
+static uint64_t l5_digits = 0, l5_exponents = 0, l5_bands = 0, l5_exact_pairs = 0, l5_exact_exponents = 0, l5_cosets = 0, l5_ties = 0, l5_third = 0;
 
-/* The exponent with the least argument among all the candidates, by the scalar order; *mine by the test's own arithmetic, with *near if an argument is too close to 0 for that to be the same. */
+/* The exponent of the least scalar among all the candidates, by the test's own order; *sure false where that order is no answer, within 1 % of a band's edge or on a tie. */
 static uint32_t
-own_best_exponent(EVBDD_WGT lambda, uint32_t p0, uint32_t step, uint32_t q2, uint32_t *mine, bool *near)
+own_best_exponent(EVBDD_WGT lambda, uint32_t p0, uint32_t step, uint32_t q2, bool *sure)
 {
     uint32_t best = 0;
-    double least = 0.0;
-    EVBDD_WGT lw = EVBDD_ZERO;
-    *near = false;
+    EVBDD_WGT least = EVBDD_ZERO;
+    *sure = true;
     for (uint32_t i = 0; i < q2 / step; i++) {
         const uint32_t e = (p0 + step * i) % q2;
         const EVBDD_WGT mu = wgt_mul(lambda, glimdd_omega2q(e));
-        const lgo_cx c = image_of(mu);
-        double a = atan2(c.im, c.re);
-        if (a < 0.0) a += LGO_TAU;
-        if (i == 0 || glimdd_wgt_cmp(mu, lw) < 0) {
-            best = e;
-            lw = mu;
+        int c = -1;
+        if (i != 0) {
+            bool one = true;
+            c = glimdd_session.exact ? own_exact_cmp(mu, least) : own_float_order(image_of(mu), image_of(least), &one);
+            if (!one || c == 0) *sure = false;
         }
-        if ((a > 0.0 && a < 1e-6) || a > LGO_TAU - 1e-6) *near = true;
-        if (i == 0 || a < least) {
-            *mine = e;
-            least = a;
+        if (c < 0) {
+            best = e;
+            least = mu;
         }
     }
     return best;
+}
+
+/* That two scalars compare as wanted: as labels both ways, and as weights. */
+static int
+scalars_are(EVBDD_WGT a, EVBDD_WGT b, int want, const char *what)
+{
+    const LIMDD_LIM la = limdd_group->scalar(a), lb = limdd_group->scalar(b);
+    const int s = sign_int(limdd_group->cmp(la, lb)), o = sign_int(limdd_group->cmp(lb, la)), w = sign_int(glimdd_wgt_cmp(a, b));
+    if (s != want || o != -want || w != want) {
+        const lgo_cx ca = image_of(a), cb = image_of(b);
+        fprintf(stderr, "%s: cmp %d and %d, wgt_cmp %d, wanted %d; (%.17g, %.17g) and (%.17g, %.17g), tol %.3g, abs %.3g\n", what, s, o, w, want, ca.re, ca.im, cb.re, cb.im,
+                limdd_lim_float_tol(), limdd_lim_float_tol_abs());
+    }
+    test_assert(s == want && o == -want && w == want);
+    l5_bands++;
+    return 0;
+}
+
+#define SCALARS_ARE(a, b, want, what)                                                        \
+    do {                                                                                     \
+        if (scalars_are((a), (b), (want), (what))) return 1;                                 \
+    } while (0)
+
+static EVBDD_WGT
+polar_weight(double m, double t)
+{
+    return complex_lookup(m * cos(t), m * sin(t));
+}
+
+/*
+ * The bands of 2.5 on complex weights, just inside and just past: 0.5 and 1.5 of a band, which is 64 merging tolerances, at
+ * moduli where the band is the absolute floor and where it is relative, on the modulus and along the circle, near 2 pi too.
+ */
+static int
+bands_check(void)
+{
+    const double tol = limdd_lim_float_tol(), tol_abs = limdd_lim_float_tol_abs();
+    static const double mods[] = { 1.0, 0.25, 4.0, 1e-3, 1e3 };
+    for (size_t im = 0; im < sizeof(mods) / sizeof(mods[0]); im++) {
+        const double m = mods[im], band = fmax(tol * m, tol_abs), aband = band / m;
+        static const double thetas[] = { 1.0, 3.0, 5.5 };
+        for (size_t it = 0; it < sizeof(thetas) / sizeof(thetas[0]); it++) {
+            const double t = thetas[it];
+            const EVBDD_WGT base = polar_weight(m, t);
+            SCALARS_ARE(polar_weight(m + 0.5 * band, t), base, 0, "modulus just inside");
+            SCALARS_ARE(polar_weight(m - 0.5 * band, t), base, 0, "modulus just inside, below");
+            SCALARS_ARE(polar_weight(m + 1.5 * band, t), base, 1, "modulus just past");
+            SCALARS_ARE(polar_weight(m - 1.5 * band, t), base, -1, "modulus just past, below");
+            /* Outside its band the modulus goes before the argument. */
+            SCALARS_ARE(polar_weight(m + 1.5 * band, 0.5), base, 1, "the modulus first");
+            SCALARS_ARE(polar_weight(m - 1.5 * band, 6.0), base, -1, "the modulus first, below");
+            SCALARS_ARE(polar_weight(m, t + 0.5 * aband), base, 0, "argument just inside");
+            SCALARS_ARE(polar_weight(m, t + 1.5 * aband), base, 1, "argument just past");
+            SCALARS_ARE(polar_weight(m, t - 1.5 * aband), base, -1, "argument just past, below");
+        }
+        const EVBDD_WGT zero_arg = complex_lookup(m, 0.0);
+        SCALARS_ARE(polar_weight(m, 0.5 * aband), zero_arg, 0, "just above 0");
+        SCALARS_ARE(polar_weight(m, -0.5 * aband), zero_arg, 0, "just below 2 pi counts as 0");
+        SCALARS_ARE(polar_weight(m, 1.5 * aband), zero_arg, 1, "above 0, past the band");
+        SCALARS_ARE(polar_weight(m, -1.5 * aband), zero_arg, 1, "below 2 pi, past the band: the largest argument");
+        SCALARS_ARE(polar_weight(m, -0.5 * aband), polar_weight(m, 1.5 * aband), -1, "2 pi counted as 0, against a small argument");
+        SCALARS_ARE(polar_weight(m, -1.5 * aband), polar_weight(m, 0.5 * aband), 1, "below 2 pi, against just above 0");
+        SCALARS_ARE(polar_weight(m, -1.5 * aband), polar_weight(m, 3.0), 1, "below 2 pi, against 3 radians");
+    }
+    /* And the own order says the same of them, near the edges too. */
+    uint64_t rng = test_seed;
+    for (uint32_t i = 0; i < 2000; i++) {
+        const double m = mods[rnd_below(&rng, sizeof(mods) / sizeof(mods[0]))], band = fmax(tol * m, tol_abs);
+        static const double offs[] = { 0.0, 0.25, 0.5, 0.9, 1.1, 1.5, 3.0 };
+        const double dm = band * offs[rnd_below(&rng, 7)] * (rnd_below(&rng, 2) == 0 ? 1.0 : -1.0);
+        const double dt = band / m * offs[rnd_below(&rng, 7)] * (rnd_below(&rng, 2) == 0 ? 1.0 : -1.0);
+        const double t = rnd_below(&rng, 2) == 0 ? 0.0 : 2.5;
+        const EVBDD_WGT a = polar_weight(m, t), b = polar_weight(m + dm, t + dt);
+        bool sure;
+        const int own = own_float_order(image_of(a), image_of(b), &sure);
+        if (sure && a != b) SCALARS_ARE(a, b, own, "the own order");
+    }
+    return 0;
+}
+
+/* The phase digit's band, 2.5 with D50: half a band and one and a half, around the first powers, the middle and the last. */
+static int
+phase_band_check(uint32_t q)
+{
+    const double tol = limdd_lim_float_tol();
+    const uint32_t Ps[2] = { q, 2 * q };
+    for (uint32_t ip = 0; ip < 2; ip++) {
+        const uint32_t P = Ps[ip];
+        const double radians = tol * fmax(1.0, (double)P / LGO_TAU) * LGO_TAU / (double)P;
+        const uint32_t ps[3] = { 0, P / 2, P - 1 };
+        for (uint32_t ic = 0; ic < 3; ic++) {
+            const uint32_t p = ps[ic];
+            const double t = LGO_TAU * (double)p / (double)P;
+            uint32_t got = UINT32_MAX;
+            test_assert(glimdd_wgt_phase_digit(polar_weight(1.0, t + 0.5 * radians), P, &got) && got == p);
+            got = UINT32_MAX;
+            test_assert(glimdd_wgt_phase_digit(polar_weight(1.0, t - 0.5 * radians), P, &got) && got == p);
+            test_assert(!glimdd_wgt_phase_digit(polar_weight(1.0, t + 1.5 * radians), P, &got));
+            test_assert(!glimdd_wgt_phase_digit(polar_weight(1.0, t - 1.5 * radians), P, &got));
+            /* Across the circle the band itself, not in steps. */
+            got = UINT32_MAX;
+            test_assert(glimdd_wgt_phase_digit(polar_weight(1.0 + 0.5 * tol, t), P, &got) && got == p);
+            test_assert(!glimdd_wgt_phase_digit(polar_weight(1.0 + 1.5 * tol, t), P, &got));
+            test_assert(!glimdd_wgt_phase_digit(polar_weight(1.0 - 1.5 * tol, t), P, &got));
+            l5_digits += 7;
+        }
+    }
+    return 0;
+}
+
+/* (a + b sqrt2) w_8^e, written out by hand in the four parts of a weight. */
+static EVBDD_WGT
+own_w8_times(int64_t a, int64_t b, uint32_t e)
+{
+    switch (e % 8) {
+    case 0: return qisq2_lookup(a, 1, b, 1, 0, 1, 0, 1);
+    case 1: return qisq2_lookup(b, 1, a, 2, b, 1, a, 2);
+    case 2: return qisq2_lookup(0, 1, 0, 1, a, 1, b, 1);
+    case 3: return qisq2_lookup(-b, 1, -a, 2, b, 1, a, 2);
+    case 4: return qisq2_lookup(-a, 1, -b, 1, 0, 1, 0, 1);
+    case 5: return qisq2_lookup(-b, 1, -a, 2, -b, 1, -a, 2);
+    case 6: return qisq2_lookup(0, 1, 0, 1, -a, 1, -b, 1);
+    default: return qisq2_lookup(b, 1, a, 2, -b, 1, -a, 2);
+    }
+}
+
+/* (sqrt2 - 1)^n = a + b sqrt2, a and b of opposite signs and growing, the value shrinking: where a double image has lost its accuracy. */
+static void
+sqrt2_unit_pow(uint32_t n, int64_t *pa, int64_t *pb)
+{
+    int64_t a = 1, b = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        const int64_t na = 2 * b - a, nb = a - b;
+        a = na;
+        b = nb;
+    }
+    *pa = a;
+    *pb = b;
+}
+
+/* The scalar order and the least exponent on exact weights: against the test's own numbers, and by the integers where the argument is known. */
+static int
+exact_order_check(const session_t *S, uint64_t *rng)
+{
+    const uint32_t q = S->q, q2 = 2 * q, ministep = q == 8 ? 2 : 1;
+#define EXACT_POOL 96
+    EVBDD_WGT pool[EXACT_POOL];
+    uint32_t np = 0;
+#define POOL_ADD(w) do { test_assert(np < EXACT_POOL); pool[np++] = (w); } while (0)
+    const EVBDD_WGT one = EVBDD_ONE;
+    POOL_ADD(one);
+    POOL_ADD(EVBDD_MIN_ONE);
+    POOL_ADD(qisq2_lookup(1, 2, 0, 1, 0, 1, 0, 1));
+    POOL_ADD(qisq2_lookup(3, 5, 0, 1, 4, 5, 0, 1));
+    POOL_ADD(qisq2_lookup(3, 5, 0, 1, -4, 5, 0, 1));
+    /* Moduli next to 1: each of these decides, where a band of 1e-13 tied the first ones. */
+    static const int64_t Ds[][2] = { { INT64_C(10000000000000000), 900 }, { INT64_C(10000000000000000), 1100 }, { INT64_C(1000000000000000000), 1 }, { INT64_C(1000), 1 } };
+    for (size_t i = 0; i < sizeof(Ds) / sizeof(Ds[0]); i++) {
+        POOL_ADD(qisq2_lookup(Ds[i][0] + Ds[i][1], (unsigned long)Ds[i][0], 0, 1, 0, 1, 0, 1));
+        POOL_ADD(qisq2_lookup(Ds[i][0] - Ds[i][1], (unsigned long)Ds[i][0], 0, 1, 0, 1, 0, 1));
+    }
+    /* Rational points near 0 and 2 pi, and two whose product is at +-2e-18, an argument a double holds as 0 or 2 pi. */
+    static const long Ns[] = { 1000, 10000000, 1000000000 };
+    for (size_t i = 0; i < sizeof(Ns) / sizeof(Ns[0]); i++) {
+        const long N = Ns[i];
+        const unsigned long den = (unsigned long)(N * N + 1);
+        POOL_ADD(qisq2_lookup(N * N - 1, den, 0, 1, 2 * N, den, 0, 1));
+        POOL_ADD(qisq2_lookup(N * N - 1, den, 0, 1, -2 * N, den, 0, 1));
+    }
+    const long N1 = 1000000000, N2 = 1000000001;
+    const unsigned long d1 = (unsigned long)(N1 * N1 + 1), d2 = (unsigned long)(N2 * N2 + 1);
+    const EVBDD_WGT tiny_up = wgt_mul(qisq2_lookup(N1 * N1 - 1, d1, 0, 1, 2 * N1, d1, 0, 1), qisq2_lookup(N2 * N2 - 1, d2, 0, 1, -2 * N2, d2, 0, 1));
+    const EVBDD_WGT tiny_down = wgt_mul(qisq2_lookup(N1 * N1 - 1, d1, 0, 1, -2 * N1, d1, 0, 1), qisq2_lookup(N2 * N2 - 1, d2, 0, 1, 2 * N2, d2, 0, 1));
+    test_assert(image_of(tiny_up).im > 0.0 && image_of(tiny_up).im < 1e-17 && image_of(tiny_down).im < 0.0 && image_of(tiny_down).im > -1e-17);
+    POOL_ADD(tiny_up);
+    POOL_ADD(tiny_down);
+    /* Numbers whose image cancels, each with a rotation of it: one modulus. */
+    static const uint32_t pows[] = { 1, 2, 4, 5, 6, 21, 22, 23, 44 };
+    for (size_t i = 0; i < sizeof(pows) / sizeof(pows[0]); i++) {
+        int64_t a, b;
+        sqrt2_unit_pow(pows[i], &a, &b);
+        for (uint32_t e = 0; e < 3; e++) POOL_ADD(own_w8_times(a, b, e * 3));
+    }
+    /* All four parts, of either sign, so that every branch of a sign in Q(sqrt2) is taken. */
+    for (uint32_t i = 0; i < 12; i++) {
+        const long pa = (long)rnd_below(rng, 15) - 7, pb = (long)rnd_below(rng, 15) - 7, pc = (long)rnd_below(rng, 15) - 7, pd = (long)rnd_below(rng, 15) - 7;
+        if (pa != 0 || pb != 0 || pc != 0 || pd != 0) POOL_ADD(qisq2_lookup(pa, 3, pb, 7, pc, 5, pd, 11));
+    }
+    /* Images past the doubles' range: inf, 0, and nan where two parts overflow with opposite signs. */
+    EVBDD_WGT huge = EVBDD_ONE, tiny = EVBDD_ONE, nan_image = EVBDD_ONE;
+    const EVBDD_WGT big = qisq2_lookup(INT64_C(1) << 62, 1, 0, 1, 0, 1, 0, 1), small = qisq2_lookup(1, UINT64_C(1) << 62, 0, 1, 0, 1, 0, 1);
+    const EVBDD_WGT unit_big = qisq2_lookup(-(INT64_C(1) << 61), 1, INT64_C(1) << 61, 1, 0, 1, 0, 1);
+    for (uint32_t i = 0; i < 18; i++) {
+        huge = wgt_mul(huge, big);
+        tiny = wgt_mul(tiny, small);
+        nan_image = wgt_mul(nan_image, unit_big);
+    }
+    test_assert(isinf(image_of(huge).re) && image_of(tiny).re == 0.0 && isnan(image_of(nan_image).re));
+    POOL_ADD(huge);
+    POOL_ADD(tiny);
+    POOL_ADD(nan_image);
+    POOL_ADD(wgt_mul(nan_image, own_w8_times(1, 0, 2)));
+
+    /* Every pair, against the own numbers. */
+    for (uint32_t i = 0; i < np; i++) {
+        for (uint32_t j = 0; j < np; j++) {
+            const int own = own_exact_cmp(pool[i], pool[j]);
+            test_assert((own == 0) == (pool[i] == pool[j]));
+            SCALARS_ARE(pool[i], pool[j], own, "exact: the own numbers");
+            l5_exact_pairs++;
+        }
+        SCALARS_ARE(EVBDD_ZERO, pool[i], -1, "exact: 0 is least");
+    }
+
+    /* By hand, what the bands of the double images got wrong. */
+    SCALARS_ARE(qisq2_lookup(INT64_C(10000000000000900), UINT64_C(10000000000000000), 0, 1, 0, 1, 0, 1), one, 1, "exact: 1 + 9e-14 decides");
+    SCALARS_ARE(qisq2_lookup(INT64_C(9999999999999100), UINT64_C(10000000000000000), 0, 1, 0, 1, 0, 1), one, -1, "exact: 1 - 9e-14 decides");
+    SCALARS_ARE(tiny_down, one, 1, "exact: an argument of -2e-18 is above 0");
+    SCALARS_ARE(tiny_down, tiny_up, 1, "exact: -2e-18 against +2e-18");
+    SCALARS_ARE(tiny_down, EVBDD_MIN_ONE, 1, "exact: -2e-18 against pi");
+    SCALARS_ARE(tiny_up, one, 1, "exact: +2e-18 above 0");
+    for (size_t i = 0; i < sizeof(pows) / sizeof(pows[0]); i++) {
+        /* lambda w_8^e for the eight powers, lambda > 0: one modulus, the argument in eighths of a turn. */
+        int64_t a, b;
+        sqrt2_unit_pow(pows[i], &a, &b);
+        for (uint32_t e = 0; e < 8; e++)
+            for (uint32_t f = 0; f < 8; f++)
+                SCALARS_ARE(own_w8_times(a, b, e), own_w8_times(a, b, f), e < f ? -1 : e > f ? 1 : 0, "exact: one modulus, by the argument");
+        /* Smaller and smaller, whatever the images say. */
+        if (i > 0) {
+            int64_t pa, pb;
+            sqrt2_unit_pow(pows[i - 1], &pa, &pb);
+            SCALARS_ARE(own_w8_times(a, b, 3), own_w8_times(pa, pb, 0), -1, "exact: the smaller power");
+        }
+    }
+
+    /* The least exponent: every start of every coset, on r w_8^f, whose argument the integers know. */
+    uint32_t steps[16], ns = 0;
+    for (uint32_t st = ministep; st <= q2; st++)
+        if (q2 % st == 0 && st % ministep == 0) steps[ns++] = st;
+    for (size_t i = 0; i < sizeof(pows) / sizeof(pows[0]); i++) {
+        int64_t a, b;
+        sqrt2_unit_pow(pows[i], &a, &b);
+        for (uint32_t f = 0; f < 8; f += 3) {
+            const EVBDD_WGT w = own_w8_times(a, b, f);
+            for (uint32_t is = 0; is < ns; is++) {
+                const uint32_t st = steps[is];
+                for (uint32_t p0 = 0; p0 < q2; p0 += ministep) {
+                    /* Sixteenths of a turn. */
+                    uint32_t bestj = UINT32_MAX;
+                    for (uint32_t c = 0; c < q2 / st; c++) {
+                        const uint32_t j = (2 * f + (p0 + st * c) % q2 * (16 / q2)) % 16;
+                        if (j < bestj) bestj = j;
+                    }
+                    const uint32_t e = glimdd_wgt_best_exponent(w, p0, st);
+                    test_assert(e < q2 && (e + q2 - p0) % st == 0);
+                    test_assert((2 * f + e * (16 / q2)) % 16 == bestj);
+                    l5_exact_exponents++;
+                }
+            }
+        }
+    }
+    /* On all of the pool, by the own numbers; and from lambda w^t with the coset moved, one scalar (lem:normal). */
+    for (uint32_t i = 0; i < np; i++) {
+        const uint32_t st = steps[rnd_below(rng, ns)];
+        const uint32_t p0 = (uint32_t)rnd_below(rng, q2 / ministep) * ministep;
+        bool sure;
+        const uint32_t want = own_best_exponent(pool[i], p0, st, q2, &sure);
+        const uint32_t e = glimdd_wgt_best_exponent(pool[i], p0, st);
+        test_assert(sure && e == want);
+        const EVBDD_WGT mu = wgt_mul(pool[i], glimdd_omega2q(e));
+        for (uint32_t t = 0; t < q2; t += ministep) {
+            const EVBDD_WGT moved = wgt_mul(pool[i], glimdd_omega2q(t));
+            const uint32_t em = glimdd_wgt_best_exponent(moved, (p0 + q2 - t) % q2, st);
+            test_assert(wgt_mul(moved, glimdd_omega2q(em)) == mu);
+            l5_cosets++;
+        }
+        l5_exact_exponents++;
+    }
+    /* A root's image and no root: the phase digit of exact weights goes by the index (2.5). */
+    uint32_t none = UINT32_MAX;
+    const EVBDD_WGT near1 = qisq2_lookup(INT64_C(1000000000000000001), UINT64_C(1000000000000000000), 0, 1, 0, 1, 0, 1);
+    test_assert(near1 != EVBDD_ONE && image_of(near1).re == 1.0);
+    for (uint32_t j = 0; j < q2; j += ministep) {
+        const EVBDD_WGT w = wgt_mul(near1, glimdd_omega2q(j));
+        test_assert(!glimdd_wgt_phase_digit(w, q, &none) && !glimdd_wgt_phase_digit(w, q2, &none));
+    }
+    test_assert(none == UINT32_MAX);
+#undef POOL_ADD
+#undef EXACT_POOL
+    return 0;
+}
+
+/* A zero lambda ties every candidate, so the first: p0 - step, on either kind of weight (D59). */
+static int
+zero_exponent_check(uint32_t q2, uint32_t ministep)
+{
+    for (uint32_t st = ministep; st <= q2; st++) {
+        if (q2 % st != 0 || st % ministep != 0) continue;
+        for (uint32_t p0 = 0; p0 < q2; p0 += ministep) {
+            test_assert(glimdd_wgt_best_exponent(EVBDD_ZERO, p0, st) == (p0 + q2 - st) % q2);
+            l5_ties++;
+        }
+    }
+    return 0;
+}
+
+/* D59 again, on the absolute rule: a scalar below the band's floor has every candidate within the band, and the first stays. */
+static int
+tie_exponent_check(const session_t *S, uint64_t *rng)
+{
+    if (S->backend == QISQ2_MAP || limdd_lim_float_tol_abs() <= 0.0 || S->q < 8 || S->q > 64) return 0;
+    const uint32_t q2 = 2 * S->q;
+    const double unit = LGO_TAU / (double)q2;
+    for (uint32_t i = 0; i < 200; i++) {
+        const double t = LGO_TAU * (double)rnd_below(rng, 1000000) / 1000000.0;
+        const EVBDD_WGT w = polar_weight(0.3 * limdd_lim_float_tol_abs(), t);
+        if (w == EVBDD_ZERO) continue;
+        const uint32_t p0 = (uint32_t)rnd_below(rng, q2);
+        const lgo_cx c = image_of(wgt_mul(w, glimdd_omega2q(p0)));
+        double a = atan2(c.im, c.re);
+        if (a < 0.0) a += LGO_TAU;
+        const uint32_t m = (uint32_t)floor(a / unit) % q2, j0 = (q2 - m) % q2;
+        test_assert(glimdd_wgt_best_exponent(w, p0, 1) == (p0 + (j0 + q2 - 1) % q2) % q2);
+        l5_ties++;
+    }
+    return 0;
+}
+
+/* Complex weights: one exponent from every start of a coset, with arguments on, next to and past the band of a multiple of the unit (lem:normal). */
+static int
+coset_exponent_check(const session_t *S, uint64_t *rng)
+{
+    const uint32_t q = S->q, q2 = 2 * q;
+    const double tol = limdd_lim_float_tol();
+    const double deltas[] = { 0.0, 0.5 * tol, -0.5 * tol, 1.5 * tol, -1.5 * tol, 4.0 * tol, -4.0 * tol, 1e-9, -1e-9, 1e-7, -1e-7 };
+    static const double mods[] = { 1.0, 0.5, 3.0 };
+    uint32_t steps[64], ns = 0;
+    for (uint32_t st = 1; st <= q2 && ns < 64; st++)
+        if (q2 % st == 0) steps[ns++] = st;
+    for (uint32_t c = 0; c < 60; c++) {
+        const double d = deltas[rnd_below(rng, sizeof(deltas) / sizeof(deltas[0]))], m = mods[rnd_below(rng, 3)];
+        const uint32_t st = steps[rnd_below(rng, ns)], count = q2 / st;
+        const double t = LGO_TAU / (double)q2 * (double)rnd_below(rng, q2) + d / m;
+        const EVBDD_WGT w = polar_weight(m, t);
+        const uint32_t r = (uint32_t)rnd_below(rng, st);
+        uint32_t first = UINT32_MAX;
+        const uint32_t tries = count > 16 ? 16 : count;
+        for (uint32_t i = 0; i < tries; i++) {
+            const uint32_t p0 = (r + st * (count > 16 ? (uint32_t)rnd_below(rng, count) : i)) % q2;
+            const uint32_t e = glimdd_wgt_best_exponent(w, p0, st);
+            test_assert((e + q2 - r) % st == 0);
+            if (i == 0) first = e;
+            test_assert(e == first);
+            l5_cosets++;
+        }
+    }
+    return 0;
+}
+
+/*
+ * That all three candidates are compared, the third too. Past the band's cap (LIMDD_FLOAT_DECIDE_MAX) the weight table merges
+ * further than the band, so that candidates of one scalar can differ in the modulus and the modulus decides, as 2.5 compares
+ * them. A weight planted in the cell of lambda w_8, the candidate j0 + 1 of lambda at 0.3 radians, with a modulus below the
+ * others', makes that one the least. On exact weights, where every candidate counts, exact_order_check has -2e-18.
+ */
+static int
+third_candidate_session(const session_t *S)
+{
+    (void)S;
+    const double merge = sylvan_edge_weights_merge_tolerance(), shrink = 0.3 * merge;
+    test_assert(limdd_lim_float_tol() < 0.5 * shrink);
+    const EVBDD_WGT w8 = glimdd_omega2q(1);
+    const double root = sqrt(0.5);
+    /* An argument whose product lies well inside its cell, also once shrunk. */
+    double t = 0.3, re = 0.0, im = 0.0;
+    bool found = false;
+    for (uint32_t i = 0; i < 100000 && !found; i++) {
+        t = 0.3 + (double)i * 0.01 * merge;
+        re = root * (cos(t) - sin(t));
+        im = root * (cos(t) + sin(t));
+        found = fabs(re / merge - round(re / merge)) < 0.15 && fabs(im / merge - round(im / merge)) < 0.15;
+    }
+    test_assert(found);
+    const EVBDD_WGT plant = complex_lookup((1.0 - shrink) * re, (1.0 - shrink) * im), lambda = polar_weight(1.0, t);
+    test_assert(wgt_mul(lambda, w8) == plant);
+    /* The floor of 0.3 is 0, so j0 = 0 and the candidates are 7, 0, 1; without the plant it is 0. */
+    test_assert(glimdd_wgt_best_exponent(lambda, 0, 1) == 1);
+    l5_third++;
+    return 0;
 }
 
 static int
@@ -5250,8 +5951,15 @@ l5_session(const session_t *S)
     const EVBDD_WGT pyth = exact ? qisq2_lookup(3, 5, 0, 1, 4, 5, 0, 1) : complex_lookup(0.6, 0.8);
     test_assert(!glimdd_wgt_phase_digit(pyth, q, &none) && !glimdd_wgt_phase_digit(pyth, q2, &none));
 
+    if (exact) {
+        if (exact_order_check(S, &rng)) return 1;
+    } else {
+        if (bands_check() || phase_band_check(q) || coset_exponent_check(S, &rng) || tie_exponent_check(S, &rng)) return 1;
+    }
+    if (zero_exponent_check(q2, odd_absent ? 2 : 1)) return 1;
+
     if (!exact) {
-        /* Within the band, and outside it, along the circle and across it. */
+        /* Well within the band, and far outside it, along the circle and across it. */
         const double tol = limdd_lim_float_tol(), unit = acos(-1.0) / (double)q;
         /* Just a step away from a power, and halfway: well outside. */
         const double t = 3.0 * unit;
@@ -5324,14 +6032,12 @@ l5_session(const session_t *S)
             if (q2 % step != 0 || (odd_absent && step % 2 != 0)) continue;
             for (uint32_t p0 = 0; p0 < q2; p0 += odd_absent ? 2 : 1) {
                 const uint32_t e = glimdd_wgt_best_exponent(lambda, p0, step);
-                uint32_t mine = 0;
-                bool near = false;
-                const uint32_t want = own_best_exponent(lambda, p0, step, q2, &mine, &near);
-                if (e != want) {
+                bool sure = false;
+                const uint32_t want = own_best_exponent(lambda, p0, step, q2, &sure);
+                if (sure && e != want) {
                     fprintf(stderr, "best exponent of p0 = %u, step = %u, at q = %u: %u, the candidates' least %u\n", p0, step, q, e, want);
                 }
-                test_assert(e == want);
-                if (!near) test_assert(e == mine);
+                if (sure) test_assert(e == want);
                 test_assert((e + q2 - p0) % step == 0);
                 l5_exponents++;
             }
@@ -5357,7 +6063,17 @@ l5_scalars(void)
             sessions++;
         }
     }
-    printf("L5: %u sessions, the phase digit of %" PRIu64 " powers, %" PRIu64 " least-argument exponents\n", sessions, l5_digits, l5_exponents);
+    /* The third candidate of the least exponent, in a session of its own: at q = 4 w_8 is in the table. */
+    {
+        session_t S = session_of(3, 0, 4, true, COMP_HASHMAP, third_candidate_session);
+        S.tol = 1e-5;
+        if (session_run(&S)) return 1;
+        sessions++;
+    }
+    test_assert(l5_exact_pairs > 0 && l5_third > 0);
+    printf("L5: %u sessions, the phase digit of %" PRIu64 " powers and band cases, %" PRIu64 " least-argument exponents, %" PRIu64 " band cases of the order; on exact weights %" PRIu64 " pairs and %" PRIu64
+           " exponents against the own numbers and the integers; %" PRIu64 " starts of cosets, %" PRIu64 " ties, %" PRIu64 " by the third candidate\n",
+           sessions, l5_digits, l5_exponents, l5_bands, l5_exact_pairs, l5_exact_exponents, l5_cosets, l5_ties, l5_third);
     return 0;
 }
 
@@ -5514,12 +6230,12 @@ l8_grid(void)
         }
     }
     /* That it saw what it is for. */
-    test_assert(l8_with_x > 0 && l8_with_digits > 0 && l8_low > 0 && l8_x_and_digits > 0);
+    test_assert(l8_with_x > 0 && l8_with_digits > 0 && l8_low > 0 && l8_x_and_digits > 0 && zero_scalar_cases > 0);
     if (TEST_MAX_QUBITS > 64) test_assert(l8_two_words > 0);
     printf("L8 grid: %u sessions, %u of them on qisq2; %" PRIu64 " labels, %" PRIu64 " with an X-part, %" PRIu64
            " in two words or more, %" PRIu64 " with digits, %" PRIu64 " with both, %" PRIu64 " with has_low; %" PRIu64
-           " builds with inputs\n", sessions, exact, l8_labels, l8_with_x, l8_two_words, l8_with_digits, l8_x_and_digits, l8_low,
-           build_cases);
+           " builds with inputs; %" PRIu64 " products and quotients whose scalar merges with 0\n", sessions, exact, l8_labels, l8_with_x, l8_two_words, l8_with_digits, l8_x_and_digits, l8_low,
+           build_cases, zero_scalar_cases);
     return 0;
 }
 
@@ -5569,6 +6285,46 @@ saturation_session(const session_t *S)
     return 0;
 }
 
+/*
+ * What walks the cells takes no scratch (2.4): a decoded form sized by the level's digit columns would read just what the walk
+ * reads, so that the counters cannot tell. At n = 64, k = 3 those are 679120, 12 MB in a decoded form, and the child's arena may
+ * hold 8 MiB, plenty for labels of 17000 digits.
+ */
+#define NO_SCRATCH_LIMIT "8388608"
+
+static int
+no_scratch_session(const session_t *S)
+{
+    uint64_t rng = S->seed;
+    const uint32_t nd = 17000, M = glimdd_level_M(0);
+    test_assert(M == 679120 && (uint64_t)M * 18 > (UINT64_C(8) << 20));
+    const glimdd_frame_t f = glimdd_scratch_open();
+    part_t P = part_alloc(0, nd), Q = part_alloc(0, nd);
+    for (uint32_t i = 0; i < nd; i++) {
+        glimdd_set_t a;
+        glimdd_col_set(0, M - 1 - i, &a);
+        const uint32_t d = 1 + (uint32_t)rnd_below(&rng, S->q - 1);
+        part_add(&P, &a, d);
+        part_add(&Q, &a, i + 1 == nd ? 1 + d % (S->q - 1) : d);
+    }
+    const LIMDD_LIM a = glimdd_lim_make(&P.x, P.nd, P.key, P.dig, EVBDD_ONE), b = glimdd_lim_make(&Q.x, Q.nd, Q.key, Q.dig, EVBDD_ONE);
+    test_assert(a != b);
+    uint64_t bits[LIMDD_PAULI_WORDS];
+    memset(bits, 0xff, sizeof(bits));
+    (void)limdd_group->apply_basis(a, 0, bits);
+    test_assert(limdd_group->cmp(a, b) != 0);
+    FRAME_CLOSE(f);
+    return 0;
+}
+
+static void
+no_scratch_body(const void *arg)
+{
+    setenv("GLIMDD_SCRATCH_MAX", NO_SCRATCH_LIMIT, 1);
+    if (session_run((const session_t *)arg)) _exit(5);
+    fflush(stdout);
+}
+
 /* ctl_at on a g of more than 2^14 digits of arity <= k: at n = 64 that takes k = 3. */
 static int
 saturation_ctl_session(const session_t *S)
@@ -5598,6 +6354,7 @@ saturation_ctl_session(const session_t *S)
         COUNT_OPEN();
         const LIMDD_LIM r = limdd_group->ctl_at(0, g);
         COUNT_IS(nd, nd >= GLIMDD_NNZ_SAT ? 2 * (uint64_t)nd : (uint64_t)nd);
+        COUNT_LIM_IS(1);
         test_assert(r != 0);
         if (label_check(S, &rng, &want, r, EVBDD_ONE, 0)) return 1;
         FRAME_CLOSE(f);
@@ -5624,6 +6381,10 @@ l8_saturation(void)
     session_t C = session_of(64, 3, 3, false, COMP_HASHMAP, saturation_ctl_session);
     C.body = (size_t)1 << 19;
     if (session_run(&C)) return 1;
+    count++;
+    session_t N = session_of(64, 3, 3, false, COMP_HASHMAP, no_scratch_session);
+    N.body = (size_t)1 << 19;
+    if (child_run(no_scratch_body, &N, 0, "", "apply_basis and cmp past saturation, with an arena of 8 MiB")) return 1;
     count++;
     printf("L8 past saturation: %u sessions, labels of up to 17000 digits at n = 64, k = 2 and k = 3, and every operation on them\n", count);
     return 0;
@@ -5685,12 +6446,13 @@ top_q_session(const session_t *S)
             const uint32_t p0 = (uint32_t)rnd_below(&rng, q2);
             const EVBDD_WGT lambda = wgt_mul(weight_random(S, &rng), glimdd_omega2q((uint32_t)rnd_below(&rng, q2)));
             const uint32_t e = glimdd_wgt_best_exponent(lambda, p0, step);
-            uint32_t mine = 0;
-            bool near = false;
-            test_assert(e == own_best_exponent(lambda, p0, step, q2, &mine, &near));
-            if (!near) test_assert(e == mine);
+            bool sure = false;
+            const uint32_t want = own_best_exponent(lambda, p0, step, q2, &sure);
+            if (sure) test_assert(e == want);
         }
     }
+    /* The band of the phase digit and the order's, at a step far shorter than a radian (D50). */
+    if (phase_band_check(q) || bands_check()) return 1;
     return 0;
 }
 
@@ -5752,7 +6514,7 @@ l8_apply_sum(void)
 
 /* --- Beyond the grid of 5.2: labels at k = 3 to 6, the rest of 0.3's range ------------------- */
 
-static uint64_t arity_labels = 0, arity_runs = 0;
+static uint64_t arity_labels = 0, arity_runs = 0, arity_cmps = 0;
 
 /*
  * All of a grid session; and for each arity a run of neighbouring columns, sets that differ in their
@@ -5783,6 +6545,22 @@ arity_session(const session_t *S)
         if (part_check(S, &rng, &P)) {
             fprintf(stderr, "a run of %u columns of arity %u at level %u\n", count, r, level);
             return 1;
+        }
+        /* cmp on neighbours, one digit each and then over a shared tail: a key's lowest field decides, which at r > 3 its top 32 bits do not hold. */
+        for (uint32_t i = 0; i + 1 < count && i < 8; i++) {
+            part_t A = part_alloc(level, 2), B = part_alloc(level, 2);
+            A.x = P.x;
+            B.x = P.x;
+            part_add(&A, &P.set[i], 1);
+            part_add(&B, &P.set[i + 1], 1);
+            operand_t oa, ob;
+            if (operand_of(S, &A, EVBDD_ONE, &oa) || operand_of(S, &B, EVBDD_ONE, &ob) || cmp_case(S, &oa, &ob)) return 1;
+            if (i + 2 < count) {
+                part_add(&A, &P.set[i + 2], 1);
+                part_add(&B, &P.set[i + 2], 1);
+                if (operand_of(S, &A, EVBDD_ONE, &oa) || operand_of(S, &B, EVBDD_ONE, &ob) || cmp_case(S, &oa, &ob)) return 1;
+            }
+            arity_cmps++;
         }
         FRAME_CLOSE(f);
         arity_runs++;
@@ -5815,8 +6593,9 @@ l8_arity(void)
             }
         }
     }
-    printf("L8 beyond the grid: %u sessions at k = 3 to 6, n up to %u: %" PRIu64 " random labels, %" PRIu64 " runs of neighbouring sets\n",
-           sessions, largest, arity_labels, arity_runs);
+    test_assert(arity_cmps > 0);
+    printf("L8 beyond the grid: %u sessions at k = 3 to 6, n up to %u: %" PRIu64 " random labels, %" PRIu64 " runs of neighbouring sets, cmp on %" PRIu64 " pairs of them\n",
+           sessions, largest, arity_labels, arity_runs, arity_cmps);
     return 0;
 }
 
@@ -6050,15 +6829,20 @@ hybrid_body(const void *arg)
 #endif
     };
     uint32_t ran = 0;
-    for (size_t i = 0; i < sizeof(runs) / sizeof(runs[0]); i++) {
-        session_t S = session_of(runs[i].n, runs[i].k, runs[i].q, runs[i].x, COMP_HASHMAP, runs[i].fn);
-        S.mode = runs[i].l0;
-        S.norm = NORM_L2;
-        if (session_run(&S)) {
-            fprintf(stderr, "on the hybrid rule: run %zu\n", i);
-            _exit(5);
+    for (uint32_t c = 0; c < GLIMDD_BODY_CODECS; c++) {
+        codec_use(c);
+        for (size_t i = 0; i < sizeof(runs) / sizeof(runs[0]); i++) {
+            /* session_checks is L8: `sparse`'s alone (design 1.5). */
+            if (runs[i].fn == session_checks && !codec_is_sparse(c)) continue;
+            session_t S = session_of(runs[i].n, runs[i].k, runs[i].q, runs[i].x, COMP_HASHMAP, runs[i].fn);
+            S.mode = runs[i].l0;
+            S.norm = NORM_L2;
+            if (session_run(&S)) {
+                fprintf(stderr, "on the hybrid rule: run %zu on codec %s\n", i, glimdd_body_codecs[c].name);
+                _exit(5);
+            }
+            ran++;
         }
-        ran++;
     }
     printf("On the hybrid rule at 1e-12 with L2, as the runner's float LIMDD: %u sessions of L3, L4, L5 and L8\n", ran);
     fflush(stdout);
@@ -6139,13 +6923,14 @@ sessions_shapes(void)
         const session_t S = session_of(0, 0, 2, true, COMP_HASHMAP, small_session);
         if (session_run(&S)) return 1;
     }
-    /* The codec loop of design 1.5: one session per codec, each a full table. */
+    /* Every entry of every codec's table is set, and init takes the codec it is told. What runs on each is in main. */
+    const uint32_t before = test_codec;
     for (uint32_t c = 0; c < GLIMDD_BODY_CODECS; c++) {
-        glimdd_group_set_codec(c);
-        const session_t S = session_of(8, 2, 8, true, QISQ2_MAP, session_checks);
+        codec_use(c);
+        const session_t S = session_of(8, 2, 8, true, QISQ2_MAP, table_check);
         if (session_run(&S)) return 1;
     }
-    glimdd_group_set_codec(0);
+    codec_use(before);
     printf("Sessions on 1 to 16 workers at the least table sizes, a Pauli session between them, at n = 0; %d codec(s)\n",
            GLIMDD_BODY_CODECS);
     return 0;
@@ -6161,9 +6946,10 @@ static int
 counters_round(uint32_t round, uint32_t me)
 {
     if (me != round % 2) return 0;
-    /* What each does: another count of lookups and of reads, so that one thread's numbers do not pass for the other's. */
-    const uint32_t digits = me == 0 ? 3 : 5, reads = me == 0 ? 1 : 2;
+    /* What each does: another count of lookups of both kinds and of reads, so that one thread's numbers do not pass for the other's. */
+    const uint32_t digits = me == 0 ? 3 : 5, reads = me == 0 ? 1 : 2, labels = me == 0 ? 2 : 4;
     if (round < 2) {
+        /* Nothing yet of either, but for the two LIM lookups of init on the worker that ran it. */
         test_assert(glimdd_count_lookups() == 0 && glimdd_count_reads() == 0);
         glimdd_count_reset();
         uint64_t key[5];
@@ -6177,9 +6963,10 @@ counters_round(uint32_t round, uint32_t me)
         memset(&x, 0, sizeof(x));
         const uint64_t body = glimdd_body_make(&x, digits, key, dig);
         for (uint32_t i = 0; i < reads; i++) (void)glimdd_cell_read(body);
+        for (uint32_t i = 0; i < labels; i++) (void)glimdd_lim_scalar(EVBDD_MIN_ONE);
     }
     /* Then, and after the other's round. */
-    test_assert(glimdd_count_lookups() == digits && glimdd_count_reads() == reads);
+    test_assert(glimdd_count_lookups() == digits && glimdd_count_lim_lookups() == labels && glimdd_count_reads() == reads);
     return 0;
 }
 
@@ -7207,6 +7994,9 @@ main(void)
     /* The default limit, whatever the caller's environment says. */
     unsetenv("GLIMDD_SCRATCH_MAX");
     own_binom_init();
+    /* What reads cells runs on the first entry of the table named `sparse`, wherever M8 puts its own (design 1.5). */
+    test_assert(codec_sparse() != UINT32_MAX);
+    codec_use(codec_sparse());
 
     if (test_part("l1")) {
         if (l1_keys() || l1_records() || l1_rank() || l1_limits()) return 1;
@@ -7242,10 +8032,16 @@ main(void)
 #ifndef NDEBUG
     if (test_part("misuse") && session_misuse_check()) return 1;
 #endif
-    if (test_part("l2") && l2_labels()) return 1;
-    if (test_part("l3") && l3_dense()) return 1;
-    if (test_part("l4") && l4_order()) return 1;
-    if (test_part("l5") && (l5_scalars() || fprint_check())) return 1;
+    /* Design 1.5: M2's fixtures and enumerations on every codec, unchanged. */
+    for (uint32_t c = 0; c < GLIMDD_BODY_CODECS; c++) {
+        codec_use(c);
+        printf("On the codec %s:\n", glimdd_body_codecs[c].name);
+        if (test_part("l2") && l2_labels()) return 1;
+        if (test_part("l3") && l3_dense()) return 1;
+        if (test_part("l4") && l4_order()) return 1;
+        if (test_part("l5") && (l5_scalars() || fprint_check())) return 1;
+    }
+    codec_use(codec_sparse());
 
     glimdd_sets_quit();
     glimdd_scratch_quit();

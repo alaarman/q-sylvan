@@ -70,11 +70,12 @@
  *
  * WHAT THE DEBUG BUILD COUNTS
  *
- * Without NDEBUG two thread-local counters count every lookup on the body table (in
- * glimdd_lookup) and every read of a body cell (in glimdd_cell_read), so that a test can
- * check the costs of the design's table "Cells per operation". No routine dereferences a
+ * Without NDEBUG thread-local counters count every lookup on the body table and on the LIM
+ * table (in glimdd_lookup) and every read of a body cell (in glimdd_cell_read), so that a test
+ * can check the costs of the design's table "Cells per operation". No routine dereferences a
  * body cell but through glimdd_cell_read, except the collector's walk, which only reads
- * tails and is not counted. With NDEBUG the counters do not exist.
+ * tails and is not counted; in label.c the compiler holds that. With NDEBUG the counters do
+ * not exist.
  *
  * CONCURRENCY
  *
@@ -168,13 +169,16 @@ typedef struct {
 } glimdd_cell_t;
 
 #ifndef NDEBUG
-extern SYLVAN_TLS uint64_t glimdd_tls_lookups, glimdd_tls_reads;
+extern SYLVAN_TLS uint64_t glimdd_tls_lookups, glimdd_tls_lim_lookups, glimdd_tls_reads;
 
-/** Debug builds only: zero the calling thread's counters of body lookups and cell reads. */
+/** Debug builds only: zero the calling thread's counters of body and LIM lookups and of cell reads. */
 void glimdd_count_reset(void);
 
 /** Debug builds only: the body lookups the calling thread made since the last reset, hits too. */
 uint64_t glimdd_count_lookups(void);
+
+/** Debug builds only: the LIM lookups the calling thread made since the last reset, hits too. */
+uint64_t glimdd_count_lim_lookups(void);
 
 /** Debug builds only: the reads of a body cell the calling thread made since the last reset. */
 uint64_t glimdd_count_reads(void);
@@ -376,19 +380,20 @@ bool glimdd_wgt_phase_digit(EVBDD_WGT w, uint32_t P, uint32_t *p);
 
 /**
  * The e in p0 + step Z (mod 2q) with the least arg(lambda w_2q^e) in [0, 2 pi), for a step that
- * divides 2q and with p0 below 2q. Three candidates around -floor(arg / unit), compared by
- * glimdd_wgt_cmp. On qisq2 at q = 8 p0 and step must be even, which a Debug build asserts.
+ * divides 2q and with p0 below 2q. On complex weights three candidates around -floor(arg / unit),
+ * compared by glimdd_wgt_cmp, the first of them on a tie. On exact weights all of the at most 8,
+ * each a wgt_mul, by their exact arguments. On qisq2 at q = 8 p0 and step must be even, which a
+ * Debug build asserts.
  */
 uint32_t glimdd_wgt_best_exponent(EVBDD_WGT lambda, uint32_t p0, uint32_t step);
 
 /**
- * The note's order on scalars: by |w|, then by arg w in [0, 2 pi), on the double images; negative,
- * 0 or positive as a precedes, equals or follows b. Equal weights give 0. On complex weights a
+ * The note's order on scalars: by |w|, then by arg w in [0, 2 pi); negative, 0 or positive as a
+ * precedes, equals or follows b. Equal weights give 0. On complex weights, on the double images, a
  * comparison decides only outside the band of limdd_lim_float_tol relative to the larger modulus,
- * floored at limdd_lim_float_tol_abs, and an argument within the band of 2 pi counts as 0. On
- * exact weights the moduli compare with a relative band of 1e-13, as lambda and lambda w^j have
- * equal moduli whose images may differ in the last bit, and the arguments compare exactly. A
- * deterministic function of the values, not transitive within a band.
+ * floored at limdd_lim_float_tol_abs, and an argument within the band of 2 pi counts as 0: a
+ * deterministic function of the values, not transitive within a band. On exact weights it is
+ * def:order itself, in Q(sqrt2), with no double image and no band: 0 only for equal weights.
  */
 int glimdd_wgt_cmp(EVBDD_WGT a, EVBDD_WGT b);
 
