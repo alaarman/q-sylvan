@@ -35,9 +35,12 @@
  *        of its data (3.4);
  *   M6   a collection with stabiliser handles on glimdd nodes: what a protected tree keeps and what
  *        an unprotected one loses, cell by cell, X cells and shared lists included; node_stab purged;
- *        gc_wanted against the trigger on the stab table;
- *   M7   the arena part, and no routine leaves a frame open; 1000 stores interned on 8 workers at once,
- *        in a tree of tasks: equal handles in every leaf, and the cells of one worker;
+ *        gc_wanted against the trigger on the stab table; gc_mark_stab on 8 workers at once, round
+ *        after round;
+ *   M7   the arena part, and no routine leaves a frame open, and on macOS what a new arena takes from
+ *        the heap; 1000 stores interned on 8 workers at once, in a tree of tasks and released by one
+ *        barrier: equal handles in every leaf, and the cells of one worker;
+ *   statics, design 4.5: no operation on stores writes static storage (macOS);
  *   M8   a full stab table, in forked children, also met by each of the store's
  *        five lookups in turn.
  * The parts of M2 to M4 run on every engine, and on a second row type of the
@@ -59,6 +62,13 @@
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
+
+#if defined(__APPLE__)
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+#include <malloc/malloc.h>
+#endif
 
 #include <lace.h>
 #include <sylvan.h>
@@ -943,6 +953,87 @@ m7_arena_off_worker(void)
     return 0;
 }
 
+/*
+ * The arena's own blocks come from sylvan_alloc_padded (design 4.4): its header, and each chunk rounded up to
+ * whole lines, so that no other allocation shares a line with what the owner writes. Neither shows in what the
+ * arena hands out (D23), and a reader of the header would be scratch.c's, so this asks the heap: a thread with
+ * no arena opens a frame, and the heap must then hold exactly what sylvan_alloc_padded takes for a block of one
+ * line, which the header's seven words fill, and for the first chunk, its words (ARENA_HEAD) and, under a limit of
+ * ARENA_PADDED_CAP bytes, that many (stretched under ASan); and give it all back at quit. A header from calloc
+ * takes less. So does a chunk not rounded up to a line under ASan's count, which is of the bytes asked for: the
+ * limit is chosen so that the chunk's bytes are no whole lines in either layout (16 + 272 and 128 + 2 x 272).
+ * macOS's zones round a block aligned to a line up to whole lines themselves, so there a chunk not rounded up
+ * takes as much, and shares no line either. Off a worker, before Lace starts, so that nothing else allocates.
+ * Only where the heap's count is exact: macOS's zones, and a sanitizer's own count there (glibc's mallinfo2
+ * counts its thread caches as in use).
+ */
+#define ARENA_PADDED_CAP 272
+
+#if defined(__APPLE__)
+#if defined(TEST_ASAN) || defined(TEST_TSAN)
+extern size_t __sanitizer_get_current_allocated_bytes(void);
+#endif
+
+static uint64_t
+heap_in_use(void)
+{
+#if defined(TEST_ASAN) || defined(TEST_TSAN)
+    return __sanitizer_get_current_allocated_bytes();
+#else
+    malloc_statistics_t st;
+    malloc_zone_statistics(NULL, &st);
+    return st.size_in_use;
+#endif
+}
+
+static int
+arena_padded_blocks(void)
+{
+    test_assert(glimdd_scratch_depth() == 0);
+    glimdd_scratch_quit();
+    char limit[32];
+    snprintf(limit, sizeof(limit), "%d", ARENA_PADDED_CAP);
+    test_assert(setenv("GLIMDD_SCRATCH_MAX", limit, 1) == 0);
+
+    /* What sylvan_alloc_padded takes for a line and for the chunk, the second time: TSan's allocator counts its own
+     * records of a size class at the first block of it. */
+    uint64_t r0 = 0, r1 = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        r0 = heap_in_use();
+        void *h = sylvan_alloc_padded(1);
+        void *c = sylvan_alloc_padded(ARENA_HEAD + ARENA_STRETCH * ARENA_PADDED_CAP);
+        test_assert(h != NULL && c != NULL);
+        r1 = heap_in_use();
+        sylvan_free_padded(c);
+        sylvan_free_padded(h);
+    }
+
+    /* What a new arena takes, and gives back. */
+    const uint64_t a0 = heap_in_use();
+    const glimdd_frame_t f = glimdd_scratch_open();
+    const uint64_t a1 = heap_in_use();
+    glimdd_scratch_close(f);
+    glimdd_scratch_quit();
+    const uint64_t a2 = heap_in_use();
+    test_assert(unsetenv("GLIMDD_SCRATCH_MAX") == 0);
+    if (a1 - a0 != r1 - r0 || a2 != a0) {
+        fprintf(stderr, "M7 arena: a new arena took %" PRIu64 " bytes of the heap and gave back %" PRIu64 ", where sylvan_alloc_padded "
+                        "takes %" PRIu64 " for a line and a chunk of %d bytes\n", a1 - a0, a1 - a2, r1 - r0, ARENA_PADDED_CAP);
+        return 1;
+    }
+    printf("M7 arena: a new arena's header and first chunk take %" PRIu64 " bytes of the heap, as sylvan_alloc_padded does for a line "
+           "and for the chunk, and quit gives them back\n", a1 - a0);
+    return 0;
+}
+#else
+static int
+arena_padded_blocks(void)
+{
+    printf("M7 arena: the heap's count of a new arena NOT RUN on this system (macOS only)\n");
+    return 0;
+}
+#endif
+
 /* --- Z_N and Howell forms: the test's own arithmetic ----------------------- */
 
 /*
@@ -976,9 +1067,10 @@ rank_ok(uint32_t rank, const glimdd_mat_t *M)
 /*
  * For runs by hand; the defaults are what ctest runs. GLIMDD_TEST_SEED and
  * GLIMDD_TEST_SCALE (a factor on the random modules) go deeper, GLIMDD_TEST_PARTS
- * (say "m3w,m4"; also m5, m5stops, m5misuse, lcoset, m6, m7, m8) runs some of the parts, to see
- * what each one catches by itself, and GLIMDD_TEST_WORKERS (1 to 8, by default 1) is the Lace
- * workers of every session but M7's concurrency part, which has 8.
+ * (say "m3w,m4"; also m5, m5stops, m5misuse, lcoset, m6, m7, m8, statics) runs some of the parts, to
+ * see what each one catches by itself (the arena part runs whatever it says), and GLIMDD_TEST_WORKERS
+ * (1 to 8, by default 1) is the Lace workers of every session but those that set their own: M6's
+ * marks and M7's concurrency part on 8, and the statics part on 1.
  */
 static uint64_t test_seed = UINT64_C(20261106);
 static uint32_t test_scale = 1;
@@ -3362,9 +3454,9 @@ struct session {
 };
 
 /*
- * The Lace workers of a session, GLIMDD_TEST_WORKERS, 1 to 8 (by default 1). M7's concurrency part
- * always runs on 8. A session's tables are at least 4096 buckets, the least size of design 0.3 up to 8
- * workers.
+ * The Lace workers of a session, GLIMDD_TEST_WORKERS, 1 to 8 (by default 1). M6's marks and M7's
+ * concurrency part always run on 8, the statics part on 1. A session's tables are at least 4096
+ * buckets, the least size of design 0.3 up to 8 workers.
  */
 static unsigned test_workers = 1;
 
@@ -5217,6 +5309,190 @@ m6_wanted_session(const session_t *S)
     return 0;
 }
 
+/*
+ * The floor's share of gc_wanted's bound on the stab table, as L7 has it on the others (limdd_gc_occupancy: what
+ * the last collection kept, plus 512 for each region claimed since). Above, one worker fills the table, and after a
+ * collection it would pass every full region on its way to room and claim it. Here all 8 workers intern stores at
+ * once, each three quarters of a stab region of its own (a root and a list cell per store of one row), nodes hold
+ * every store (node_stab), and a collection keeps them all: every region then holds kept cells and has room, and
+ * one worker reaches the trigger having claimed a few regions, where 512 per region alone would say under three
+ * quarters. Always on 8 workers.
+ */
+#define M6_PAR_WORKERS 8
+#define M6_PAR_EACH 192
+#define M6_PAR_STORES (M6_PAR_WORKERS * M6_PAR_EACH)
+#define M6_PAR_MAX (M6_PAR_STORES + 512)
+
+static LIMDD m6_par_edges[M6_PAR_STORES];
+static uint64_t m6_par_handles[M6_PAR_STORES];
+
+/* The i-th store of one row: column i of level 0, digit 1, phase 0. */
+static uint64_t
+m6_one_row(uint32_t i)
+{
+    const uint32_t M = glimdd_level_M(0), M1 = M + 1;
+    const glimdd_frame_t f = glimdd_scratch_open();
+    glimdd_mat_t A = glimdd_mat_alloc(1 + M1, M1);
+    glimdd_mat_row(&A, 0)[i % M] = 1;
+    A.nrows = 1;
+    (void)glimdd_howell(&glimdd_session.Z, &A);
+    const uint64_t h = glimdd_stab_intern(0, GLIMDD_CMAP_FULL, &A, 0, NULL);
+    glimdd_scratch_close(f);
+    return h;
+}
+
+VOID_TASK_0(m6_par_fill_task)
+{
+    handoff_take();
+    const uint32_t w = (uint32_t)LACE_WORKER_ID;
+    for (uint32_t t = 0; t < M6_PAR_EACH; t++) {
+        const uint32_t i = w + M6_PAR_WORKERS * t;
+        m6_par_handles[i] = m6_one_row(i);
+    }
+    handoff_give();
+}
+
+static int
+m6_wanted_par_session(const session_t *S)
+{
+    LACE_VARS;
+    const limdd_group_t *const g = limdd_group;
+    test_assert(lace_workers() == M6_PAR_WORKERS && g == &counted_group);
+    const size_t size[3] = { llmsset_get_size(glimdd_session.body), llmsset_get_size(glimdd_session.lim),
+                             llmsset_get_size(glimdd_session.stab) };
+    test_assert(size[2] == 512 * M6_PAR_WORKERS && M6_PAR_MAX < glimdd_level_M(0) && S->q >= 2);
+
+    handoff_give();
+    TOGETHER(m6_par_fill_task);
+    handoff_take();
+    /* Each worker in a region of its own. */
+    test_assert(llmsset_count_regions(glimdd_session.stab) == M6_PAR_WORKERS);
+    /* A node of its own holds each store, under an edge that the collection keeps: high labels of one digit each. */
+    const uint32_t M = glimdd_level_M(0);
+    const LIMDD one = limdd_bundle(LIMDD_LIM_IDENTITY, LIMDD_TERMINAL);
+    glimdd_xmask_t x0;
+    memset(&x0, 0, sizeof(x0));
+    for (uint32_t i = 0; i < M6_PAR_STORES; i++) {
+        test_assert(m6_par_handles[i] >= 2);
+        glimdd_set_t a;
+        glimdd_col_set(0, i % M, &a);
+        const uint64_t key = glimdd_set_skey(&a);
+        const glimdd_dig_t d = 1;
+        const LIMDD_TARG node = limdd_makenode(S->n - 1, one, limdd_bundle(glimdd_lim_make(&x0, 1, &key, &d, EVBDD_ONE), LIMDD_TERMINAL));
+        limdd_node_set_stab_raw(node, m6_par_handles[i]);
+        m6_par_edges[i] = limdd_bundle(LIMDD_LIM_IDENTITY, node);
+        limdd_protect(&m6_par_edges[i]);
+    }
+    test_assert(counts_now().stab == 2 * (size_t)M6_PAR_STORES);
+    handoff_all();
+    CALL(limdd_gc);
+    handoff_all();
+    const counts_t c = counts_now();
+    test_assert(c.stab == 2 * (size_t)M6_PAR_STORES);
+    uint64_t f[3];
+    glimdd_gc_floor_values(&f[0], &f[1], &f[2]);
+    test_assert(f[0] == c.body && f[1] == c.lim && f[2] == c.stab);
+
+    uint32_t made = M6_PAR_STORES, steps = 0;
+    bool want = false;
+    test_assert(!g->gc_wanted());
+    while (!want) {
+        test_assert(made < M6_PAR_MAX);
+        test_assert(m6_one_row(made) >= 2);
+        made++;
+        steps++;
+        const counts_t now = counts_now();
+        want = own_wants(now.body, size[0], f[0]) || own_wants(now.lim, size[1], f[1]) || own_wants(now.stab, size[2], f[2]);
+        test_assert(!own_wants(now.body, size[0], f[0]) && !own_wants(now.lim, size[1], f[1]));
+        if (g->gc_wanted() != want) {
+            fprintf(stderr, "M6: gc_wanted says %d at %zu stab cells of %zu with the floor at %" PRIu64 ", %zu regions claimed\n", !want,
+                    now.stab, size[2], f[2], llmsset_count_regions(glimdd_session.stab));
+            return 1;
+        }
+    }
+    /* Where the trigger came, the regions claimed since the collection, at 512 each, are under three quarters: the floor told. */
+    const size_t regions = llmsset_count_regions(glimdd_session.stab);
+    test_assert(512 * regions <= size[2] - size[2] / 4);
+    for (uint32_t i = 0; i < M6_PAR_STORES; i++) limdd_unprotect(&m6_par_edges[i]);
+    printf("M6 gc_wanted, the stab table filled by %u workers at once, %u stores each, all kept on nodes: the trigger at each of %u "
+           "stores of one worker after it, with the floor at %" PRIu64 "; there %zu regions claimed since, %zu cells at 512 each\n",
+           M6_PAR_WORKERS, M6_PAR_EACH, steps, f[2], regions, 512 * regions);
+    return 0;
+}
+
+/*
+ * P10: gc_mark_stab runs on all marking workers at once. The collection above marks the protected tree's
+ * stores in tasks that Lace spreads as it can, which at the default of one worker is no spread at all, so this
+ * calls the entry as the collector does, by hand: after gc_clear all 8 workers at once (TOGETHER starts them at a
+ * barrier) mark handles of their own, every 8th of a list interned in order, so that the words of the stab and
+ * body bitmaps hold bits of every worker; the list holds each store and then a relevel of it, whose root leads to
+ * the store's lists (D67 (a)), so that two workers meet in those lists. The marks must be exactly what the handles
+ * reach, round after round: a mark that is no atomic read-modify-write loses other workers' bits. Nothing is looked
+ * up between the rounds and the session's end, as the hashes still lead to buckets that a round left unmarked.
+ */
+#define M6_MARK_STORES 512
+#define M6_MARK_ROUNDS 32
+#define M6_MARK_WORKERS 8
+
+static uint64_t m6_mark_handles[2 * M6_MARK_STORES];
+
+VOID_TASK_0(m6_mark_task)
+{
+    handoff_take();
+    const uint32_t w = (uint32_t)LACE_WORKER_ID, n = lace_workers();
+    for (uint32_t i = w; i < 2 * M6_MARK_STORES; i += n) limdd_group->gc_mark_stab(m6_mark_handles[i]);
+    handoff_give();
+}
+
+static int
+m6_marks_session(const session_t *S)
+{
+    LACE_VARS;
+    const limdd_group_t *const g = limdd_group;
+    test_assert(lace_workers() == M6_MARK_WORKERS && g == &counted_group);
+    uint64_t rng = S->seed;
+    for (uint32_t i = 0; i < M6_MARK_STORES; i++) {
+        kept_t K;
+        const uint32_t level = (uint32_t)rnd_below(&rng, S->n);
+        if (kept_random(S, &rng, level, &K)) return 1;
+        m6_mark_handles[2 * i] = K.h;
+        const uint32_t to = level == 0 ? 1 : level - 1;
+        m6_mark_handles[2 * i + 1] = K.h > GLIMDD_STAB_TRIVIAL && !glimdd_stab_is_dual(K.h) ? glimdd_stab_relevel(K.h, to) : GLIMDD_STAB_TRIVIAL;
+        kept_free(&K);
+    }
+    /* What they reach: stab cells, roots and lists, and the body cells of rows and fibres. */
+    const size_t ssize = llmsset_get_size(glimdd_session.stab), bsize = llmsset_get_size(glimdd_session.body);
+    uint8_t *ws = (uint8_t *)calloc(ssize, 1), *wb = (uint8_t *)calloc(bsize, 1);
+    test_assert(ws != NULL && wb != NULL);
+    for (uint32_t i = 0; i < 2 * M6_MARK_STORES; i++) reach_store(m6_mark_handles[i], ws, wb);
+    size_t ns = 0, nb = 0;
+    for (size_t i = 2; i < ssize; i++) ns += ws[i];
+    for (size_t i = 2; i < bsize; i++) nb += wb[i];
+
+    const uint64_t marks0 = gc_count(GC_MARK_STAB);
+    for (uint32_t round = 0; round < M6_MARK_ROUNDS; round++) {
+        g->gc_clear();
+        handoff_give();
+        TOGETHER(m6_mark_task);
+        handoff_take();
+        const counts_t c = counts_now();
+        if (c.stab != ns || c.body != nb || c.lim != 0) {
+            fprintf(stderr, "M6 marks, round %u: %zu stab cells, %zu body cells and %zu LIM buckets marked, where %zu, %zu and 0 are due\n",
+                    round, c.stab, c.body, c.lim, ns, nb);
+            return 1;
+        }
+        for (size_t i = 2; i < ssize; i++) test_assert((llmsset_is_marked(glimdd_session.stab, i) != 0) == (ws[i] != 0));
+        for (size_t i = 2; i < bsize; i++) test_assert((llmsset_is_marked(glimdd_session.body, i) != 0) == (wb[i] != 0));
+    }
+    test_assert(gc_count(GC_MARK_STAB) - marks0 == (uint64_t)M6_MARK_ROUNDS * 2 * M6_MARK_STORES);
+    printf("M6 marks, n = %u, k = %u, q = %u, %s: %u rounds of gc_mark_stab on %u workers at once, %u stores and a relevel of each: "
+           "each round exactly the %zu stab cells and %zu body cells they reach\n", S->n, S->k, S->q, S->x ? "X" : "no X", M6_MARK_ROUNDS,
+           M6_MARK_WORKERS, M6_MARK_STORES, ns, nb);
+    free(ws);
+    free(wb);
+    return 0;
+}
+
 static int
 m6_collection(void)
 {
@@ -5236,22 +5512,40 @@ m6_collection(void)
     S.stab = 4096;
     if (session_run(&S)) return 1;
     gc_counts_print("M6 gc_wanted");
+    session_t W = session_of(64, 1, 3, false, false, m6_wanted_par_session);
+    W.counted = true;
+    W.stab = 4096;
+    W.workers = M6_PAR_WORKERS;
+    if (session_run(&W)) return 1;
+    for (size_t i = 0; i < 2; i++) {
+        session_t P = session_of(groups[i].n == 0 ? TEST_WIDE_N : groups[i].n, groups[i].k, groups[i].q, groups[i].x, groups[i].dual,
+                                 m6_marks_session);
+        P.counted = true;
+        P.workers = M6_MARK_WORKERS;
+        if (session_run(&P)) return 1;
+    }
     return 0;
 }
 
 /* --- M7: the same modules on 8 workers at once ---------------------------------------------------- */
 
 /*
- * Design 5.3 M7, its concurrency part. 8 workers intern the same random stores at once, in a tree of
- * tasks, each in frames of its own: the even leaves from the Howell form, the odd ones from another
- * generating set of the module, whose form each computes itself; each leaf also relevels a store and loads
- * it back. Every leaf must get the same handles; the session's worker then does all of it again, which must
- * find every handle and make no cell; and the tables must hold what one worker makes of the same list in
- * a session of its own.
+ * Design 5.3 M7, its concurrency part. 8 workers intern the same random stores at once, each in frames of
+ * its own: the even leaves from the Howell form, the odd ones from another generating set of the module, whose
+ * form each computes itself; each leaf also relevels a store and loads it back. Twice, each in a session of
+ * its own: in a tree of tasks, whose leaves wait for each other up to 5 s; and in a TOGETHER task, every
+ * worker a leaf, all released by one barrier (a leaf that waits does not hand its deque's tasks to thieves,
+ * so the tree runs some leaves later). Each leaf counts how many leaves are at work as it goes, and the most
+ * is printed. Every leaf must get the same handles; the session's worker then does all of it again, which
+ * must find every handle and make no cell; and the tables must hold what one worker makes of the same list
+ * in a session of its own.
  */
 #define M7_STORES 1000
 #define M7_LEAVES 8
 #define M7_HEIGHT 3
+
+/* The sessions of a group: the tree, one worker alone, the barrier. */
+enum { M7_TREE, M7_ONE, M7_TOGETHER, M7_MODES };
 
 typedef struct {
     kept_t K;                           /* the form and the fibres */
@@ -5267,7 +5561,8 @@ static struct {
     _Atomic(uint32_t) done[M7_LEAVES];
 } m7;
 
-static size_t m7_tables[2][2];
+static size_t m7_tables[M7_MODES][2];
+static uint32_t m7_overlap[M7_MODES];
 
 static double
 m7_now(void)
@@ -5275,6 +5570,17 @@ m7_now(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + 1e-9 * (double)ts.tv_nsec;
+}
+
+/* How many leaves are at work now, started and not finished, into the most seen. */
+static void
+m7_sample(void)
+{
+    const uint32_t running = atomic_load_explicit(&m7.started, memory_order_relaxed) - atomic_load_explicit(&m7.finished, memory_order_relaxed);
+    uint32_t seen = atomic_load_explicit(&m7.overlap, memory_order_relaxed);
+    while (running > seen &&
+           !atomic_compare_exchange_weak_explicit(&m7.overlap, &seen, running, memory_order_relaxed, memory_order_relaxed)) {
+    }
 }
 
 /* Every store of the list into out, from start on, around: its handle and its relevel's. */
@@ -5315,6 +5621,7 @@ m7_compute(uint64_t *out, uint32_t start, bool from_gens)
             test_assert(C.nrows == A.nrows && t == K->t);
         }
         FRAME_CLOSE(f);
+        if (s % 100 == 99) m7_sample();
     }
     return 0;
 }
@@ -5328,11 +5635,8 @@ m7_leaf(uint32_t leaf)
     const double t0 = m7_now();
     while (atomic_load_explicit(&m7.started, memory_order_relaxed) < M7_LEAVES && m7_now() - t0 < 5.0) {
     }
-    const uint32_t running = atomic_load_explicit(&m7.started, memory_order_relaxed) - atomic_load_explicit(&m7.finished, memory_order_relaxed);
-    uint32_t seen = atomic_load_explicit(&m7.overlap, memory_order_relaxed);
-    while (running > seen &&
-           !atomic_compare_exchange_weak_explicit(&m7.overlap, &seen, running, memory_order_relaxed, memory_order_relaxed)) {
-    }
+    /* How many leaves are at work: as this one starts, and every 100 stores as it goes. */
+    m7_sample();
     const int rc = m7_compute(m7.out + (size_t)leaf * 2 * M7_STORES, leaf * (M7_STORES / M7_LEAVES), leaf % 2 == 1);
     test_assert(glimdd_scratch_depth() == 0);
     atomic_fetch_add_explicit(&m7.finished, 1, memory_order_relaxed);
@@ -5347,6 +5651,14 @@ TASK_2(int, m7_tree, uint32_t, height, uint32_t, leaf)
     const int here = CALL(m7_tree, height - 1, 2 * leaf);
     const int there = SYNC(m7_tree);
     return here | there;
+}
+
+static _Atomic(uint32_t) m7_together_bad;
+
+/* Every worker a leaf, all started at TOGETHER's barrier. */
+VOID_TASK_0(m7_together_task)
+{
+    if (m7_leaf((uint32_t)LACE_WORKER_ID) != 0) atomic_fetch_add(&m7_together_bad, 1);
 }
 
 static int
@@ -5376,7 +5688,7 @@ m7_session(const session_t *S)
     }
     const size_t row = 2 * (size_t)M7_STORES;
     counts_t c;
-    if (S->mode == 0) {
+    if (S->mode != M7_ONE) {
         test_assert(lace_workers() == M7_LEAVES);
         m7.out = (uint64_t *)calloc(M7_LEAVES * row, sizeof(uint64_t));
         test_assert(m7.out != NULL);
@@ -5385,9 +5697,17 @@ m7_session(const session_t *S)
         atomic_store(&m7.overlap, 0);
         for (uint32_t leaf = 0; leaf < M7_LEAVES; leaf++) atomic_store(&m7.done[leaf], 0);
         atomic_fetch_add_explicit(&m7.go, 1, memory_order_release);
-        const int bad = CALL(m7_tree, M7_HEIGHT, 0);
+        int bad = 0;
+        if (S->mode == M7_TREE) {
+            bad = CALL(m7_tree, M7_HEIGHT, 0);
+        } else {
+            atomic_store(&m7_together_bad, 0);
+            TOGETHER(m7_together_task);
+            bad = (int)atomic_load(&m7_together_bad);
+        }
         for (uint32_t leaf = 0; leaf < M7_LEAVES; leaf++) test_assert(atomic_load_explicit(&m7.done[leaf], memory_order_acquire) == 1);
         test_assert(bad == 0);
+        m7_overlap[S->mode] = atomic_load(&m7.overlap);
         for (uint32_t leaf = 1; leaf < M7_LEAVES; leaf++) {
             for (size_t e = 0; e < row; e++) {
                 if (m7.out[leaf * row + e] != m7.out[e]) {
@@ -5435,24 +5755,231 @@ m7_concurrency(void)
     };
     for (size_t g = 0; g < sizeof(groups) / sizeof(groups[0]); g++) {
         const uint32_t n = groups[g].n == 0 ? TEST_WIDE_N : groups[g].n;
-        for (uint32_t mode = 0; mode < 2; mode++) {
+        for (uint32_t mode = 0; mode < M7_MODES; mode++) {
             session_t S = session_of(n, groups[g].k, groups[g].q, groups[g].x, groups[g].dual, m7_session);
-            S.workers = mode == 0 ? M7_LEAVES : 1;
+            S.workers = mode == M7_ONE ? 1 : M7_LEAVES;
             S.mode = mode;
             S.seed = test_seed ^ (UINT64_C(0x6d37) << 32 | g);
             if (session_run(&S)) return 1;
         }
-        if (m7_tables[0][0] != m7_tables[1][0] || m7_tables[0][1] != m7_tables[1][1]) {
-            fprintf(stderr, "M7: on 8 workers %zu stab cells and %zu body cells, on 1 worker %zu and %zu\n", m7_tables[0][0], m7_tables[0][1],
-                    m7_tables[1][0], m7_tables[1][1]);
-            return 1;
+        for (uint32_t mode = 0; mode < M7_MODES; mode++) {
+            if (m7_tables[mode][0] != m7_tables[M7_ONE][0] || m7_tables[mode][1] != m7_tables[M7_ONE][1]) {
+                fprintf(stderr, "M7: on 8 workers (%s) %zu stab cells and %zu body cells, on 1 worker %zu and %zu\n",
+                        mode == M7_TREE ? "a tree" : "a barrier", m7_tables[mode][0], m7_tables[mode][1], m7_tables[M7_ONE][0],
+                        m7_tables[M7_ONE][1]);
+                return 1;
+            }
         }
         printf("M7 n = %u, k = %u, q = %u, %s%s: %u stores on %u workers at once, from forms and from other generators, each "
                "relevelled and loaded: equal handles in every leaf and again on one, and as many cells as on one worker alone: "
                "%zu stab cells, %zu body cells\n",
                n, groups[g].k, groups[g].q, groups[g].x ? "X" : "no X", groups[g].dual ? ", dual storage on" : "", M7_STORES, M7_LEAVES,
-               m7_tables[0][0], m7_tables[0][1]);
+               m7_tables[M7_TREE][0], m7_tables[M7_TREE][1]);
+        printf("M7 leaves at work at once, at most: %u in the tree of tasks, %u released by one barrier\n", m7_overlap[M7_TREE],
+               m7_overlap[M7_TOGETHER]);
     }
+    return 0;
+}
+
+/* --- Design 4.5: no operation writes static storage ---------------------------------------------- */
+
+/*
+ * "No shared counter is written on a hot path" (design 4.5). ThreadSanitizer cannot see a counter that is an
+ * atomic, and no result shows one, so this looks at the memory itself: every writable segment of the image
+ * that holds the library, its statics and Sylvan's, Lace's and this program's with them, is copied before and
+ * after a burst of operations on stores, and no word may differ. The burst runs on the session's one worker,
+ * after the same operations ran once (lazy bindings, first uses): it repeats them, so that every lookup finds
+ * its cell, and does as much on stores not interned yet, so that lookups make cells and claim regions. It
+ * interns, relevels, loads both ways, reads the length and takes coset_min and contains of an element. That is
+ * more than 4.5 asks, as no static may change at all, Sylvan's and Lace's included. Only on macOS, where the
+ * test walks its image's segments (mach-o); elsewhere NOT RUN.
+ */
+#define STATICS_STORES 200
+
+#if defined(__APPLE__)
+#define STATICS_RANGES 16
+
+typedef struct {
+    const volatile uint64_t *at[STATICS_RANGES];
+    size_t words[STATICS_RANGES];
+    unsigned n;
+    size_t total;
+    intptr_t slide;
+} statics_t;
+
+/* The writable segments of the image that holds fn. */
+static int
+statics_find(const void *fn, statics_t *W)
+{
+    memset(W, 0, sizeof(*W));
+    Dl_info info;
+    test_assert(dladdr(fn, &info) != 0 && info.dli_fbase != NULL);
+    const struct mach_header_64 *mh = (const struct mach_header_64 *)info.dli_fbase;
+    test_assert(mh->magic == MH_MAGIC_64);
+    bool found = false;
+    for (uint32_t i = 0; i < _dyld_image_count() && !found; i++) {
+        if ((const void *)_dyld_get_image_header(i) == (const void *)mh) {
+            W->slide = _dyld_get_image_vmaddr_slide(i);
+            found = true;
+        }
+    }
+    test_assert(found);
+    const uint8_t *lc = (const uint8_t *)(mh + 1);
+    for (uint32_t c = 0; c < mh->ncmds; c++) {
+        const struct load_command *L = (const struct load_command *)(const void *)lc;
+        if (L->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *sg = (const struct segment_command_64 *)(const void *)lc;
+            if ((sg->initprot & VM_PROT_WRITE) != 0 && sg->vmsize >= 8) {
+                test_assert(W->n < STATICS_RANGES);
+                W->at[W->n] = (const volatile uint64_t *)(uintptr_t)(sg->vmaddr + (uint64_t)W->slide);
+                W->words[W->n] = (size_t)(sg->vmsize / 8);
+                W->total += W->words[W->n];
+                W->n++;
+            }
+        }
+        lc += L->cmdsize;
+    }
+    test_assert(W->n > 0);
+    return 0;
+}
+
+/* The copy and the comparison read every word as it is, sanitizers' redzones and other threads' data included. */
+#if defined(__clang__)
+#define STATICS_RAW __attribute__((no_sanitize("address", "thread", "undefined")))
+#else
+#define STATICS_RAW
+#endif
+
+static STATICS_RAW void
+statics_copy(const statics_t *W, uint64_t *to)
+{
+    size_t o = 0;
+    for (unsigned r = 0; r < W->n; r++)
+        for (size_t k = 0; k < W->words[r]; k++) to[o++] = W->at[r][k];
+}
+
+/* The first word that differs from the copy, or NULL. */
+static STATICS_RAW const volatile uint64_t *
+statics_changed(const statics_t *W, const uint64_t *was, uint64_t *before, uint64_t *now)
+{
+    size_t o = 0;
+    for (unsigned r = 0; r < W->n; r++) {
+        for (size_t k = 0; k < W->words[r]; k++, o++) {
+            const uint64_t v = W->at[r][k];
+            if (v != was[o]) {
+                *before = was[o];
+                *now = v;
+                return &W->at[r][k];
+            }
+        }
+    }
+    return NULL;
+}
+
+/* A store's data, random as kept_random's, not interned. */
+static int
+statics_spec(const session_t *S, uint64_t *rng, kept_t *K)
+{
+    const uint32_t level = (uint32_t)rnd_below(rng, S->n);
+    const glimdd_frame_t f = glimdd_scratch_open();
+    const uint32_t M1 = glimdd_level_M(level) + 1, most = M1 < 4 ? M1 : 4;
+    glimdd_mat_t A = glimdd_mat_alloc(most + M1, M1);
+    rand_form(rng, 1 + (uint32_t)rnd_below(rng, most), M1 < 8 ? 2 : M1 / 3, &A);
+    glimdd_xel_t fib[8];
+    const uint32_t t = S->x && level < S->n ? rand_fibres(rng, S, level, &A, 1 + (uint32_t)rnd_below(rng, 3), fib) : 0;
+    const int rc = kept_of(K, level, &A, t, fib);
+    FRAME_CLOSE(f);
+    return rc;
+}
+
+/* The burst: each store interned, relevelled, loaded, its length, and coset_min and contains of an element. */
+static uint64_t
+statics_ops(const kept_t *K, uint32_t count)
+{
+    uint64_t sum = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        const kept_t *P = &K[i];
+        const glimdd_frame_t f = glimdd_scratch_open();
+        glimdd_mat_t A, B = glimdd_mat_alloc(P->M1, P->M1);
+        glimdd_xel_t *fib, *fb = NULL;
+        kept_load(P, &A, &fib);
+        const uint64_t h = glimdd_stab_intern(P->level, GLIMDD_CMAP_FULL, &A, P->t, fib);
+        uint32_t t = 0;
+        const uint64_t length = glimdd_stab_length(h, &t);
+        uint64_t r = h;
+        if (h > GLIMDD_STAB_TRIVIAL && !glimdd_stab_is_dual(h)) {
+            r = glimdd_stab_relevel(h, P->level == 0 ? 1 : P->level - 1);
+            glimdd_stab_load(h, P->level, GLIMDD_CMAP_FULL, &B, &t, &fb);
+        } else {
+            glimdd_stab_load_primal(h, P->level, GLIMDD_CMAP_FULL, &B);
+        }
+        glimdd_xel_t e = xel_alloc(P->level);
+        if (P->M1 > 1) e.d[0] = 1;
+        glimdd_coset_min(P->level, h, &e);
+        sum += h + 3 * r + 5 * length + 7 * B.nrows + (glimdd_stab_contains(h, &e) ? 11 : 0) + e.p;
+        FRAME_CLOSE(f);
+    }
+    return sum;
+}
+
+static int
+statics_session(const session_t *S)
+{
+    uint64_t rng = S->seed;
+    kept_t *K = (kept_t *)calloc(2 * STATICS_STORES, sizeof(kept_t));
+    test_assert(K != NULL);
+    for (uint32_t i = 0; i < 2 * STATICS_STORES; i++)
+        if (statics_spec(S, &rng, &K[i])) return 1;
+    /* Once, as a warm-up. */
+    const uint64_t first = statics_ops(K, STATICS_STORES);
+    statics_t W;
+    if (statics_find((const void *)glimdd_stab_intern, &W)) return 1;
+    uint64_t *was = (uint64_t *)calloc(W.total, sizeof(uint64_t));
+    test_assert(was != NULL);
+    const counts_t c0 = counts_now();
+    statics_copy(&W, was);
+    const uint64_t again = statics_ops(K, STATICS_STORES);
+    (void)statics_ops(K + STATICS_STORES, STATICS_STORES);
+    uint64_t before = 0, now = 0;
+    const volatile uint64_t *at = statics_changed(&W, was, &before, &now);
+    const counts_t c1 = counts_now();
+    if (at != NULL) {
+        Dl_info info;
+        const bool named = dladdr((const void *)(uintptr_t)at, &info) != 0 && info.dli_sname != NULL;
+        fprintf(stderr, "statics: operations on stores wrote static storage at %p, image address 0x%" PRIx64 " (%s%s), 0x%016" PRIx64
+                        " where it held 0x%016" PRIx64 "\n", (const void *)(uintptr_t)at, (uint64_t)((uintptr_t)at - (uintptr_t)W.slide),
+                named ? "after " : "", named ? info.dli_sname : "no symbol", now, before);
+        return 1;
+    }
+    test_assert(again == first);
+    /* The new stores made cells. */
+    test_assert(c1.stab > c0.stab && c1.body > c0.body);
+    printf("Statics, n = %u, k = %u, q = %u, %s%s: %u stores again and %u new, interned, relevelled, loaded, measured and reduced on one "
+           "worker: no word of the image's %zu writable ones changed (%zu stab cells made)\n", S->n, S->k, S->q, S->x ? "X" : "no X",
+           S->dual ? ", dual storage on" : "", STATICS_STORES, STATICS_STORES, W.total, c1.stab - c0.stab);
+    free(was);
+    for (uint32_t i = 0; i < 2 * STATICS_STORES; i++) kept_free(&K[i]);
+    free(K);
+    return 0;
+}
+#endif
+
+static int
+statics_watch(void)
+{
+#if defined(__APPLE__)
+    static const struct { uint32_t n, k, q; bool x, dual; } groups[] = {
+        { 8, 1, 4, true, false },
+        { 8, 1, 6, false, true },
+    };
+    for (size_t i = 0; i < sizeof(groups) / sizeof(groups[0]); i++) {
+        session_t S = session_of(groups[i].n, groups[i].k, groups[i].q, groups[i].x, groups[i].dual, statics_session);
+        S.workers = 1;
+        if (session_run(&S)) return 1;
+    }
+#else
+    printf("Statics: the image's writable segments NOT RUN on this system (macOS only)\n");
+#endif
     return 0;
 }
 
@@ -6101,7 +6628,7 @@ howell_parts(void)
         }
         test_workers = (unsigned)w;
     }
-    printf("Sessions on %u Lace worker(s), M7's concurrency part on %d\n", test_workers, M7_LEAVES);
+    printf("Sessions on %u Lace worker(s), M6's marks and M7's concurrency part on %d\n", test_workers, M7_LEAVES);
 
     if (test_part("m3") && m3_mat_alloc()) return 1;
     if (test_part("m1") && m1_zn()) return 1;
@@ -6130,6 +6657,7 @@ main(void)
 
     /* Off a worker, with Lace not started. */
     if (m7_arena_off_worker()) return 1;
+    if (arena_padded_blocks()) return 1;
     if (howell_parts()) return 1;
 
     /* The stab table, in sessions, each from Lace's start to its stop; the forks of M8 and M5 first, as no Lace runs yet. */
@@ -6142,6 +6670,7 @@ main(void)
     if (test_part("m5") && m5_sessions()) return 1;
     if (test_part("m6") && m6_collection()) return 1;
     if (test_part("m7") && m7_concurrency()) return 1;
+    if (test_part("statics") && statics_watch()) return 1;
     test_assert(glimdd_scratch_depth() == 0);
 
     static const unsigned workers[] = { 8, 1 };

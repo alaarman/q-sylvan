@@ -39,6 +39,13 @@
  * rehash rebuilds each table's hash array, and gc_wanted asks each table against the floor that
  * gc_floors left. The entries that later milestones write are a stub (trivially_trivial, which
  * answers "not known") or NULL until then; the file's table says which.
+ *
+ * The least sizes above are what a session needs to start, not what keeps a run going. gc_wanted
+ * asks for a collection past three quarters of a table, and llmsset hands each worker a region of
+ * 512 buckets at a time: a worker whose region is full, and which finds no region unclaimed, has
+ * no bucket while other workers' regions still have room, and the run stops with "table is full".
+ * That cannot come before three quarters if a quarter of the table is at least 512 buckets per
+ * worker, so 2048 x the Lace workers or more; on a smaller table it can (D-entry of the S8 fix).
  */
 
 #ifndef QSYLVAN_GLIMDD_GROUP_H
