@@ -45,7 +45,7 @@
  * 512 buckets at a time: a worker whose region is full, and which finds no region unclaimed, has
  * no bucket while other workers' regions still have room, and the run stops with "table is full".
  * That cannot come before three quarters if a quarter of the table is at least 512 buckets per
- * worker, so 2048 x the Lace workers or more; on a smaller table it can (D-entry of the S8 fix).
+ * worker, so 2048 x the Lace workers or more; on a smaller table it can (D92).
  */
 
 #ifndef QSYLVAN_GLIMDD_GROUP_H

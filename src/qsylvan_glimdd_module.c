@@ -292,6 +292,21 @@ level_past(uint32_t level)
     exit(1);
 }
 
+static void
+relevel_to_dual(uint32_t level)
+{
+    fprintf(stderr, "sylvan: glimdd: relevel of a primal stabiliser handle to level %u, where dual storage keeps its group as E\n",
+            level);
+    exit(1);
+}
+
+static void
+map_outside_level(uint32_t level)
+{
+    fprintf(stderr, "sylvan: glimdd: a column map at level %u holds a set that has no column at that level\n", level);
+    exit(1);
+}
+
 /* --- Rows and row words ---------------------------------------------------------- */
 
 /* The row word of a row on the map's columns: its digits as a body with no X cell (2.2), and its phase c. */
@@ -419,7 +434,11 @@ load_fibres(stab_cell_t root, uint32_t level)
     return F;
 }
 
-/* The rows of A on the map's columns, on the level's full layout, in out (cap at least A's rows, M_l + 1 columns). */
+/*
+ * The rows of A on the map's columns, on the level's full layout, in out (cap at least A's rows, M_l + 1 columns).
+ * A map's set outside Q_level has no column there: that stops the run in every build (D70), as the write would
+ * land past the row.
+ */
 static void
 expand(uint32_t level, const glimdd_cmap_t *map, const glimdd_mat_t *A, glimdd_mat_t *out)
 {
@@ -435,7 +454,9 @@ expand(uint32_t level, const glimdd_cmap_t *map, const glimdd_mat_t *A, glimdd_m
         memset(o, 0, (size_t)(M + 1) * sizeof(glimdd_dig_t));
         for (uint32_t j = 0; j < nd; j++) {
             if (a[j] == 0) continue;
-            o[glimdd_cmap_col(GLIMDD_CMAP_FULL, level, glimdd_cmap_skey(map, level, j))] = a[j];
+            const uint32_t c = glimdd_cmap_col(GLIMDD_CMAP_FULL, level, glimdd_cmap_skey(map, level, j));
+            if (c >= M) map_outside_level(level);
+            o[c] = a[j];
         }
         o[M] = a[nd];
     }
@@ -683,6 +704,19 @@ glimdd_stab_is_dual(uint64_t h)
     return h == GLIMDD_STAB_TRIVIAL ? false : root_dual(root_read(h));
 }
 
+/* The composition length of a root's first list, its rows read at the root's level. */
+static uint64_t
+root_rows_length(stab_cell_t root)
+{
+    const uint32_t level = root_level(root), M1 = glimdd_level_M(level) + 1;
+    const glimdd_frame_t f = glimdd_scratch_open();
+    glimdd_mat_t R = glimdd_mat_alloc(root_nrows(root), M1);
+    load_rows(root, level, GLIMDD_CMAP_FULL, &R);
+    const uint64_t length = glimdd_hlength(&glimdd_session.Z, &R);
+    glimdd_scratch_close(f);
+    return length;
+}
+
 uint64_t
 glimdd_stab_length(uint64_t h, uint32_t *t)
 {
@@ -690,12 +724,8 @@ glimdd_stab_length(uint64_t h, uint32_t *t)
     *t = 0;
     if (h == GLIMDD_STAB_TRIVIAL) return 0;
     const stab_cell_t root = root_read(h);
-    const uint32_t level = root_level(root), M1 = glimdd_level_M(level) + 1;
-    const glimdd_frame_t f = glimdd_scratch_open();
-    glimdd_mat_t R = glimdd_mat_alloc(root_nrows(root), M1);
-    load_rows(root, level, GLIMDD_CMAP_FULL, &R);
-    uint64_t length = glimdd_hlength(&glimdd_session.Z, &R);
-    glimdd_scratch_close(f);
+    const uint32_t M1 = glimdd_level_M(root_level(root)) + 1;
+    uint64_t length = root_rows_length(root);
     if (root_dual(root)) length = (uint64_t)M1 * zn_omega(glimdd_session.q) - length;
     *t = root_t(root);
     return length;
@@ -704,6 +734,10 @@ glimdd_stab_length(uint64_t h, uint32_t *t)
 /*
  * A level past n, or a dual handle, would make a handle that does not name the group: the level field has
  * 8 bits, and a dual's E means another group at another level. Both stop the run in every build (D70).
+ * So does a primal handle taken up to a level where the rule of design 3.3 stores the group's E: up, M_l
+ * shrinks, so with dual storage on and without X the rule can say dual there, and a primal root would be
+ * a second handle of the group at that level (D95). Down, M_l grows and a primal store stays primal. Only
+ * that case reads the rows, to take their length; every other relevel reads the root alone.
  */
 uint64_t
 glimdd_stab_relevel(uint64_t h, uint32_t level)
@@ -713,6 +747,9 @@ glimdd_stab_relevel(uint64_t h, uint32_t level)
     if (h == GLIMDD_STAB_TRIVIAL) return GLIMDD_STAB_TRIVIAL;
     const stab_cell_t root = root_read(h);
     if (root_dual(root)) relevel_dual();
+    if (level > root_level(root) && !glimdd_session.x && glimdd_session.dual_storage &&
+        dual_wanted(level, root_rows_length(root)))
+        relevel_to_dual(level);
     const uint64_t w1 = (root.w1 & ~(ROOT_FIELD << ROOT_LEVEL_SHIFT)) | (uint64_t)level << ROOT_LEVEL_SHIFT;
     return stab_cons(root.w0, w1);
 }
@@ -754,7 +791,7 @@ glimdd_coset_min(uint32_t level, uint64_t h, glimdd_xel_t *e)
     if (glimdd_xmask_is_zero(&e->x)) {
         glimdd_fibre_min(Z, &L, e);
     } else {
-        /* e l = mu D(d) phi_x(l) X^x for l in L(S): reduce modulo phi_x(L(S)) in Howell form. */
+        /* Right products by L(S) keep x(e) and add phi_x of an L row to e's row: reduce by the form of phi_x(L(S)). */
         glimdd_mat_t H = glimdd_mat_alloc(L.nrows + M1, M1);
         for (uint32_t i = 0; i < L.nrows; i++)
             xel_phi_row(Z, level, glimdd_mat_row(&L, i), &e->x, glimdd_mat_row(&H, i));

@@ -122,9 +122,11 @@ uint32_t glimdd_cmap_sort(uint32_t n, uint64_t *okey);
 /**
  * The handle of the data (L, t fibres) at a level. L is a Howell form over Z_q on the map's columns,
  * with piv[] filled, and the fibres, at the level, are in the RREF order of their X-parts, each the
- * least element of its fibre (glimdd_fibre_min modulo L); t is 0 in a group without X. A Debug build
+ * minimum of L f for its own f (glimdd_fibre_min modulo L); t is 0 in a group without X. A Debug build
  * recomputes all of it and asserts. No rows and no fibres give GLIMDD_STAB_TRIVIAL with no lookup.
- * Without X and with dual storage on, a long L is stored as its dual, as the file's comment says.
+ * Without X and with dual storage on, a long L is stored as its dual, as the file's comment says; the
+ * dual is computed on the full layout, so a map holding a set with no column at the level stops the
+ * run there with a message, in every build.
  */
 uint64_t glimdd_stab_intern(uint32_t level, const glimdd_cmap_t *map, const glimdd_mat_t *L, uint32_t t,
                             const glimdd_xel_t *fib);
@@ -176,7 +178,10 @@ uint64_t glimdd_stab_length(uint64_t h, uint32_t *t);
  * For a primal handle whose rows and fibres act inside Q_level. That is not checked here, as it would
  * read every cell; a load at that level stops the run if they do not. A dual handle, whose E depends on
  * its level's columns, or a level past the session's qubits stops the run with a message, in every
- * build. GLIMDD_STAB_TRIVIAL gives itself, with no lookup.
+ * build. So does a level above the root's (a larger index) where the rule of primal or dual says dual:
+ * with dual storage on and without X that is checked, which reads the rows once (the root and its
+ * first list, and their bodies' cells); every other relevel reads the root cell alone, and none ever
+ * stores E. GLIMDD_STAB_TRIVIAL gives itself, with no lookup.
  */
 uint64_t glimdd_stab_relevel(uint64_t h, uint32_t level);
 

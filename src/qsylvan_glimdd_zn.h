@@ -32,6 +32,8 @@
 #include <assert.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -51,11 +53,17 @@ typedef struct {
     uint64_t rcp;                   /* UINT64_MAX / N + 1: reduces a value below 2^32 */
 } glimdd_zn_t;
 
-/** Factors N by trial division. */
+/**
+ * Factors N by trial division. An N outside [1, 2^16] stops the run with a message, in every build
+ * (design 0.3, D97): its entries would not fit a lane.
+ */
 static inline void
 zn_init(glimdd_zn_t *Z, uint32_t N)
 {
-    assert(N >= 1 && N <= (UINT32_C(1) << 16));
+    if (N < 1 || N > (UINT32_C(1) << 16)) {
+        fprintf(stderr, "sylvan: glimdd: Z_N with N = %u; a Howell modulus is 1 to 2^16\n", N);
+        exit(1);
+    }
     Z->N = N;
     Z->p = 0;
     Z->e = 0;
@@ -273,11 +281,12 @@ zn_ppow(const glimdd_zn_t *Z, uint32_t j)
 }
 
 /**
- * A unit u with u a = gcd(a, N) mod N, for a in [0, N); 1 for a = 0 and at N = 1.
- * In a chain ring, the inverse of the unit part of a. Otherwise, with g = gcd(a, N)
- * and N' = N / g: u = (a / g)^-1 modulo N' and u = 1 modulo h, the largest divisor
- * of N coprime to N' (CRT). Every prime of N divides N' or h, so u is a unit.
- * O(log N) gcds.
+ * Scales a to its gcd with N: returns a unit u of Z_N for which u * a and g = gcd(a, N)
+ * agree modulo N, for a in [0, N); 1 when a is 0 or N is 1. For N = p^e, u inverts the
+ * part of a that p does not divide. For other N, let m = N / g: c0 inverts a / g modulo m,
+ * and the CRT turns c0 into the u that is still c0 modulo m and is 1 modulo h, the part of
+ * N that shares no prime with m. Each prime of N is a prime of m or of h, and u is a unit
+ * modulo both, so it is one modulo N. A few gcds, O(log N) each.
  */
 static inline uint32_t
 zn_unit_normaliser(const glimdd_zn_t *Z, uint32_t a)

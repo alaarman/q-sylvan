@@ -26,9 +26,10 @@
  *     the first nonzero entry);
  *   - every pivot a divisor of N (a pivot entry a is scaled by a unit to gcd(a, N));
  *   - every entry above a pivot p (same column, earlier rows) in [0, p);
- *   - the Howell property: for every column c, the rows with pivot >= c span the
- *     elements of the module that vanish before c. Hence the completion rows
- *     (N/p) row: span{(2,1)} over Z_4 has the form {(2,1), (0,2)}.
+ *   - the Howell property: whatever the column c, an element of the module that is 0
+ *     in every column before c is a combination of the rows whose pivot is at c or
+ *     later. That is why a form holds completion rows (N/p) row: over Z_4,
+ *     span{(2,1)} has the form {(2,1), (0,2)}.
  * Over Z_1 every module is 0 and every form is empty. The form is unique per module
  * (Howell 1986; Storjohann's thesis, ch. 4), so it does not depend on the generators
  * or on the order of elimination, and two modules are equal iff their forms are.
@@ -105,10 +106,10 @@ void glimdd_mat_reduce(const glimdd_zn_t *Zto, glimdd_mat_t *A);
 uint32_t glimdd_howell(const glimdd_zn_t *Z, glimdd_mat_t *A);
 
 /**
- * x becomes the lexicographically least element of x + span(H), entries read in
- * [0, N): for each row in order, x -= floor(x_c / p) row at its pivot column c. It
- * is 0 iff x is in span(H). With the phase as the last column, the phase is minimised
- * last. x has H->ncols lanes.
+ * Reduces x modulo span(H) in place: row by row, x -= floor(x_c / p) row, with p the
+ * row's pivot entry and c its column. Comparing lanes as integers in [0, N), first lane
+ * first, x ends as the smallest vector of its coset, which is 0 iff x is in span(H).
+ * With the phase as the last column, the phase is minimised last. x has H->ncols lanes.
  */
 void glimdd_hreduce(const glimdd_zn_t *Z, const glimdd_mat_t *H, glimdd_dig_t *x);
 
@@ -128,10 +129,10 @@ uint64_t glimdd_hsize(const glimdd_zn_t *Z, const glimdd_mat_t *H);
 uint32_t glimdd_hsum(const glimdd_zn_t *Z, const glimdd_mat_t *A, const glimdd_mat_t *B, glimdd_mat_t *out);
 
 /**
- * The Howell form of span A cap span B (Zassenhaus): the rows of the Howell form of
- * [[A, A], [B, 0]] that vanish on the left half, cut to their right halves. Right over
- * Z_N only because of the Howell property; an echelon form would not do. Returns its
- * rank.
+ * The Howell form of span A cap span B (Zassenhaus): take the Howell form of
+ * [[A, A], [B, 0]], keep its rows that are 0 on the left half, and cut each to its
+ * right half. Right over Z_N only because of the Howell property; an echelon form
+ * would not do. Returns its rank.
  */
 uint32_t glimdd_hcap(const glimdd_zn_t *Z, const glimdd_mat_t *A, const glimdd_mat_t *B, glimdd_mat_t *out);
 

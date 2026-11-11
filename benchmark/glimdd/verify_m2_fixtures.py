@@ -23,11 +23,12 @@ group law is redone with exact monomial matrices.
                  kernel, solve, lcoset), each record checked by enumeration:
     module     the rows are a Howell form (shape: no zero rows, increasing
                pivots, pivots divide N, reduced above pivots); span(rows) ==
-               span(gens); size == |span|; the Howell property: for every
-               column c the elements vanishing before c == span(rows with
-               pivot >= c).
-    coset      min == the lexicographically least element of x + span(rows),
-               and span(rows) == span(gens of the module record it names).
+               span(gens); size == |span|; the Howell property: at each
+               column c, the module's elements that are 0 before c ==
+               span(the rows whose pivot is c or later).
+    coset      min == the smallest vector of the coset x + span(rows), lanes
+               compared first to last, and span(rows) == span(gens of the
+               module record it names).
     sumcap     span(sum) == span(a) + span(b), span(cap) == span(a) cap span(b),
                both Howell forms, the sizes.
     kernel     span(ker) == {c in Z_N^s : c a = 0} (brute force over Z_N^s,
@@ -59,8 +60,10 @@ import os
 import sys
 import time
 
-for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
-    os.environ.setdefault(_v, "1")
+# numpy's BLAS on one thread, whichever library provides it, unless the caller says otherwise.
+for _name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+    if _name not in os.environ:
+        os.environ[_name] = "1"
 
 import numpy as np  # noqa: E402
 
@@ -181,13 +184,14 @@ def prod_size(H, N):
 # ---------------------------------------------------------------------------
 
 def order15(m, k):
-    """The sets of qubits with 1 <= |a| <= min(k+1, m) in the paper's order (15),
-    as masks over basis-index bits (qubit 0 = most significant)."""
-    sets = []
-    for ar in range(min(k + 1, m), 0, -1):
-        for a in itertools.combinations(range(m), ar):
-            sets.append(sum(1 << (m - 1 - i) for i in a))
-    return sets
+    """Order (15) on m qubits: every set of 1 to min(k+1, m) qubits, larger sets
+    first and, within one size, the sorted tuples in increasing order; each set as
+    a mask over basis-index bits (qubit 0 the most significant)."""
+    masks = []
+    for size in range(min(k + 1, m), 0, -1):
+        for qubits in itertools.combinations(range(m), size):
+            masks.append(sum(1 << (m - 1 - j) for j in qubits))
+    return masks
 
 
 def f_d(d, masks, y):
@@ -216,8 +220,8 @@ def minv(g, P):
 
 
 def mdecode(g, m, k, q, P):
-    """(x, E) -> [x, d.., p], or None if g is not w_P^p D(d) X^x with d on the
-    sets of arity <= k+1."""
+    """(x, E) -> [x, d.., p], or None unless g is w_P^p D(d) X^x for some d on
+    the sets of arity <= k+1."""
     x, E = g
     s = P // q
     p = E[x]

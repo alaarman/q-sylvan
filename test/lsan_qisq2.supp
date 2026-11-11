@@ -1,8 +1,27 @@
+# Copyright 2026 System Verification Lab, LIACS, Leiden University
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
 # LeakSanitizer suppressions for the generalised LIMDD tests (CI job glimdd-debug).
 #
 # The exact weights (src/sylvan_edge_weights_qisq2.c) keep a per-thread GMP
 # scratch that grows at a thread's first weight operation and is never freed,
 # so LeakSanitizer reports it when the Lace workers stop. That is shared code,
-# not the generalised LIMDD's. Only that file is named here, so a leak in any
-# other code is still reported.
+# not the generalised LIMDD's. The entry below names that file, and
+# LeakSanitizer then drops every leak with a frame of the file in its
+# allocation stack: the scratch, and any other block allocated through the
+# file's functions as well, whoever leaks it. Nothing the generalised LIMDD
+# must free is allocated there today (it interns weights and reads them in
+# place). A leak whose allocation stack does not pass through the file is
+# still reported.
 leak:sylvan_edge_weights_qisq2.c

@@ -380,11 +380,11 @@ EVBDD_WGT glimdd_phase(uint32_t j);
 bool glimdd_wgt_phase_digit(EVBDD_WGT w, uint32_t P, uint32_t *p);
 
 /**
- * The e in p0 + step Z (mod 2q) with the least arg(lambda w_2q^e) in [0, 2 pi), for a step that
- * divides 2q and with p0 below 2q. On complex weights three candidates around -floor(arg / unit),
- * compared by glimdd_wgt_cmp, the first of them on a tie. On exact weights all of the at most 8,
- * each a wgt_mul, by their exact arguments. On qisq2 at q = 8 p0 and step must be even, which a
- * Debug build asserts.
+ * Of the exponents e = p0 + j step modulo 2q, for a step dividing 2q and p0 < 2q, the one that
+ * gives lambda w_2q^e the smallest argument in [0, 2 pi). On complex weights three candidates
+ * around -floor(arg / unit), compared by glimdd_wgt_cmp, the first of them on a tie. On exact
+ * weights all of the at most 8, each a wgt_mul, by their exact arguments. On qisq2 at q = 8 p0 and
+ * step must be even, which a Debug build asserts.
  */
 uint32_t glimdd_wgt_best_exponent(EVBDD_WGT lambda, uint32_t p0, uint32_t step);
 

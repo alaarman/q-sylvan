@@ -16,8 +16,8 @@
 """
 gen_m2_fixtures.py: fixtures for the M2 tests of the generalised LIMDD
 (test_limdd_gen_module, test_limdd_gen_label): Howell forms over Z_N and the
-label group law, computed by glimdd_ref.py, the reference script of the theory
-note glimdd-fully-reduced.tex, and written to a C header and a JSON twin:
+label group law, as glimdd_ref.py computes them (the script that goes with the
+note glimdd-fully-reduced.tex), written to a C header and a JSON twin:
 
     test/limdd_gen_m2_fixtures.h          C, data only, for #include in the ctests
     DIR/limdd_gen_m2_fixtures.json        the same records, for scripts (--json DIR)
@@ -34,12 +34,12 @@ this script's name in the archive: --seed 20261105 must reproduce the header in
 test/ byte for byte.  benchmark/glimdd/verify_m2_fixtures.py --json FILE checks
 the JSON twin independently.
 
-Conventions are glimdd_ref.py's and the note's, as in M1's limdd_gen_oracle.h:
-qubit 0 is the top qubit and the most significant bit of a basis index and of
-an X-part; the digit sets are in the paper's order (15); an element is
-w_P^p D(d) X^x with the phase ring P = 2q with X and P = q without (M1's stab
-records), stored flat as [x, d_0 .. d_{M-1}, p].  The record layouts are in the
-header's leading comment (HEADER_DOC below).
+Conventions are the note's, as in M1's limdd_gen_oracle.h: the top qubit has
+index 0 and is the most significant bit of a basis index and of an X-part; the
+digit sets follow order (15) of the paper; an element is w_P^p D(d) X^x with
+the phase ring P = 2q with X and P = q without (M1's stab records), stored flat
+as [x, d_0 .. d_{M-1}, p].  The record layouts are in the header's leading
+comment (HEADER_DOC below).
 
 Every record is checked before it is written:
   Howell kinds   the form check (no zero rows, increasing pivot columns, pivots
@@ -66,8 +66,10 @@ import os
 import sys
 import zlib
 
-for _v in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
-    os.environ.setdefault(_v, "1")
+# numpy's BLAS on one thread, whichever library provides it, unless the caller says otherwise.
+for _name in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+    if _name not in os.environ:
+        os.environ[_name] = "1"
 sys.dont_write_bytecode = True
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -552,7 +554,7 @@ def sec_sets(R, O, rng):
             F = R.XFam.get(m, k, 2, True)
             G = R.Grp.get(m, k, 2, True)
             assert list(G.sets) == list(F.sets) and [int(a) for a in G.amask] == list(F.mask)
-            # order (15): decreasing arity, lexicographic within an arity
+            # order (15): larger sets first, and sets of one size as sorted tuples, in increasing order
             want = [a for ar in range(min(k + 1, m), 0, -1) for a in itertools.combinations(range(m), ar)]
             assert list(F.sets) == want
             index = [255] * (1 << m)
@@ -602,26 +604,33 @@ def sec_conj(R, O, rng):
 
 
 def split_exact(F, Fc, e, q, X):
-    """Lemma 26: g on m qubits -> (x_top, A, g~) on the m-1 lower qubits, with
-    g (|0>u + |1>w) = |0> A u + |1> g~ A w (x_top = 0) or
-    |0> A w + |1> g~ A u (x_top = 1); computed from the set structure exactly
-    as glimdd_ref.split_lim does with monomials."""
+    """The layer split of the note's lem:split (Lemma 26, (16)-(17)) on integers:
+    the flat element e of F, on m qubits, gives (xtop, A, gt), A and gt flat
+    elements of Fc on the m - 1 qubits below the top one (renumbered from 0), for
+    which g = ctl(gt) X_top^xtop (I (x) A). A keeps the scalar, x without its top
+    bit, and the digits of the sets that avoid the top qubit; gt has no X-part,
+    the digit of the top qubit's singleton as its phase, and the digit of each
+    larger set holding the top qubit on that set less the top qubit. sec_split
+    holds it against the reference's split on float monomials."""
     m, M = F.m, F.M
-    x, d, p = e[0], e[1:1 + M], e[1 + M]
+    x, p = e[0], e[1 + M]
     P = phase_ring(q, X)
-    dpp, dt, c = [0] * Fc.M, [0] * Fc.M, 0
-    for j, a in enumerate(F.sets):
-        if d[j] == 0:
+    low = [0] * Fc.M        # A's digits
+    ctl = [0] * Fc.M        # gt's digits
+    single = 0              # gt's phase, in units of w_q
+    for digit, qubits in zip(e[1:1 + M], F.sets):
+        if not digit:
             continue
-        if 0 not in a:
-            dpp[Fc.setpos[tuple(i - 1 for i in a)]] += d[j]
-        elif len(a) == 1:
-            c += d[j]
+        below = tuple(j - 1 for j in qubits if j != 0)
+        if qubits[0] != 0:          # a sorted tuple holds the top qubit only at its head
+            low[Fc.setpos[below]] += digit
+        elif below:
+            ctl[Fc.setpos[below]] += digit
         else:
-            dt[Fc.setpos[tuple(i - 1 for i in a if i != 0)]] += d[j]
-    xtop = (x >> (m - 1)) & 1
-    A = [x & ((1 << (m - 1)) - 1)] + [v % q for v in dpp] + [p]
-    gt = [0] + [v % q for v in dt] + [((P // q) * c) % P]
+            single += digit
+    xtop = x >> (m - 1) & 1
+    A = [x & ((1 << (m - 1)) - 1)] + [v % q for v in low] + [p]
+    gt = [0] + [v % q for v in ctl] + [(P // q) * single % P]
     return xtop, A, gt
 
 
@@ -683,20 +692,18 @@ def label_span_rows(L, q, ncols, cap):
 
 
 def brute_label_min(R, G, P, Lrows_all, g, side):
-    """The least element (Def. 1.7, glimdd_ref.okey) of L g (side 'l') or g L
-    (side 'r'), the coset enumerated with float monomial matrices."""
+    """Every element of the coset L g (side 'l') or g L (side 'r') as a float
+    monomial matrix, decoded, and the first one that no other beats in the
+    order of Def. 1.7 (by glimdd_ref.okey)."""
     q, M = G.q, G.M
     gl = lim_of(R, G, g, P)
-    best = None
+    found = []
     for row in Lrows_all:
         l = G.lim(R.omega(q, row[M]), list(row[:M]), 0)
-        prod = R.mono_mul(l, gl) if side == "l" else R.mono_mul(gl, l)
-        t = G.decode1(prod)
+        t = G.decode1(R.mono_mul(l, gl) if side == "l" else R.mono_mul(gl, l))
         assert t is not None
-        key = R.okey(*t)
-        if best is None or key < best[0]:
-            best = (key, t)
-    x, d, mu = best[1]
+        found.append((R.okey(*t), t))
+    x, d, mu = min(found, key=lambda kt: kt[0])[1]
     p = R.root_index(mu, P)
     assert p is not None
     return [int(x)] + [int(v) % q for v in d] + [int(p)]
@@ -804,10 +811,10 @@ LICENSE = """/*
 
 HEADER_DOC = """/**
  * Fixtures for the M2 tests of the generalised LIMDD (test_limdd_gen_module,
- * test_limdd_gen_label): Howell forms over Z_N and the label group law of
- * G(k,q) = <C^{<=k}R_q> and G(k,q,X) = <C^{<=k}R_q, X> (arXiv 2609.35271), as
- * computed by glimdd_ref.py, the reference script of the theory note
- * glimdd-fully-reduced.tex. DO NOT EDIT BY HAND.
+ * test_limdd_gen_label): Howell forms over Z_N and the label group law of the
+ * groups G(k,q), generated by C^{<=k}R_q, and G(k,q,X), generated by those and
+ * X (arXiv 2609.35271), as glimdd_ref.py computes them, the script that goes
+ * with the note glimdd-fully-reduced.tex. DO NOT EDIT BY HAND.
  *
 @@PROVENANCE@@
  *
@@ -817,22 +824,23 @@ HEADER_DOC = """/**
  *
  * CONVENTIONS, as in limdd_gen_oracle.h, the note and glimdd_ref.py.
  *
- * - QUBIT 0 IS THE TOP QUBIT AND THE MOST SIGNIFICANT BIT of a basis index y
- *   and of an X-part x: on m qubits qubit i is bit (m-1-i).
- * - DIGIT SETS: the sets a of qubits with 1 <= |a| <= min(k+1, m), in the
- *   paper's order (15): decreasing arity, lexicographic within an arity (as
- *   sorted tuples), so the sets holding the top qubit come first. Within an
- *   arity this is decreasing mask order. lgf_sets gives, per (m, k), the mask
- *   (over basis-index bits) and arity of set j, and the inverse map from a
- *   mask to its index j (LGF_NOSET for the empty set and arities > k+1).
+ * - THE TOP QUBIT HAS INDEX 0 AND IS THE MOST SIGNIFICANT BIT of a basis
+ *   index y and of an X-part x: on m qubits qubit i is bit (m-1-i).
+ * - DIGIT SETS: the sets a of qubits with 1 <= |a| <= min(k+1, m), in order
+ *   (15) of the paper: larger sets first, and sets of one size as sorted
+ *   tuples in increasing order, so the sets holding the top qubit lead each
+ *   size. Within one size the masks then decrease. lgf_sets gives, per (m, k),
+ *   the mask (over basis-index bits) and arity of set j, and the inverse map
+ *   from a mask to its index j (LGF_NOSET for the empty set and arities > k+1).
  *   M = number of sets, ntop = number of sets of arity k+1 (0 if k+1 > m).
- * - ELEMENTS: w_P^p D(d) X^x with d in Z_q^M (one digit per set, in order
- *   (15)), x an m-bit X-part (0 without X) and the PHASE RING P = 2q with X,
- *   P = q without X (M1's stab records; Lemma 1.2: stabiliser scalars lie in
- *   <w_2q> with X and <w_q> without). Stored flat as M + 2 entries
+ * - ELEMENTS: w_P^p D(d) X^x, where d in Z_q^M has one digit per set, in order
+ *   (15), x is an m-bit X-part (0 without X) and the PHASE RING is P = 2q with
+ *   X, P = q without X (M1's stab records; Lemma 1.2: stabiliser scalars lie
+ *   in <w_2q> with X and <w_q> without). Stored flat as M + 2 entries
  *       x, d_0, .., d_{M-1}, p.
- *   (D(d) X^x v)(y) = w_q^{f_d(y)} v(y XOR x), f_d(y) = sum of the d_j whose
- *   set mask_j is a subset of y, w_n = exp(2 pi i / n).
+ *   D(d) X^x takes a vector v to the vector whose entry y is v(y XOR x)
+ *   w_q^{f_d(y)}, where f_d(y) adds up the d_j of the sets mask_j inside y, and
+ *   w_n = exp(2 pi i / n).
  *
  * HOWELL FORMS. A matrix over Z_N with ncols columns, rows stored row-major
  * with entries in [0, N). The Howell form of a module (a row span) is the
@@ -842,15 +850,16 @@ HEADER_DOC = """/**
  *   - every pivot p a divisor of N (unit normalisation: the pivot of a row is
  *     gcd(pivot, N) after scaling by a unit of Z_N);
  *   - every entry above a pivot p (same column, earlier rows) in [0, p);
- *   - the Howell property: for every column c the rows with pivot >= c span
- *     the elements of the module that vanish on the columns < c (so it holds
- *     the extra rows (N/p) * row, reduced, of the non-free part: span{(2,1)}
- *     over Z_4 has the form {(2,1), (0,2)}).
- * Over Z_1 every module is 0 and every form is empty. |module| = prod N/p
- * over the pivots. hreduce(H, x): for each row of H in order, x -= (x_c div
- * p) * row at its pivot column c; the result is the lexicographically least
- * element of the coset x + module (columns in the given order, entries in
- * [0, N)), and 0 iff x is in the module.
+ *   - the Howell property: whatever the column c, an element of the module
+ *     that is 0 in every column before c is a combination of the rows whose
+ *     pivot is at c or later (which is why a form holds the extra rows
+ *     (N/p) * row, reduced, of the non-free part: over Z_4, span{(2,1)} has
+ *     the form {(2,1), (0,2)}).
+ * Over Z_1 every module is 0 and every form is empty. The size of a module is
+ * the product of N/p over its pivots p. hreduce(H, x): row by row through H,
+ * x -= (x_c div p) * row, for the row's pivot p in column c. Comparing entries
+ * in [0, N) column by column in the given order, x ends as the smallest
+ * vector of the coset x + module, which is 0 iff x is in the module.
  *
  * RECORDS. Every array of entries lives in the pool lgf_u8 (uint8_t); a
  * record holds offsets into it (an empty array has offset 0 and count 0).
@@ -865,9 +874,9 @@ HEADER_DOC = """/**
  *               with the same form; "edge:..." are literal cases.
  *   lgf_sumcap  tag N ncols; a[na rows], b[nb rows] -> sum[nsum] (Howell form
  *               of span a + span b), cap[ncap] (Howell form of span a cap
- *               span b, e.g. by Zassenhaus: the rows of the Howell form of
- *               [[a, a], [b, 0]] that vanish on the left half, right halves),
- *               with sum_size, cap_size.
+ *               span b; by Zassenhaus, take the Howell form of [[a, a], [b, 0]],
+ *               keep its rows that are 0 on the left half, and cut each to its
+ *               right half), with sum_size, cap_size.
  *   lgf_kernel  tag N ncols; a[s rows] -> ker[nker rows of s entries] (Howell
  *               form of {c in Z_N^s : c a = 0}), ker_size.
  *   lgf_solve   tag N ncols; a[s rows], b[ncols] -> found, w[s] with w a = b.
@@ -882,9 +891,9 @@ HEADER_DOC = """/**
  *   lgf_lcoset  tag m k q X P; rows[nrows] = a label module L: the Howell
  *               form over Z_q of a diagonal group {w_q^c D(d)}, a row being
  *               [d_0 .. d_{M-1}, c], DIGITS IN ORDER (15), THE PHASE LAST;
- *               g (element) -> lmin, rmin (elements): the least elements of
- *               the cosets L g and g L in the label order of Def. 1.7 (x,
- *               then the digits in set order, then the phase p in [0, P)).
+ *               g (element) -> lmin, rmin (elements): the minima of the cosets
+ *               L g and g L, labels ordered as Def. 1.7 says (x first, then
+ *               the digits in set order, then the phase p in [0, P)).
  *               x stays; with X the row reduced is [d.., p div 2] and p mod 2
  *               is kept (glimdd_ref.fibre_min). For g L, L is first conjugated
  *               by X^x: rows phi_x([d.., c]) = [Psi(d, x).., c + Phi(d, x)]
@@ -898,8 +907,8 @@ HEADER_DOC = """/**
  *                      X^(xa XOR xb),
  *               ainv = w_P^(-pa + (P/q) Phi(-da, xa)) D(Psi(-da, xa)) X^xa,
  *               with Psi, Phi as in lgf_conj (Psi(d, 0) = d, Phi(d, 0) = 0).
- *   lgf_conj    m k q; d[M], r (an X-part mask) -> psi[M], phi:
- *               X^r D(d) X^r = w_q^phi D(psi); psi_c = (-1)^{|c cap r|}
+ *   lgf_conj    m k q; d[M], r (an X-part mask) -> psi[M], phi: conjugating
+ *               D(d) by X^r gives w_q^phi D(psi), with psi_c = (-1)^{|c cap r|}
  *               sum_{c <= a <= c cup r} d_a, phi = sum_{0 != a <= r} d_a.
  *   lgf_split   m k q X P; g (on m qubits) -> xtop, A, gt (on m-1 qubits):
  *               the layer split at the top qubit (Lemma 26, (16)-(17)).
@@ -1092,7 +1101,7 @@ def main():
             "lcoset_brute_checked": O.lcoset_stats["brute"],
             "element_layout": "[x, d_0..d_{M-1}, p], p in Z_P, P = 2q with X, q without",
             "phase_ring": "P = 2q with X, P = q without",
-            "set_order": "paper order (15): decreasing arity, lexicographic within an arity; qubit 0 = MSB"}
+            "set_order": "order (15): larger sets first, one size as sorted tuples in increasing order; qubit 0 = MSB"}
     if args.json is not None:
         os.makedirs(args.json, exist_ok=True)
         jpath = os.path.join(args.json, BASENAME + ".json")

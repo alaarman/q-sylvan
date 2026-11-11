@@ -137,8 +137,11 @@ jobs:
       # job has leak detection (the local ASan runs on arm64 macOS).
       # detect_stack_use_after_return is on by default in Linux's ASan and
       # slows the label test about 80 times, past ctest's 1500 s timeout; the
-      # local ASan runs never had it. The suppression file names only the
-      # per-thread GMP scratch of the shared qisq2 weights, which is never freed.
+      # local ASan runs never had it. The suppression file's one entry names a
+      # file, src/sylvan_edge_weights_qisq2.c, so LeakSanitizer drops every leak
+      # whose allocation stack passes through it: the per-thread GMP scratch of
+      # the shared qisq2 weights, never freed, and any other block allocated
+      # through that file's functions too. A leak elsewhere is still reported.
       working-directory: ${{github.workspace}}/build-asan
       env:
         UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1

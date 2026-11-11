@@ -864,8 +864,9 @@ digits_negate(uint32_t n, const glimdd_dig_t *d, glimdd_dig_t *out)
 }
 
 /*
- * Psi and Phi of the note's lem:conj, X^r D(d) X^r = w_q^Phi D(Psi), entry by entry. A set a with digit
- * v feeds c = (a - r) u b for each b inside a cap r, with the sign (-1)^|b|, and c = {} feeds Phi. The
+ * Psi and Phi of the note's lem:conj (conjugating D(d) by X^r gives w_q^Phi D(Psi)), entry by entry. The
+ * digit v on a set a is added, times (-1)^|b|, to the set (a minus r) plus b for every subset b of a and
+ * r, and to Phi where that set is empty. The
  * result has room for psi_room(n) entries and comes out in increasing skey, equal keys added and zero
  * sums dropped. Returns how many, and Phi in *phi.
  */

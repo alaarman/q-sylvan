@@ -25,11 +25,12 @@
  * An element at level l is (p, d, x), the matrix w_2q^p D(d) X^x on Q_l, where w_n =
  * exp(2 pi i / n):
  *
- *     (D(d) X^x v)(y) = w_q^{f_d(y)} v(y XOR x),  f_d(y) = the sum of the d_a with a inside y.
+ * D(d) X^x takes a vector v to the vector whose entry y is v(y XOR x) w_q^{f_d(y)}, with f_d(y)
+ * the sum of the d_a over the sets a inside y.
  *
  * Its phase digit p is always in Z_2q, with or without X: the scalars of a stabiliser
- * of the family with X need w_2q, and a diagonal stabiliser element has p even, which
- * is the row [d ..., c] over Z_q with c = p/2, the phase last.
+ * of the family with X need w_2q. A diagonal stabiliser element has p even, and stands
+ * for a row over Z_q: [d ..., c], with c = p/2 in the last lane.
  *
  * Its digits d are in Z_q, one per column of its level, top block first, and x is a
  * mask of qubits inside Q_l. Every routine keeps these ranges and relies on them,
@@ -169,14 +170,15 @@ void xel_set_identity(glimdd_xel_t *e);
 /** dst becomes src, at the same level. */
 void xel_copy(glimdd_xel_t *dst, const glimdd_xel_t *src);
 
-/** Whether a and b are the same element, at the same level. */
+/** Whether a equals b; both are at one level. */
 bool xel_eq(const glimdd_xel_t *a, const glimdd_xel_t *b);
 
 /**
- * Psi and Phi of the note's lem:conj: X^r D(d) X^r = w_q^Phi D(Psi), over the nonzero
- * digits of the M_level lanes d, unranking their columns. Fills the M_level lanes of psi,
- * which may be d, and returns Phi. A set a feeds the sets c = (a - r) u b for b inside
- * a cap r, with sign (-1)^|b|, and c = {} is Phi. r is inside Q_level.
+ * Psi and Phi of the note's lem:conj, by which conjugation with X^r takes D(d) to
+ * w_q^Phi D(Psi), over the nonzero digits of the M_level lanes d, unranking their columns. Fills the M_level lanes of psi,
+ * which may be d, and returns Phi. The digit on a set a is added, times (-1)^|b|, to the
+ * digit of the set (a minus r) plus b, for every subset b of a and r; where that set is
+ * empty it goes to Phi instead. r is inside Q_level.
  */
 uint32_t xel_psi_phi(const glimdd_zn_t *Z, uint32_t level, const glimdd_dig_t *d, const glimdd_xmask_t *r,
                      glimdd_dig_t *psi);
@@ -184,18 +186,18 @@ uint32_t xel_psi_phi(const glimdd_zn_t *Z, uint32_t level, const glimdd_dig_t *d
 /** dst = a b = (p_a + p_b + 2 Phi(d_b, x_a), d_a + Psi(d_b, x_a), x_a XOR x_b). */
 void xel_mul(const glimdd_zn_t *Z, glimdd_xel_t *dst, const glimdd_xel_t *a, const glimdd_xel_t *b);
 
-/** dst = a^-1 = w_2q^-p X^x D(-d) = (-p + 2 Phi(-d, x), Psi(-d, x), x). */
+/** dst = a^-1, the element (-p + 2 Phi(-d, x), Psi(-d, x), x): X^x D(-d) times the scalar w_2q^-p. */
 void xel_inv(const glimdd_zn_t *Z, glimdd_xel_t *dst, const glimdd_xel_t *a);
 
-/** dst = a^n for a diagonal a, which repeats with period 2q: a^-1 is n = 2q - 1. */
+/** dst = a^n, a diagonal: its powers repeat with period 2q, so n = 2q - 1 inverts it. */
 void xel_dpow(const glimdd_zn_t *Z, glimdd_xel_t *dst, const glimdd_xel_t *a, uint32_t n);
 
 /** dst = the product of count elements in order, the identity for none. */
 void xel_prod(const glimdd_zn_t *Z, glimdd_xel_t *dst, const glimdd_xel_t *elems, uint32_t count);
 
 /**
- * phi_x on a row [d ..., c] of M_level + 1 lanes: X^x w_q^c D(d) X^x = w_q^(c + Phi(d, x))
- * D(Psi(d, x)). out may be row.
+ * phi_x on a row [d ..., c] of M_level + 1 lanes: the row of w_q^c D(d) conjugated by X^x,
+ * which is [Psi(d, x) ..., c + Phi(d, x)]. out may be row.
  */
 void xel_phi_row(const glimdd_zn_t *Z, uint32_t level, const glimdd_dig_t *row, const glimdd_xmask_t *x,
                  glimdd_dig_t *out);
@@ -207,13 +209,13 @@ xel_ptop(const glimdd_xel_t *e)
     return e->d;
 }
 
-/** The row [d ..., c] of M + 1 lanes, at the level of dst, as the element (2c, d, 0). */
+/** dst, at its own level, becomes the diagonal element of the row [d ..., c] of M + 1 lanes: p = 2c, x = 0. */
 void xel_row_elem(const glimdd_zn_t *Z, const glimdd_dig_t *row, glimdd_xel_t *dst);
 
-/** The element (2c, d, 0), so x = 0 and p even, as the row [d ..., c] of M + 1 lanes. */
+/** row, of M + 1 lanes, becomes [d ..., c] for a diagonal e with x = 0 and an even p = 2c. */
 void xel_elem_row(const glimdd_xel_t *e, glimdd_dig_t *row);
 
-/** chi_a(r) = (-1)^|a cap r| as a bit, 1 for the sign -1, for the set a at column col of a level. */
+/** The sign chi_a(r) = (-1)^|a cap r| of the set a at column col of a level, as a bit: 0 for +1, 1 for -1. */
 uint32_t xel_chibit(uint32_t level, uint32_t col, const glimdd_xmask_t *r);
 
 /** chi_a(r) = (-1)^|a cap r|, for the set a at column col of a level. */
@@ -231,16 +233,16 @@ bool xel_in_Dk1(const glimdd_xel_t *e);
 void xel_tensor(glimdd_xel_t *dst, const glimdd_xel_t *e);
 
 /**
- * dst at level l = ctl_l(g), for g in D_{k-1} at level l + 1: g's digit on b moves to the
- * set {l} u b, and its phase to the digit on {l}.
+ * dst at level l = ctl_l(g), for g in D_{k-1} at level l + 1: each digit of g, on a set b,
+ * lands on {l} u b, and g's phase becomes the digit of {l}.
  */
 void xel_ctl(glimdd_xel_t *dst, const glimdd_xel_t *g);
 
 /**
- * The row at level l of ctl_l(g) (I (x) u), for the rows u = [d ..., c] and g = [e ..., c'] at
- * level l + 1, g without top digits: u's digits move to the sets without l and its phase
- * stays the phase; g's digits move to the sets with l added, and its phase to the digit on
- * {l}. out has M_l + 1 lanes, and is neither input.
+ * out becomes the row, at level l, of the product of ctl_l(g) and I (x) u, for rows u and g at
+ * level l + 1 (u = [d ..., c], g = [e ..., c'], g with no top digit). The digits of u keep their
+ * sets, none of which holds l, and c stays the phase; each digit of g goes to its set with l
+ * added, and c' becomes the digit of {l}. out has M_l + 1 lanes and is neither input.
  */
 void xel_node_row(const glimdd_zn_t *Z, uint32_t level, const glimdd_dig_t *u, const glimdd_dig_t *g,
                   glimdd_dig_t *out);
