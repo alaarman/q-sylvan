@@ -1,0 +1,109 @@
+/*
+ * Copyright 2026 System Verification Lab, LIACS, Leiden University
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+/**
+ * Direct builders of the generalised LIMDD (design_m3.md 5): a state from its amplitudes, the
+ * towers of a phase polynomial (the paper's Theorem 4, read as an algorithm), IQP states before
+ * their last H layer, Boolean states from a Sylvan BDD, and the terms of the QFT's phase
+ * polynomial. Every node goes through MakeEdge, so what they build is canonical.
+ *
+ * Milestone M3 lands them in steps (design 8): T5 the build from amplitudes, T7 the others, T8 the
+ * test hook. Until a step lands, its functions stop the run with a message that names the step
+ * (design 0.3).
+ */
+
+#ifndef QSYLVAN_GLIMDD_BUILD_H
+#define QSYLVAN_GLIMDD_BUILD_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <lace.h>
+#include <sylvan.h>
+#include <sylvan_platform.h>
+
+#include "qsylvan_limdd_group.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** The amplitude of the basis state y, in which bit j is qubit j; ctx is the caller's. */
+typedef EVBDD_WGT (*glimdd_amp_fn_t)(uint64_t y, void *ctx);
+
+/**
+ * A term of a phase polynomial: the r <= k + 2 qubits q[0] < ... < q[r - 1] of a hyperedge, and
+ * its multiplicity m. Eight qubits hold k + 2 at M2's limit k = 6.
+ */
+typedef struct {
+    uint8_t  r;
+    uint8_t  q[8];
+    uint32_t m;
+} glimdd_term_t;
+
+/**
+ * BD1: the canonical edge, read at level, of the amplitudes fn(y, ctx) of the basis states whose
+ * qubits above level are those of y; one task per subtree, at most 62 qubits. Called through
+ * glimdd_from_amps, a RUN of the task at level 0, as qsylvan_limdd_ops.h exposes its operations.
+ * (No semicolon after a task's declaration: the macro ends in a function's, and -Wpedantic reports
+ * an extra one.)
+ */
+TASK_DECL_4(LIMDD, glimdd_from_amps_task, uint32_t, uint64_t, glimdd_amp_fn_t, void *)
+#define glimdd_from_amps(fn, ctx) RUN(glimdd_from_amps_task, 0, UINT64_C(0), fn, ctx)
+
+/**
+ * BD2: the tower of the state sum_y r^|y| w_p^f(y) |y>, f the phase polynomial of the nterms
+ * terms, p dividing q (the paper's Theorem 4; r = 2 is its biased state).
+ */
+LIMDD glimdd_tower(const glimdd_term_t *terms, size_t nterms, uint32_t p, EVBDD_WGT r);
+
+/** BD3: the IQP state of the terms before its last H layer: one label on the terminal edge. */
+LIMDD glimdd_iqp_edge(const glimdd_term_t *terms, size_t nterms, uint32_t p);
+
+/** BD4: the Boolean state of the Sylvan BDD f, every label I (the note's cor:bool). */
+LIMDD glimdd_from_bdd(BDD f);
+
+/**
+ * BD5: writes the terms of the QFT's phase polynomial on 2 npairs qubits, the pairs in the order
+ * pairs names, into out, and returns how many.
+ */
+size_t glimdd_qft_terms(uint32_t npairs, const uint32_t *pairs, glimdd_term_t *out);
+
+/**
+ * The test hook of design 6.3: BD1 calls glimdd_build_gc_hook before each of its MakeEdge calls
+ * while glimdd_build_gc_every is nonzero, and the hook collects at every glimdd_build_gc_every-th
+ * call. The session's init sets it to 0, and only test_limdd_gen_gc sets it otherwise, between
+ * operations. BD1 reads it on its path, so its word has a line of its own, which nothing writes
+ * while operations run: glimdd_build_gc_every names that word, a uint64_t lvalue.
+ */
+typedef struct SYLVAN_ALIGN(SYLVAN_SHARING_PAD) {
+    uint64_t every;
+} glimdd_build_gc_line_t;
+
+_Static_assert(_Alignof(glimdd_build_gc_line_t) == SYLVAN_SHARING_PAD &&
+                   sizeof(glimdd_build_gc_line_t) % SYLVAN_SHARING_PAD == 0,
+               "the hook's word shares no line");
+
+extern glimdd_build_gc_line_t glimdd_build_gc_line;
+#define glimdd_build_gc_every (glimdd_build_gc_line.every)
+
+VOID_TASK_DECL_0(glimdd_build_gc_hook)
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // QSYLVAN_GLIMDD_BUILD_H

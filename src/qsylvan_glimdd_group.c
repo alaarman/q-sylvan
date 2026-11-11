@@ -25,10 +25,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "qsylvan_glimdd_canon.h"
 #include "qsylvan_glimdd_group.h"
 #include "qsylvan_glimdd_label.h"
 #include "qsylvan_glimdd_module.h"
 #include "qsylvan_glimdd_sets.h"
+#include "qsylvan_glimdd_stab.h"
 #include "qsylvan_limdd_gc.h"
 
 /*
@@ -118,11 +120,16 @@ glimdd_init(size_t nqubits, size_t body_tablesize, size_t lim_tablesize, size_t 
     atomic_store(&floors.lim, 0);
     atomic_store(&floors.stab, 0);
     glimdd_set_dual_storage(false);
+
+    /* Milestone M3's part: no cell and no allocation, as the tables must hold IDENTITY and ZERO only. */
+    glimdd_canon_session_init();
 }
 
 static void
 glimdd_quit(void)
 {
+    /* Milestone M3's part first: every worker's counter block. */
+    glimdd_canon_session_quit();
     glimdd_label_quit();
     glimdd_sets_quit();
 }
@@ -274,7 +281,7 @@ glimdd_gc_floor_values(uint64_t *body, uint64_t *lim, uint64_t *stab)
     *stab = atomic_load_explicit(&floors.stab, memory_order_relaxed);
 }
 
-/* "Not known", which the contract allows. Milestone M3 replaces it. */
+/* "Not known", which the contract allows: the entry of a spec with X until milestone M4. */
 static bool
 stub_trivially_trivial(uint32_t var, LIMDD lo, LIMDD hi)
 {
@@ -325,9 +332,12 @@ glimdd_group(limdd_group_spec_t spec)
     g->ctl_at            = glimdd_lim_ctl_at;
     g->apply_basis       = glimdd_lim_apply_basis;
 
-    g->trivially_trivial = stub_trivially_trivial;      /* milestone M3 */
+    /* Milestone M3's rule and stores without X (qsylvan_glimdd_stab.h); with X the stub and NULLs until M4. */
+    g->trivially_trivial = spec.x ? stub_trivially_trivial : glimdd_trivially_trivial_diag;
+    g->stab_of_node      = spec.x ? NULL : glimdd_stab_of_node_diag;
+    g->stab_extend       = spec.x ? NULL : glimdd_stab_extend_diag;
 
-    /* stab_of_node, stab_extend, min_coset (M3, M4), gate_label, split_gate, cofactors (M5). */
+    /* min_coset (M3, M4), gate_label, split_gate, cofactors (M5). */
     return g;
 }
 

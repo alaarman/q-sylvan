@@ -1844,7 +1844,7 @@ l2x_xmask(void)
         for (uint32_t p = 0; p < np; p++) {
             const uint32_t limit = UINT32_C(1) << m;
             for (uint32_t i = 0; i < 200 * test_scale; i++) {
-                /* The fixtures' X-parts are integers, qubit 0 the most significant bit: their
+                /* The fixtures' X-parts are integers whose leading bit belongs to qubit 0: their
                  * order is the note's order on X-parts, top-most qubit first. */
                 const uint32_t a = (uint32_t)rnd_below(&rng, limit);
                 uint32_t b = (uint32_t)rnd_below(&rng, limit);
@@ -3195,7 +3195,7 @@ table_check(const session_t *S)
     test_assert(g->cmp == glimdd_lim_cmp && g->fprint == glimdd_lim_fprint && g->split == glimdd_lim_split);
     test_assert(g->ctl_at == glimdd_lim_ctl_at && g->apply_basis == glimdd_lim_apply_basis);
     test_assert(g->flip_at == (S->x ? glimdd_lim_flip_at : NULL));
-    test_assert(g->stab_of_node == NULL && g->stab_extend == NULL && g->min_coset == NULL);
+    test_assert(!S->x || (g->stab_of_node == NULL && g->stab_extend == NULL && g->min_coset == NULL));
     test_assert(g->gate_label == NULL && g->split_gate == NULL && g->cofactors == NULL);
     /* The collector's eight entries, all M2's since step S8 (design 4.3), and the floors as init leaves them. */
     test_assert(g->gc_mark_lim == glimdd_lim_mark && g->gc_mark_stab == glimdd_stab_mark);
@@ -3205,7 +3205,7 @@ table_check(const session_t *S)
     glimdd_gc_floor_values(&fb, &fl, &fs);
     test_assert(fb == 0 && fl == 0 && fs == 0);
     test_assert(!g->gc_wanted());
-    test_assert(!g->trivially_trivial(0, 0, 0));
+    test_assert(!S->x || !g->trivially_trivial(0, 0, 0));
 
     /* The session's own record of itself. */
     test_assert(glimdd_session.n == S->n && glimdd_session.k == S->k && glimdd_session.q == S->q && glimdd_session.x == S->x);

@@ -315,6 +315,54 @@ sylvan_test_warnings(test_limdd_gen_module)
 
 add_test(NAME test_limdd_gen_module COMMAND test_limdd_gen_module)
 
+# Milestone M3 of the generalised LIMDD, the diagonal family G(k,q) with skipping (design_m3.md 7).
+# Its trivial bits and stabiliser stores (qsylvan_glimdd_stab.h), against limdd_gen_oracle.h, dense
+# vectors and the fixtures of benchmark/glimdd/gen_m3_fixtures.py (limdd_gen_m3_fixtures.h).
+add_executable(test_limdd_gen_stab)
+target_sources(test_limdd_gen_stab PRIVATE test_limdd_gen_stab.c)
+target_link_libraries(test_limdd_gen_stab PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_gen_stab PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_gen_stab)
+
+add_test(NAME test_limdd_gen_stab COMMAND test_limdd_gen_stab)
+
+# Its canonical form (qsylvan_glimdd_canon.h, _ops.h): scalars, R4, the root edge, MakeEdge and the
+# reading of a diagram, against brute force, dense vectors and the same fixtures.
+add_executable(test_limdd_gen_canon)
+target_sources(test_limdd_gen_canon PRIVATE test_limdd_gen_canon.c)
+target_link_libraries(test_limdd_gen_canon PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_gen_canon PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_gen_canon)
+
+add_test(NAME test_limdd_gen_canon COMMAND test_limdd_gen_canon)
+
+# The paper's theorems through the direct builders (qsylvan_glimdd_build.h).
+add_executable(test_limdd_gen_theory)
+target_sources(test_limdd_gen_theory PRIVATE test_limdd_gen_theory.c)
+target_link_libraries(test_limdd_gen_theory PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_gen_theory PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_gen_theory)
+
+add_test(NAME test_limdd_gen_theory COMMAND test_limdd_gen_theory)
+
+# Collections and concurrency of the diagonal family.
+add_executable(test_limdd_gen_gc)
+target_sources(test_limdd_gen_gc PRIVATE test_limdd_gen_gc.c)
+target_link_libraries(test_limdd_gen_gc PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_gen_gc PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_gen_gc)
+
+add_test(NAME test_limdd_gen_gc COMMAND test_limdd_gen_gc)
+
+# At q = 1, the diagram against the EVDD of the same states.
+add_executable(test_limdd_gen_diff)
+target_sources(test_limdd_gen_diff PRIVATE test_limdd_gen_diff.c)
+target_link_libraries(test_limdd_gen_diff PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_gen_diff PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_gen_diff)
+
+add_test(NAME test_limdd_gen_diff COMMAND test_limdd_gen_diff)
+
 # ── Q-Sylvan QMDD tests ──────────────────────────────────────────────────────
 
 foreach(_qmdd_test

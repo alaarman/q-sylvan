@@ -74,6 +74,11 @@ target_sources(qsylvan
     qsylvan_glimdd_group.c
     qsylvan_glimdd_label.c
     qsylvan_glimdd_module.c
+    # Milestone M3: the diagonal family with skipping.
+    qsylvan_glimdd_stab.c
+    qsylvan_glimdd_canon.c
+    qsylvan_glimdd_ops.c
+    qsylvan_glimdd_build.c
     qsylvan_bqd.c
     qsylvan_bqd_ops.c
     qsylvan_bqd_gates.c
@@ -143,6 +148,10 @@ target_sources(qsylvan
       qsylvan_glimdd_group.h
       qsylvan_glimdd_label.h
       qsylvan_glimdd_module.h
+      qsylvan_glimdd_stab.h
+      qsylvan_glimdd_canon.h
+      qsylvan_glimdd_ops.h
+      qsylvan_glimdd_build.h
       "${CMAKE_CURRENT_BINARY_DIR}/sylvan_config.h"
 )
 
