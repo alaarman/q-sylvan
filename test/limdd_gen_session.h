@@ -203,7 +203,8 @@ struct lgs_session {
     unsigned workers;           /* Lace's */
     size_t node_t, body_t, lim_t, stab_t;   /* buckets of the four tables */
     size_t wgt, wgt_max;        /* the weight table and what it may grow to (D86) */
-    size_t sylvan;              /* Sylvan's node table and operation cache */
+    size_t sylvan;              /* Sylvan's node table, and its operation cache unless cache is set */
+    size_t cache;               /* Sylvan's operation cache apart from its node table, a power of two; 0: as sylvan */
     int (*fn)(const lgs_session_t *);
     void *ctx;                  /* fn's */
     uint64_t seed;
@@ -231,7 +232,8 @@ lgs_session_of(uint32_t n, uint32_t k, uint32_t q, int backend, int (*fn)(const 
 TASK_1(int, lgs_sylvan_start_task, const lgs_session_t *, S)
 {
     handoff_take();
-    sylvan_set_sizes(S->sylvan, S->sylvan, S->sylvan, S->sylvan);
+    const size_t cache = S->cache != 0 ? S->cache : S->sylvan;
+    sylvan_set_sizes(S->sylvan, S->sylvan, cache, cache);
     sylvan_init_package();
     if (S->bdd) sylvan_init_bdd();
     qsylvan_init_simulator(S->wgt, S->wgt_max < S->wgt ? S->wgt : S->wgt_max, -1, S->backend, NORM_LOW);

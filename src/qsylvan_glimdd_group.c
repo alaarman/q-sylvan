@@ -332,12 +332,16 @@ glimdd_group(limdd_group_spec_t spec)
     g->ctl_at            = glimdd_lim_ctl_at;
     g->apply_basis       = glimdd_lim_apply_basis;
 
-    /* Milestone M3's rule and stores without X (qsylvan_glimdd_stab.h); with X the stub and NULLs until M4. */
+    /*
+     * Milestone M3's rule, stores and R4 without X (qsylvan_glimdd_stab.h, qsylvan_glimdd_canon.h); with X
+     * the stub and NULLs until M4.
+     */
     g->trivially_trivial = spec.x ? stub_trivially_trivial : glimdd_trivially_trivial_diag;
     g->stab_of_node      = spec.x ? NULL : glimdd_stab_of_node_diag;
     g->stab_extend       = spec.x ? NULL : glimdd_stab_extend_diag;
+    g->min_coset         = spec.x ? NULL : glimdd_min_coset_diag;
 
-    /* min_coset (M3, M4), gate_label, split_gate, cofactors (M5). */
+    /* gate_label, split_gate, cofactors (M5). */
     return g;
 }
 

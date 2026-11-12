@@ -22,9 +22,8 @@
  * what every step of milestone M3 shares: the refusal of the bit-flip family until M4, and the
  * per-worker counters of the steps.
  *
- * Milestone M3 lands this file in steps (design_m3.md 8): T0 the counters and the refusal, T3
- * the scalar normal form, T4 min_coset and the root edge, T5 MakeEdge. A function whose step
- * has not landed stops the run with a message that names the step (design 0.3).
+ * Milestone M3 landed this file in steps (design_m3.md 8): T0 the counters and the refusal, T3
+ * the scalar normal form, T4 min_coset and the root edge, T5 MakeEdge.
  *
  * COUNTERS (design 7.5). Each worker counts the steps it runs in a block of its own, which it
  * makes at its first increment (GLIMDD_COUNT), behind one thread-local pointer: the block comes
@@ -119,6 +118,62 @@ glimdd_block_t *glimdd_block_make(void);
  */
 void glimdd_stats_read(glimdd_stats_t *out);
 
+/* --- Hand-offs ThreadSanitizer cannot see (TSan builds only) ------------------------ */
+
+/*
+ * Two of M3's hand-offs between workers are ordered by fences, which ThreadSanitizer does not
+ * model: an entry of Sylvan's operation cache, from the worker that puts it to a worker whose get
+ * hits (the cache's own words race by design and are suppressed, D89 (b)), and a node's store,
+ * from the worker that writes its handle into the node's slot to a worker that reads it there
+ * (glimdd_node_stab's fences). The receiving worker then reads the label's bucket or the store's
+ * cells, with no order after their writes in TSan's view. So in TSan builds the giving side
+ * releases on a mark and the receiving side acquires on it, the mark chosen by a hash of the
+ * cache's id and the entry's key words, or of GLIMDD_MARK_NODE_STAB and the node. There are 65536
+ * marks, a byte each: two keys share one only when their hashes do, which adds an order TSan then
+ * assumes but takes none away, where one word for all would order every receiver after every giver
+ * and hide real races (6.1). Other builds compile nothing of it.
+ */
+#if defined(__SANITIZE_THREAD__)
+#define GLIMDD_MARKS_TSAN 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define GLIMDD_MARKS_TSAN 1
+#endif
+#endif
+
+/** The id that keys a node's store slot among the marks (no cache of Sylvan's has it). */
+#define GLIMDD_MARK_NODE_STAB UINT64_MAX
+
+#ifdef GLIMDD_MARKS_TSAN
+#include <sanitizer/tsan_interface.h>
+
+/** The number of marks, a power of two. */
+#define GLIMDD_TSAN_MARKS 65536
+
+/** TSan builds only: the marks' addresses, never written (defined in canon.c). */
+extern const char glimdd_tsan_marks[GLIMDD_TSAN_MARKS];
+
+/** The mark of a key: a cache's id (or GLIMDD_MARK_NODE_STAB) and four words, hashed. */
+static inline void *
+glimdd_tsan_mark(uint64_t id, uint64_t a, uint64_t b, uint64_t c, uint64_t d)
+{
+    uint64_t h = (id + UINT64_C(0x9E3779B97F4A7C15)) * UINT64_C(0xBF58476D1CE4E5B9);
+    h = (h ^ a) * UINT64_C(0x94D049BB133111EB);
+    h = (h ^ b) * UINT64_C(0xBF58476D1CE4E5B9);
+    h = (h ^ c) * UINT64_C(0x94D049BB133111EB);
+    h = (h ^ d) * UINT64_C(0xBF58476D1CE4E5B9);
+    return (void *)&glimdd_tsan_marks[(h >> 32) & (GLIMDD_TSAN_MARKS - 1)];
+}
+
+/** Before the giving side's put or store: a release on its key's mark. */
+#define GLIMDD_MARK_GIVE(id, a, b, c, d) __tsan_release(glimdd_tsan_mark((id), (a), (b), (c), (d)))
+/** After the receiving side's hit or read: an acquire on its key's mark. */
+#define GLIMDD_MARK_TAKE(id, a, b, c, d) __tsan_acquire(glimdd_tsan_mark((id), (a), (b), (c), (d)))
+#else
+#define GLIMDD_MARK_GIVE(id, a, b, c, d) ((void)0)
+#define GLIMDD_MARK_TAKE(id, a, b, c, d) ((void)0)
+#endif
+
 /* --- The bit-flip family (design 0.4) --------------------------------------------- */
 
 /**
@@ -186,8 +241,10 @@ LIMDD glimdd_edge_canonical(uint32_t level, LIMDD e);
 
 /**
  * The fully reduced edge read at var that denotes |0>|low> + |1>|high>, low and high read at
- * var + 1 with targets of this table and labels reduced or not (ME0 to ME9). A plain function:
- * no Lace call, so no collection inside it.
+ * var + 1 with targets of this table and labels reduced or not (ME0 to ME9; the note's def:fr,
+ * thm:canon): one edge per state. Refuses a session with X (glimdd_refuse_x). Under L2 the edge
+ * carries the norm of the node's state, as limdd_makeedge's does. A plain function: no Lace call,
+ * so no collection inside it, and it calls neither limdd_canon_count nor any lazy mode.
  */
 LIMDD glimdd_makeedge(uint32_t var, LIMDD low, LIMDD high);
 

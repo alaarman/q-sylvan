@@ -19,19 +19,21 @@
  * bits of a node and its store (qsylvan_glimdd_stab.h), against the oracles of limdd_gen_oracle.h,
  * dense vectors and the fixtures of benchmark/glimdd/gen_m3_fixtures.py (limdd_gen_m3_fixtures.h).
  *
- * The parts are design_m3.md 7.1's SB1 to SB8, of steps T1 (SB4, SB8's trivially_trivial) and T2 (the
- * stores), on nodes built by hand from the fixtures' node lists, and CA13's rows on the refusals of ST1
- * and ST3 (T2). The corpus joins SB1 and SB5 at step T5, SB6's other rows come at T4, T5 and T7, and
- * SB8's min_coset at T4 (design 8). Each cell of the fixtures (lgm3_cell) runs in a session of its own,
- * on exact weights where q divides 8 and on floats at q = 3, its nodes (lgm3_node) made in list order
- * with limdd_makenode_flags and the flag word of glimdd_tflags, each with the state its record denotes,
- * computed apart on dense vectors (the high label applied by the oracle).
+ * The parts are design_m3.md 7.1's SB1 to SB8, of steps T1 (SB4, SB8's trivially_trivial), T2 (the
+ * stores), T4 (SB6's R4 row, SB8's min_coset) and T5 (SB1 and SB5 on the corpus, SB6's Boolean and
+ * lower-digit rows), on nodes built by hand from the fixtures' node lists and on the corpus of design 7.3
+ * built by BD1, and CA13's rows on the refusals of ST1 and ST3 (T2). SB6's tower row comes at step T7
+ * (design 8). Each cell of the fixtures (lgm3_cell) runs in a session
+ * of its own, on exact weights where q divides 8 and on floats at q = 3, its nodes (lgm3_node) made in
+ * list order with limdd_makenode_flags and the flag word of glimdd_tflags, each with the state its
+ * record denotes, computed apart on dense vectors (the high label applied by the oracle).
  *   sb1  glimdd_node_stab on every node, KT_0 nodes too (where a Debug build computes the store to check
  *        the bit), the handle kept in node_stab but where KT_0 answers; the store's rows the record's,
  *        byte for byte; and against the node's state: a Howell form by the definition, each row fixing
  *        the state and an element of its stabiliser by brute force (lgo_stab), with its phase,
  *        |L| = |Stab(v)|, and the Howell form of the brute-force elements, interned, the same handle.
- *        exa:prop14-fails (a), (d) and (d') literal.
+ *        exa:prop14-fails (a), (d) and (d') literal. And the corpus (step T5): every node its states reach,
+ *        built by BD1 on the cells of sb_corpus_cells, against the same oracle on the node's state.
  *   sb2  each node lifted by one and two levels, glimdd_stab_at against the oracle on |+>^r (x) v as in
  *        sb1 and against stab_extend; at k = 0 the lift a new root cell over the node's list; the
  *        lgm3_lift records byte for byte; exa:cz literal, and rem:liftsize: |000> at k = 1 adds 3 rows a
@@ -52,20 +54,29 @@
  *        against the oracle, dual handles with C empty among them, and no relevel in the arm (design
  *        2.3). Literal: |00> at k = 0 and the state of weight at most 1 on four qubits at k = 1, stored as
  *        duals, read one level up in both arms: a store written with the flag on, a relevel with it off,
- *        the same rows.
+ *        the same rows. The corpus (step T5): on every node it reaches, E by the recursion from the
+ *        children's, lifted over what an edge skips, = glimdd_hdual of the store = E from the support; with
+ *        dual storage on the same, and every node's rows and every state's digest those of the arm off.
  *   sb6  the counters of design 7.5 that the stores write: a lift at k = 0 with dual storage off relevels,
  *        writes no store and makes one root cell per level and no other cell (and in Debug one stab
  *        lookup and one stab read per level, 7.5's window), one at k = 1 with C empty also relevels; a
  *        chain of dead edges runs ST4 at each node and no ST5; ST5 that finds a trivial store writes and
- *        counts no store (D113); ST5a, two children with one store, is their lift, with no kernel.
+ *        counts no store (D113); ST5a, two children with one store, is their lift, with no kernel. And R4's
+ *        row (T4): a label without a top digit, over children with stores, counts r4_fast and no r4_reduce,
+ *        and in Debug reads and looks up no stab cell in its window; one with a top digit runs MC3 once.
+ *        The Boolean row (T5): Boolean states built by BD1 compute no store, by table counts and counters;
+ *        the lower-digit row (T5): MakeEdge with b' = Z_1 at k = 1 over a target with a store counts
+ *        me5_nostore once and reads no store for R4.
  *   sb7  lem:edgestab: every node read at its level and at each level above, as many as the fixtures'
  *        records give; each row of the store fixes A lift_S t for random labels A.
  *   sb8  the entries of limdd_group on every node of every cell and on the lifts of sb4 made by hand:
  *        trivially_trivial is the direct call's answer, flag bit 0 and bit 63 of the node's low word
  *        (limdd_node_stab_is_trivial); without X, stab_of_node with s0 and s1 as ST1 reads them is
- *        glimdd_node_stab, and stab_extend to the node's level and each level above is glimdd_stab_at.
- *        In a session with X, M2's stub: false on every node, bit 63 never set, and stab_of_node,
- *        stab_extend and min_coset NULL.
+ *        glimdd_node_stab, and stab_extend to the node's level and each level above is glimdd_stab_at;
+ *        min_coset NODE on a random label the direct call's L* and undo, EDGE on a random label with the
+ *        node's store, 1 included, glimdd_edge_canonical's label, and one label under NODE and then EDGE
+ *        with stores 1, each mode its own cache entry (T4). In a session with X, M2's stub: false on
+ *        every node, bit 63 never set, and stab_of_node, stab_extend and min_coset NULL.
  *   ca13 forked children: glimdd_node_stab and glimdd_stab_at in a session with X exit 1 with the message
  *        of the bit-flip family, on the leaf too; without X the same calls come back.
  * The note's labels this test covers, by the table of design 7.2: lem:phases, exa:prop14-fails (SB1);
@@ -88,6 +99,7 @@
 
 #include <sylvan.h>
 
+#include "qsylvan_glimdd_build.h"
 #include "qsylvan_glimdd_canon.h"
 #include "qsylvan_glimdd_elem.h"
 #include "qsylvan_glimdd_howell.h"
@@ -625,6 +637,179 @@ sb_cells(int (*fn)(const lgs_session_t *), sb_run_t *R, bool dual, const char *p
     return 0;
 }
 
+/* --- The corpus (design 7.3; step T5) ------------------------------------------------------------- */
+
+/*
+ * The states of limdd_gen_oracle_m3.h's corpus, built by BD1, on the cells of sb_corpus_cells: SB1 and SB5 read the
+ * stores of every node they reach (design 7.1, the corpus at T5). A session on exact weights takes the corpus's
+ * exact states, one on floats (q = 3) every state.
+ */
+typedef struct {
+    uint32_t n, k, q;
+} sb_ccell_t;
+
+static const sb_ccell_t sb_corpus_cells[] = {
+    { 2, 0, 2 }, { 2, 1, 2 }, { 2, 1, 8 }, { 3, 0, 1 }, { 3, 0, 2 }, { 3, 1, 2 }, { 3, 2, 2 }, { 3, 0, 4 }, { 3, 1, 4 },
+    { 3, 0, 8 }, { 3, 1, 8 }, { 3, 0, 3 }, { 3, 1, 3 }, { 3, 2, 3 }, { 4, 0, 2 }, { 4, 1, 2 }, { 4, 0, 4 },
+};
+
+#define SB_NCCELL (sizeof(sb_corpus_cells) / sizeof(sb_corpus_cells[0]))
+
+/* A value of the corpus as a weight of the session's table: exact on qisq2, else its double, 0 within 1e-12. */
+static EVBDD_WGT
+sb_q8_weight(bool exact, lgq8_t x, lgo_cx z)
+{
+    if (sylvan_get_edge_weight_type() == WGT_QISQ2) {
+        if (!exact) {
+            fprintf(stderr, "sb_q8_weight: a value outside Q(zeta_8) asked for on exact weights\n");
+            exit(1);
+        }
+        long num[4];
+        unsigned long den[4];
+        lgq8_qisq2(x, num, den);
+        return qisq2_lookup(num[0], den[0], num[1], den[1], num[2], den[2], num[3], den[3]);
+    }
+    if (hypot(z.re, z.im) < 1e-12) return EVBDD_ZERO;
+    return complex_lookup(z.re, z.im);
+}
+
+/* BD1's callback on a state of the corpus: the weight looked up at the leaf; bit j of y is qubit j, which lgs_rev turns round. */
+typedef struct {
+    const lgc_state_t *s;
+    uint32_t n;
+} sb_corpus_ctx_t;
+
+static EVBDD_WGT
+sb_corpus_fn(uint64_t y, void *ctx)
+{
+    const sb_corpus_ctx_t *c = (const sb_corpus_ctx_t *)ctx;
+    const uint64_t yo = lgs_rev(y, c->n);
+    return sb_q8_weight(c->s->exact, c->s->a[yo], c->s->z[yo]);
+}
+
+/* The state's edge by BD1, which must denote its vector. */
+static int
+sb_corpus_edge(const lgs_session_t *S, const lgc_state_t *s, LIMDD *e)
+{
+    sb_corpus_ctx_t c = { s, S->n };
+    *e = glimdd_from_amps(sb_corpus_fn, &c);
+    const uint32_t N = UINT32_C(1) << S->n;
+    for (uint64_t y = 0; y < N; y++) {
+        const lgo_cx a = lgs_amp(*e, S->n, y);
+        if (!lgo_ceq(a, s->z[y], 1e-9 * fmax(1.0, lgo_vnorm(s->z, N)))) {
+            fprintf(stderr, "sb: (%u,%u,%u) corpus state (%s): amplitude %" PRIu64 " of the edge is %.12g%+.12gi, the state's %.12g%+.12gi\n", S->n,
+                    S->k, S->q, s->family, y, a.re, a.im, s->z[y].re, s->z[y].im);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The distinct nodes an edge reaches, children first, appended to a list the session keeps. */
+typedef struct {
+    LIMDD_TARG *t;
+    size_t n, cap;
+} sb_nodes_t;
+
+static bool
+sb_nodes_has(const sb_nodes_t *L, LIMDD_TARG t)
+{
+    for (size_t i = 0; i < L->n; i++)
+        if (L->t[i] == t) return true;
+    return false;
+}
+
+static int
+sb_nodes_walk(sb_nodes_t *L, LIMDD e)
+{
+    if (limdd_edge_is_zero(e)) return 0;
+    const LIMDD_TARG t = limdd_target(e);
+    if (t == LIMDD_TERMINAL || sb_nodes_has(L, t)) return 0;
+    if (sb_nodes_walk(L, limdd_node_low(t)) || sb_nodes_walk(L, limdd_node_high(t))) return 1;
+    if (L->n == L->cap) {
+        L->cap = L->cap == 0 ? 64 : 2 * L->cap;
+        L->t = (LIMDD_TARG *)realloc(L->t, L->cap * sizeof(LIMDD_TARG));
+        test_assert(L->t != NULL);
+    }
+    L->t[L->n++] = t;
+    return 0;
+}
+
+/* The state of the node t at var on its n - var qubits, read through (I, t) with the qubits above var 0. */
+static void
+sb_node_vec(const lgs_session_t *S, LIMDD_TARG t, lgo_cx *v)
+{
+    const uint32_t m = S->n - limdd_node_var(t);
+    const LIMDD e = limdd_bundle(LIMDD_LIM_IDENTITY, t);
+    for (uint64_t y = 0; y < (UINT64_C(1) << m); y++) v[y] = lgs_amp(e, S->n, y);
+}
+
+/* Every node the corpus of the session's cell reaches, built by BD1, children first; the states' edges too. */
+static int
+sb_corpus_nodes(const lgs_session_t *S, sb_nodes_t *L, LIMDD *roots, size_t *nroots)
+{
+    lgc_state_t *C = (lgc_state_t *)calloc(LGC_MAX_STATES, sizeof(lgc_state_t));
+    test_assert(C != NULL);
+    const size_t nc = lgc_corpus(S->n, S->seed, C);
+    *nroots = 0;
+    for (size_t i = 0; i < nc; i++) {
+        if (S->backend == QISQ2_MAP && !C[i].exact) continue;
+        LIMDD e;
+        if (sb_corpus_edge(S, &C[i], &e) || sb_nodes_walk(L, e)) return 1;
+        roots[(*nroots)++] = e;
+    }
+    free(C);
+    return 0;
+}
+
+/* SB1 on the corpus: every node it reaches, glimdd_node_stab on each, and the oracle of sb_oracle on the node's state. */
+static int
+sb1_corpus_cell(const lgs_session_t *S)
+{
+    sb_run_t *R = (sb_run_t *)S->ctx;
+    sb_nodes_t L;
+    memset(&L, 0, sizeof(L));
+    LIMDD roots[LGC_MAX_STATES];
+    size_t nroots;
+    if (sb_corpus_nodes(S, &L, roots, &nroots)) return 1;
+    R->records += nroots;
+    for (size_t i = 0; i < L.n; i++) {
+        const LIMDD_TARG t = L.t[i];
+        const uint32_t var = limdd_node_var(t);
+        const bool kt0 = glimdd_tbit(t, 0);
+        const uint64_t h = glimdd_node_stab(t);
+        test_assert(!kt0 || h == GLIMDD_STAB_TRIVIAL);
+        test_assert(limdd_node_stab_raw(t) == (kt0 ? 0 : h));
+        lgo_cx v[LGO_MAX_DIM];
+        sb_node_vec(S, t, v);
+        if (sb_oracle(S, var, h, v, "sb1: corpus node", (uint32_t)i, R)) return 1;
+        R->nodes++;
+        if (kt0) R->kt0++;
+        else if (h == GLIMDD_STAB_TRIVIAL) R->computed_trivial++;
+    }
+    free(L.t);
+    return 0;
+}
+
+/* The cells of the corpus, each in a session of its own, fn on it; with dual storage on in the arm that asks. */
+static int
+sb_corpus_cells_run(int (*fn)(const lgs_session_t *), sb_run_t *R, bool dual, const char *part)
+{
+    for (uint32_t c = 0; c < SB_NCCELL; c++) {
+        const sb_ccell_t *cc = &sb_corpus_cells[c];
+        lgs_session_t S = lgs_session_of(cc->n, cc->k, cc->q, 8 % cc->q == 0 ? QISQ2_MAP : COMP_HASHMAP, fn);
+        S.ctx = R;
+        S.dual = dual;
+        S.seed = UINT64_C(20261111500) + c;
+        R->ci = c;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "%s: the corpus at (n, k, q) = (%u, %u, %u)%s\n", part, cc->n, cc->k, cc->q, dual ? ", dual storage on" : "");
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /* --- sb1 ------------------------------------------------------------------------------------------ */
 
 /*
@@ -723,6 +908,14 @@ sb1(void)
     if (lgs_session_run(&S)) return 1;
     printf("sb1: exa:prop14-fails (a): the store of |1> in G(0,2) is -Z, [1, 1], not the trivial group of scalar 1;"
            " (d), (d'): that of |01> + |10> + |11> in G(1,2) is -Z_a Z_b CZ_ab, [1, 1, 1, 1]\n");
+    sb_run_t C;
+    memset(&C, 0, sizeof(C));
+    if (sb_corpus_cells_run(sb1_corpus_cell, &C, false, "sb1")) return 1;
+    test_assert(C.nodes > 0 && C.oracle == C.nodes);
+    printf("sb1: the corpus (design 7.3) by BD1 on %u cells, %" PRIu64 " states: %" PRIu64 " nodes, glimdd_node_stab on each (%" PRIu64
+           " answered by KT_0, %" PRIu64 " computed trivial), each store against the oracle on the node's state as above (%" PRIu64
+           " elements by brute force)\n",
+           (unsigned)SB_NCCELL, C.records, C.nodes, C.kt0, C.computed_trivial, C.elements);
     return 0;
 }
 
@@ -1083,6 +1276,8 @@ sb4(void)
 
 /* --- sb5 ------------------------------------------------------------------------------------------ */
 
+static int sb5_corpus(void);
+
 /* Copies the rows of a form in the innermost open frame to out, at a level. */
 static void
 sb_rows_of(const glimdd_mat_t *H, uint32_t level, sb_rows_t *out)
@@ -1426,6 +1621,130 @@ sb5(void)
     printf("sb5: literal lifts of a dual handle with C empty, |00> at k = 0 and the state of weight at most 1 on four qubits at"
            " k = 1: one store written and no relevel with dual storage on, a relevel with it off, the same rows in both arms and"
            " the oracle's\n");
+    return sb5_corpus();
+}
+
+/*
+ * SB5 on the corpus (step T5). Each cell twice, with dual storage off and on: for every node the corpus reaches, E by
+ * the recursion of ST6 from its children's E, memoised by node within the session, a child's E lifted over the
+ * levels its edge skips, against glimdd_hdual of the store's rows and against E from the support of the node's
+ * state; and across the arms, by the walk's order, which follows the structure, the states' digests and every node's
+ * rows through load_primal equal.
+ */
+#define SB5C_MAX_NODES 1024
+
+typedef struct {
+    uint64_t root[SB_NCCELL][LGC_MAX_STATES];
+    uint64_t rows[SB_NCCELL][SB5C_MAX_NODES];
+    uint32_t nroots[SB_NCCELL], nnodes[SB_NCCELL];
+} sb5c_t;
+
+static sb5c_t *sb5c;
+
+static uint64_t
+sb5c_rows_hash(const sb_rows_t *L)
+{
+    uint64_t h = lgs_hash(L->level, L->nrows);
+    for (uint32_t i = 0; i < L->nrows; i++)
+        for (uint32_t c = 0; c < L->ncols; c++) h = lgs_hash(h, L->e[i][c]);
+    return h;
+}
+
+static int
+sb5_corpus_cell(const lgs_session_t *S)
+{
+    sb_run_t *R = (sb_run_t *)S->ctx;
+    const uint32_t ci = R->ci;
+    sb_nodes_t L;
+    memset(&L, 0, sizeof(L));
+    LIMDD roots[LGC_MAX_STATES];
+    size_t nroots;
+    if (sb_corpus_nodes(S, &L, roots, &nroots)) return 1;
+    test_assert(L.n <= SB5C_MAX_NODES);
+    sb_rows_t *E = (sb_rows_t *)calloc(L.n + 1, sizeof(sb_rows_t));
+    test_assert(E != NULL);
+    sb_rows_t *leaf = &E[L.n];
+    if (sb_e_leaf(S->n, leaf)) return 1;
+    for (size_t i = 0; i < L.n; i++) {
+        const LIMDD_TARG t = L.t[i];
+        const uint32_t var = limdd_node_var(t);
+        sb_rows_t ec[2];
+        bool live[2];
+        for (int side = 0; side < 2; side++) {
+            const LIMDD c = side == 0 ? limdd_node_low(t) : limdd_node_high(t);
+            live[side] = !limdd_edge_is_zero(c);
+            if (!live[side]) continue;
+            const LIMDD_TARG u = limdd_target(c);
+            size_t j = 0;
+            while (u != LIMDD_TERMINAL && L.t[j] != u) j++;
+            ec[side] = u == LIMDD_TERMINAL ? *leaf : E[j];
+            for (uint32_t l = ec[side].level; l-- > var + 1;) {
+                sb_rows_t up;
+                if (sb_e_node(l, &ec[side], &ec[side], &up)) return 1;
+                ec[side] = up;
+            }
+        }
+        if (sb_e_node(var, live[0] ? &ec[0] : NULL, live[1] ? &ec[1] : NULL, &E[i])) return 1;
+        const uint64_t h = glimdd_node_stab(t);
+        sb_rows_t Lr, D, Es;
+        lgo_cx v[LGO_MAX_DIM];
+        sb_node_vec(S, t, v);
+        if (sb_load(h, var, &Lr) || sb_dual(&Lr, &D) || sb_e_support(S, var, v, &Es)) return 1;
+        if (!sb_rows_eq(&D, &E[i]) || !sb_rows_eq(&Es, &E[i])) {
+            fprintf(stderr, "sb5: (%u,%u,%u) corpus node %zu at var %u%s: E by the recursion, by glimdd_hdual of the store and by the support differ\n",
+                    S->n, S->k, S->q, i, var, S->dual ? ", dual storage on" : "");
+            sb_rows_print("the recursion's", &E[i]);
+            sb_rows_print("hdual of the store", &D);
+            sb_rows_print("the support's", &Es);
+            return 1;
+        }
+        R->e_nodes++;
+        if (S->dual && h != GLIMDD_STAB_TRIVIAL && glimdd_stab_is_dual(h)) R->dual_handles++;
+        const uint64_t rh = sb5c_rows_hash(&Lr);
+        if (!S->dual) {
+            sb5c->rows[ci][i] = rh;
+        } else if (i >= sb5c->nnodes[ci] || sb5c->rows[ci][i] != rh) {
+            fprintf(stderr, "sb5: (%u,%u,%u) corpus node %zu: its rows with dual storage on are not those with it off\n", S->n, S->k, S->q, i);
+            return 1;
+        }
+    }
+    for (size_t r = 0; r < nroots; r++) {
+        const uint64_t dg = lgs_digest(roots[r]);
+        if (!S->dual) sb5c->root[ci][r] = dg;
+        else if (r >= sb5c->nroots[ci] || sb5c->root[ci][r] != dg) {
+            fprintf(stderr, "sb5: (%u,%u,%u) corpus state %zu: its digest with dual storage on is not the one with it off\n", S->n, S->k, S->q, r);
+            return 1;
+        }
+        R->digests++;
+    }
+    if (!S->dual) {
+        sb5c->nnodes[ci] = (uint32_t)L.n;
+        sb5c->nroots[ci] = (uint32_t)nroots;
+    } else {
+        test_assert(sb5c->nnodes[ci] == L.n && sb5c->nroots[ci] == nroots);
+    }
+    free(E);
+    free(L.t);
+    return 0;
+}
+
+static int
+sb5_corpus(void)
+{
+    sb5c = (sb5c_t *)calloc(1, sizeof(sb5c_t));
+    test_assert(sb5c != NULL);
+    sb_run_t R, D;
+    memset(&R, 0, sizeof(R));
+    memset(&D, 0, sizeof(D));
+    if (sb_corpus_cells_run(sb5_corpus_cell, &R, false, "sb5")) return 1;
+    if (sb_corpus_cells_run(sb5_corpus_cell, &D, true, "sb5")) return 1;
+    test_assert(R.e_nodes > 0 && D.e_nodes == R.e_nodes && D.digests == R.digests && R.dual_handles == 0 && D.dual_handles > 0);
+    printf("sb5: the corpus by BD1 on %u cells: %" PRIu64 " nodes, E by the recursion of prop:support (ST6) = glimdd_hdual of the store's rows ="
+           " E from the support of the node's state; with dual storage on the same, %" PRIu64 " handles kept as duals, and every node's rows"
+           " and the %" PRIu64 " states' digests those of the arm with it off\n",
+           (unsigned)SB_NCCELL, R.e_nodes, D.dual_handles, D.digests);
+    free(sb5c);
+    sb5c = NULL;
     return 0;
 }
 
@@ -1651,10 +1970,180 @@ sb6_pair_session(const lgs_session_t *S)
     return 0;
 }
 
+/* The counters of design 7.5 that R4 writes (step T4), after minus before. */
+typedef struct {
+    uint64_t miss, fast, reduce;
+} sb6_r4_steps_t;
+
+static int
+sb6_r4_expect(const glimdd_stats_t *a, const glimdd_stats_t *b, uint64_t miss, uint64_t fast, uint64_t reduce, const char *when)
+{
+    const sb6_r4_steps_t d = { b->r4_miss - a->r4_miss, b->r4_fast - a->r4_fast, b->r4_reduce - a->r4_reduce };
+    if (d.miss != miss || d.fast != fast || d.reduce != reduce) {
+        fprintf(stderr, "sb6: %s: r4_miss %" PRIu64 ", r4_fast %" PRIu64 ", r4_reduce %" PRIu64 "; wanted %" PRIu64 ", %" PRIu64 ", %" PRIu64 "\n",
+                when, d.miss, d.fast, d.reduce, miss, fast, reduce);
+        return 1;
+    }
+    return 0;
+}
+
+/* The label w D(d) with the one digit d on the set {a0}, or {a0, a1} for r = 2. */
+static LIMDD_LIM
+sb6_digit_label(uint32_t r, uint32_t a0, uint32_t a1, glimdd_dig_t d, EVBDD_WGT w)
+{
+    glimdd_set_t a;
+    memset(&a, 0, sizeof(a));
+    a.r = (uint8_t)r;
+    a.a[0] = (uint8_t)a0;
+    a.a[1] = (uint8_t)a1;
+    const uint64_t key = glimdd_set_skey(&a);
+    glimdd_xmask_t x;
+    memset(&x, 0, sizeof(x));
+    return glimdd_lim_make(&x, 1, &key, &d, w);
+}
+
+/* What the R4 row counted, for its line. */
+static uint64_t sb6_r4_fast_calls, sb6_r4_reduce_calls;
+
+/*
+ * SB6's R4 row (design 7.5; step T4): a high label without a top digit reads no store in R4 (MC2), whatever the
+ * children's stores are. The children, |001> and |101> on qubits 1 to 3 of 4, are chains of dead nodes made by
+ * hand, with stores of their own, which are made first, on nodes without KT_0 (D113). Then at k = 0 the scalar
+ * 2i, and at k = 1 R_4^2 on qubit 2, a lower digit alone: one miss of the cache that counts r4_fast and no
+ * r4_reduce, and in Debug, on this worker, no stab lookup and no stab read in the window of the call. The label
+ * with a top digit over the same stores runs MC3 once, which reads both stores and looks nothing up. (No second
+ * call is read for a hit: the operation cache is lossy, its slots follow the handles, and so the worker count.)
+ */
+static int
+sb6_r4_session(const lgs_session_t *S)
+{
+    test_assert(S->n == 4 && S->q == 4 && S->k <= 1 && !S->dual);
+    const LIMDD_TARG t0 = sb6_chain(1, 4, UINT64_C(0x4), UINT32_MAX), t1 = sb6_chain(1, 4, UINT64_C(0x5), UINT32_MAX);
+    const uint64_t s0 = glimdd_stab_at(1, t0), s1 = glimdd_stab_at(1, t1);
+    test_assert(s0 != GLIMDD_STAB_TRIVIAL && s1 != GLIMDD_STAB_TRIVIAL && s0 != s1);
+    const EVBDD_WGT two_i = qisq2_lookup(0, 1, 0, 1, 2, 1, 0, 1);
+    const LIMDD_LIM low = S->k == 0 ? glimdd_lim_scalar(two_i) : sb6_digit_label(1, 2, 0, 2, EVBDD_ONE);
+    const LIMDD_LIM top = S->k == 0 ? sb6_digit_label(1, 1, 0, 1, two_i) : sb6_digit_label(2, 1, 2, 1, EVBDD_ONE);
+    glimdd_stats_t s[3];
+    LIMDD_LIM U;
+    glimdd_stats_read(&s[0]);
+#ifndef NDEBUG
+    glimdd_stab_count_reset();
+#endif
+    (void)glimdd_min_coset_diag(0, low, s0, s1, LIMDD_COSET_NODE, &U);
+#ifndef NDEBUG
+    uint64_t lookups = glimdd_stab_count_lookups(), reads = glimdd_stab_count_reads();
+    if (lookups != 0 || reads != 0) {
+        fprintf(stderr, "sb6: R4 on a label without a top digit, k = %u: %" PRIu64 " stab lookups and %" PRIu64 " stab reads, not 0 and 0\n",
+                S->k, lookups, reads);
+        return 1;
+    }
+#endif
+    glimdd_stats_read(&s[1]);
+    if (sb6_r4_expect(&s[0], &s[1], 1, 1, 0, S->k == 0 ? "R4 on the scalar 2i, k = 0" : "R4 on a lower digit alone, k = 1")) return 1;
+#ifndef NDEBUG
+    glimdd_stab_count_reset();
+#endif
+    (void)glimdd_min_coset_diag(0, top, s0, s1, LIMDD_COSET_NODE, &U);
+#ifndef NDEBUG
+    lookups = glimdd_stab_count_lookups();
+    reads = glimdd_stab_count_reads();
+    if (lookups != 0 || reads < 2) {
+        fprintf(stderr, "sb6: R4 on a label with a top digit, k = %u: %" PRIu64 " stab lookups and %" PRIu64 " stab reads, not 0 and two"
+                        " roots at least\n", S->k, lookups, reads);
+        return 1;
+    }
+#endif
+    glimdd_stats_read(&s[2]);
+    if (sb6_r4_expect(&s[1], &s[2], 1, 0, 1, "R4 on a label with a top digit")) return 1;
+    sb6_r4_fast_calls++;
+    sb6_r4_reduce_calls++;
+    return 0;
+}
+
+/*
+ * SB6's Boolean row (step T5, design 7.5): a Boolean state computes no store (cor:bool: every label is I, so ME5a and
+ * SN0 read none). Random Boolean functions on 8 qubits, dense and sparse, built by BD1 in a session of their own: in
+ * the window of the builds no stab cell is made (no root cell, no list cell), stab_store, stab_lift, stab_relevel,
+ * stab_pair and stab_dead stay 0, and the early outs ran (me5_nostore and snf_nodigit move). No call of
+ * glimdd_node_stab is in the window, on any node (D113).
+ */
+static EVBDD_WGT
+sb6_bool_fn(uint64_t y, void *ctx)
+{
+    const uint64_t *seed = (const uint64_t *)ctx;
+    uint64_t r = seed[0] ^ (y * UINT64_C(0x9E3779B97F4A7C15));
+    const uint64_t a = lgc_rng(&r);
+    return a % seed[1] == 0 ? EVBDD_ONE : EVBDD_ZERO;
+}
+
+static uint64_t sb6_bool_states;
+
+static int
+sb6_bool_session(const lgs_session_t *S)
+{
+    glimdd_stats_t s0, s1;
+    size_t b0, l0, c0, b1, l1, c1;
+    glimdd_stats_read(&s0);
+    glimdd_table_counts(&b0, &l0, &c0);
+    for (uint64_t i = 0; i < 24; i++) {
+        const uint64_t seed[2] = { UINT64_C(0xb001) * 1000 + i, 1 + i % 4 };
+        (void)glimdd_from_amps(sb6_bool_fn, (void *)seed);
+        sb6_bool_states++;
+    }
+    glimdd_stats_read(&s1);
+    glimdd_table_counts(&b1, &l1, &c1);
+    const sb6_steps_t d = sb6_steps(&s0, &s1);
+    if (sb6_expect(&d, 0, 0, 0, 0, 0, "Boolean states built by BD1")) return 1;
+    if (c1 != c0) {
+        fprintf(stderr, "sb6: Boolean states at (n, k, q) = (%u, %u, %u) made %zu stab cells, not 0\n", S->n, S->k, S->q, c1 - c0);
+        return 1;
+    }
+    test_assert(s1.me5_nostore > s0.me5_nostore && s1.snf_nodigit > s0.snf_nodigit && s1.makeedge > s0.makeedge);
+    return 0;
+}
+
+/*
+ * SB6's lower-digit row (step T5, design 7.5): a label with lower digits only computes no store for ME5. At k = 1,
+ * q = 4, the target t is |000> on qubits 1 to 3, a chain of dead nodes made by hand, whose store, which is not
+ * trivial and has no KT_0, is made first (D113), and so is its lift to level 0, which the root edge's skip normal
+ * form reads (SN1). Then one MakeEdge at var 0 with the edges (I, t) and (Z_1, t), so b' = Z_1, a digit on a set of
+ * one qubit, below k + 1 = 2: me5_nostore + 1, R4's fast path (MC2) and no reduction, a skip (L* = I with the
+ * lower digit zeroed), and no stab cell made. A store read for b' would be found, not made: the counter is what
+ * tells (me5a_any_digit).
+ */
+static int
+sb6_lower_session(const lgs_session_t *S)
+{
+    test_assert(S->n == 4 && S->k == 1 && S->q == 4 && !S->dual);
+    const LIMDD_TARG t = sb6_chain(1, 4, 0, UINT32_MAX);
+    test_assert(!glimdd_tbit(t, 0));
+    const uint64_t h = glimdd_stab_at(1, t);
+    test_assert(h != GLIMDD_STAB_TRIVIAL && glimdd_stab_at(0, t) != GLIMDD_STAB_TRIVIAL);
+    const LIMDD lo = limdd_bundle(LIMDD_LIM_IDENTITY, t), hi = limdd_bundle(sb6_digit_label(1, 1, 0, 2, EVBDD_ONE), t);
+    glimdd_stats_t s0, s1;
+    size_t b0, l0, c0, b1, l1, c1;
+    glimdd_stats_read(&s0);
+    glimdd_table_counts(&b0, &l0, &c0);
+    const LIMDD e = glimdd_makeedge(0, lo, hi);
+    glimdd_stats_read(&s1);
+    glimdd_table_counts(&b1, &l1, &c1);
+    if (s1.makeedge - s0.makeedge != 1 || s1.me5_nostore - s0.me5_nostore != 1 || s1.skip - s0.skip != 1 || s1.r4_reduce != s0.r4_reduce ||
+        c1 != c0) {
+        fprintf(stderr, "sb6: MakeEdge on b' = Z_1 at k = 1: makeedge %" PRIu64 ", me5_nostore %" PRIu64 ", skip %" PRIu64 ", r4_reduce %" PRIu64
+                        ", stab cells %zu; wanted 1, 1, 1, 0, 0\n",
+                s1.makeedge - s0.makeedge, s1.me5_nostore - s0.me5_nostore, s1.skip - s0.skip, s1.r4_reduce - s0.r4_reduce, c1 - c0);
+        return 1;
+    }
+    test_assert(limdd_target(e) == t);
+    return 0;
+}
+
 static int
 sb6(void)
 {
     sb6_lifted_levels = sb6_dead_nodes = 0;
+    sb6_r4_fast_calls = sb6_r4_reduce_calls = 0;
     lgs_session_t S = lgs_session_of(8, 0, 2, QISQ2_MAP, sb6_k0_session);
     if (lgs_session_run(&S)) return 1;
     S = lgs_session_of(3, 1, 2, QISQ2_MAP, sb6_k1_session);
@@ -1663,17 +2152,37 @@ sb6(void)
     if (lgs_session_run(&S)) return 1;
     S = lgs_session_of(3, 0, 2, QISQ2_MAP, sb6_pair_session);
     if (lgs_session_run(&S)) return 1;
+    for (uint32_t k = 0; k <= 1; k++) {
+        S = lgs_session_of(4, k, 4, QISQ2_MAP, sb6_r4_session);
+        if (lgs_session_run(&S)) return 1;
+    }
+    sb6_bool_states = 0;
+    static const uint32_t bool_kq[3][2] = { { 1, 2 }, { 0, 4 }, { 2, 8 } };
+    for (int i = 0; i < 3; i++) {
+        S = lgs_session_of(8, bool_kq[i][0], bool_kq[i][1], QISQ2_MAP, sb6_bool_session);
+        if (lgs_session_run(&S)) return 1;
+    }
+    S = lgs_session_of(4, 1, 4, QISQ2_MAP, sb6_lower_session);
+    if (lgs_session_run(&S)) return 1;
 #ifndef NDEBUG
     const char *const window = "; in Debug, M2's counters of this worker: one stab lookup and one stab read per level at k = 0,"
                                " one lookup and nL + 2 reads at k = 1";
+    const char *const r4window = "; in Debug no stab lookup and no stab read there, and the stores read by MC3";
 #else
-    const char *const window = "";
+    const char *const window = "", *const r4window = "";
 #endif
     printf("sb6: ST5 on |0>|0>|+> + |1>|+>|0>, whose store is trivial while KT_0 is clear: one kernel, the two stores of its"
            " children counted and not its own; ST5a on two equal children: their store's lift, no kernel and no store\n");
     printf("sb6: lifts of %" PRIu64 " levels with dual storage off, each a relevel: no store written, one root cell per level and"
            " no other cell%s; %" PRIu64 " dead nodes in two chains: ST4 each, and stab_pair 0\n",
            sb6_lifted_levels, window, sb6_dead_nodes);
+    printf("sb6: R4 on %" PRIu64 " labels without a top digit, over two children with stores, at k = 0 and 1: r4_fast and no"
+           " r4_reduce%s; on %" PRIu64 " with one, MC3 once\n",
+           sb6_r4_fast_calls, r4window, sb6_r4_reduce_calls);
+    printf("sb6: %" PRIu64 " Boolean states on 8 qubits by BD1 at (k, q) = (1, 2), (0, 4), (2, 8): no stab cell made, no store computed, the"
+           " early outs of ME5a and SN0 taken; MakeEdge on b' = Z_1 at k = 1 over a target with a store: me5_nostore + 1, a skip, no"
+           " reduction and no stab cell\n",
+           sb6_bool_states);
     return 0;
 }
 
@@ -1762,7 +2271,7 @@ sb7(void)
 /* What sb8 counted over its sessions. */
 typedef struct {
     const lgm3_cell_t *cell;
-    uint64_t nodes, trivial, x_nodes, stores, extends, same_support;
+    uint64_t nodes, trivial, x_nodes, stores, extends, same_support, mincoset, edge_trivial;
 } sb8_run_t;
 
 /* trivially_trivial through the table, on one node made from (var, low, high) with the flags f. */
@@ -1805,6 +2314,57 @@ sb8_stores(sb8_run_t *R, uint32_t var, LIMDD lo, LIMDD hi, LIMDD_TARG t)
     return 0;
 }
 
+/* A random label read at level: a random digit in Z_q on every set, and a weight of the fixtures (one of t = 0 on exact weights). */
+static LIMDD_LIM
+sb8_random_label(const lgs_session_t *S, uint32_t level, uint64_t *seed)
+{
+    lgo_group_t G;
+    lgo_group_init(&G, (int)(S->n - level), (int)S->k, (int)S->q, false);
+    uint8_t d[LGO_MAX_SETS];
+    memset(d, 0, sizeof(d));
+    for (int j = 0; j < G.M; j++) d[j] = (uint8_t)(sb_rng(seed) % S->q);
+    uint16_t wi;
+    do wi = (uint16_t)(1 + sb_rng(seed) % (LGM3_N_W - 1));
+    while (sylvan_get_edge_weight_type() == WGT_QISQ2 && lgm3_w[wi].t != 0);
+    return sb_label(S, level, d, wi);
+}
+
+/*
+ * min_coset through the table on a node t = (var, lo, hi) of a session without X (step T4). NODE on a random
+ * label read at var + 1, s0 and s1 as ST1 reads them: the direct call's L* and undo. EDGE on a random label
+ * read at var, with the node's store at its level, 1 where it is trivial: glimdd_edge_canonical's label (SN3,
+ * SN2). And one label read at var + 1, its scalar -1, first under NODE with both stores 1 and then under EDGE
+ * with the store 1, whose keys differ in the mode alone (design 1.5): EDGE gives the label itself, the coset of
+ * the trivial group, and NODE does not at q >= 2, as it moves the scalar -1 into sector 0. Seeds from the cell,
+ * the node's place in its list and var, never from a handle.
+ */
+static int
+sb8_mincoset(const lgs_session_t *S, sb8_run_t *R, uint32_t idx, uint32_t var, LIMDD lo, LIMDD hi, LIMDD_TARG t)
+{
+    const limdd_group_t *const g = limdd_group;
+    const uint64_t s0 = limdd_edge_is_zero(lo) ? GLIMDD_STAB_TRIVIAL : glimdd_stab_at(var + 1, limdd_target(lo));
+    const uint64_t s1 = limdd_edge_is_zero(hi) ? GLIMDD_STAB_TRIVIAL : glimdd_stab_at(var + 1, limdd_target(hi));
+    uint64_t seed = (UINT64_C(0x5b8) << 48) ^ ((uint64_t)(R->cell - lgm3_cell) << 32) ^ ((uint64_t)idx << 8) ^ var;
+    const LIMDD_LIM b = sb8_random_label(S, var + 1, &seed);
+    LIMDD_LIM u1 = LIMDD_LIM_ZERO, u2 = LIMDD_LIM_ZERO;
+    const LIMDD_LIM l1 = g->min_coset(var, b, s0, s1, LIMDD_COSET_NODE, &u1);
+    const LIMDD_LIM l2 = glimdd_min_coset_diag(var, b, s0, s1, LIMDD_COSET_NODE, &u2);
+    test_assert(l1 == l2 && u1 == u2);
+    const uint64_t h = glimdd_node_stab(t);
+    const LIMDD_LIM b2 = sb8_random_label(S, var, &seed);
+    const LIMDD edge = limdd_bundle(g->min_coset(var, b2, GLIMDD_STAB_TRIVIAL, h, LIMDD_COSET_EDGE, NULL), t);
+    test_assert(edge == glimdd_edge_canonical(var, limdd_bundle(b2, t)));
+    R->edge_trivial += h == GLIMDD_STAB_TRIVIAL;
+    const LIMDD_LIM b3 = glimdd_lim_with_weight(sb8_random_label(S, var + 1, &seed), EVBDD_MIN_ONE);
+    LIMDD_LIM u3 = LIMDD_LIM_ZERO;
+    const LIMDD_LIM l3 = g->min_coset(var, b3, GLIMDD_STAB_TRIVIAL, GLIMDD_STAB_TRIVIAL, LIMDD_COSET_NODE, &u3);
+    const LIMDD_LIM l4 = g->min_coset(var, b3, GLIMDD_STAB_TRIVIAL, GLIMDD_STAB_TRIVIAL, LIMDD_COSET_EDGE, NULL);
+    test_assert(l4 == b3);
+    test_assert(S->q == 1 || l3 != b3);
+    R->mincoset++;
+    return 0;
+}
+
 static int
 sb8_cell(const lgs_session_t *S)
 {
@@ -1815,15 +2375,16 @@ sb8_cell(const lgs_session_t *S)
         test_assert(g->trivially_trivial != NULL && g->trivially_trivial != glimdd_trivially_trivial_diag);
         test_assert(g->stab_of_node == NULL && g->stab_extend == NULL && g->min_coset == NULL);
     } else {
-        /* M3's rule and its two store entries; min_coset joins at step T4. */
+        /* M3's rule, its two store entries and min_coset (step T4). */
         test_assert(g->trivially_trivial == glimdd_trivially_trivial_diag);
-        test_assert(g->stab_of_node != NULL && g->stab_extend != NULL && g->min_coset == NULL);
+        test_assert(g->stab_of_node != NULL && g->stab_extend != NULL && g->min_coset != NULL);
     }
     sb_cell_t *C = sb_cell_new(R->cell);
     if (sb_build(C, S, !S->x, false)) return 1;
     for (uint32_t i = 0; i < C->nnode; i++) {
         if (sb8_node(S, R, C->rec[i].var, C->low[i], C->high[i], C->flags[i], C->t[i])) return 1;
         if (!S->x && sb8_stores(R, C->rec[i].var, C->low[i], C->high[i], C->t[i])) return 1;
+        if (!S->x && sb8_mincoset(S, R, i, C->rec[i].var, C->low[i], C->high[i], C->t[i])) return 1;
     }
     /* And the lifts of sb4, made by hand. */
     for (uint32_t i = 0; i < C->nnode; i++) {
@@ -1866,9 +2427,14 @@ sb8(void)
            " handle, and the direct call's; stab_extend at the node's level and each level above, %" PRIu64 " reads, glimdd_stab_at's;"
            " %" PRIu64 " lifts made by hand with the store of their target read one level up\n",
            R.stores, R.extends, R.same_support);
+    printf("sb8: min_coset through limdd_group on the %" PRIu64 " nodes of the cells: NODE on random labels the direct call's L* and"
+           " undo, EDGE glimdd_edge_canonical's label (at h = 1 on %" PRIu64 "), and NODE then EDGE on one label at stores 1, each"
+           " mode its own entry\n",
+           R.mincoset, R.edge_trivial);
     printf("sb8: with X, M2's stub on %" PRIu64 " nodes of the same cells: false, bit 63 clear; stab_of_node, stab_extend and"
-           " min_coset NULL. min_coset's row without X joins at step T4\n",
+           " min_coset NULL\n",
            R.x_nodes);
+    test_assert(R.mincoset > 0 && R.edge_trivial > 0 && R.edge_trivial < R.mincoset);
     return 0;
 }
 
@@ -2006,8 +2572,8 @@ int
 main(void)
 {
     if (lgs_main_init("test_limdd_gen_stab")) return 1;
-    printf("test_limdd_gen_stab: the parts of steps T1 and T2, SB1 to SB8 on nodes built by hand, and CA13's refusals of ST1"
-           " and ST3\n");
+    printf("test_limdd_gen_stab: the parts of steps T1, T2, T4 and T5, SB1 to SB8 on nodes built by hand and on the corpus, and"
+           " CA13's refusals of ST1 and ST3\n");
     if (lgs_part("sb1") && sb1()) return 1;
     if (lgs_part("sb2") && sb2()) return 1;
     if (lgs_part("sb3") && sb3()) return 1;

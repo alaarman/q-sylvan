@@ -23,6 +23,7 @@
  */
 
 #include <assert.h>
+#include <stdatomic.h>
 #include <string.h>
 
 #include <sylvan_int.h>
@@ -227,7 +228,10 @@ glimdd_stab_lift1(uint64_t h, uint32_t level)
     /* The note's lem:tlift: a lift of the trivial group is trivial. */
     if (h == GLIMDD_STAB_TRIVIAL) return h;
     uint64_t res;
-    if (cache_get3(CACHE_GLIMDD_STABEXT, h, 0, stabext_key(level, STABEXT_LIFT), &res)) return res;
+    if (cache_get3(CACHE_GLIMDD_STABEXT, h, 0, stabext_key(level, STABEXT_LIFT), &res)) {
+        GLIMDD_MARK_TAKE(CACHE_GLIMDD_STABEXT, h, 0, stabext_key(level, STABEXT_LIFT), 0);
+        return res;
+    }
     GLIMDD_COUNT(stab_lift);
     /*
      * At k = 0 every digit column is in the top block, and the phase is never the pivot of a row of a
@@ -237,6 +241,7 @@ glimdd_stab_lift1(uint64_t h, uint32_t level)
      */
     if (glimdd_session.k == 0 && !glimdd_session.dual_storage) res = lift_relevel(h, level);
     else res = lift_rows(h, level);
+    GLIMDD_MARK_GIVE(CACHE_GLIMDD_STABEXT, h, 0, stabext_key(level, STABEXT_LIFT), 0);
     cache_put3(CACHE_GLIMDD_STABEXT, h, 0, stabext_key(level, STABEXT_LIFT), res);
     return res;
 }
@@ -263,7 +268,10 @@ glimdd_stab_dead(uint32_t var, uint64_t s, bool low_dead)
 {
     const uint64_t key = stabext_key(var, low_dead ? STABEXT_DEAD_LOW : STABEXT_DEAD_HIGH);
     uint64_t res;
-    if (cache_get3(CACHE_GLIMDD_STABEXT, s, 0, key, &res)) return res;
+    if (cache_get3(CACHE_GLIMDD_STABEXT, s, 0, key, &res)) {
+        GLIMDD_MARK_TAKE(CACHE_GLIMDD_STABEXT, s, 0, key, 0);
+        return res;
+    }
     GLIMDD_COUNT(stab_dead);
     const glimdd_zn_t *const Z = &glimdd_session.Z;
     const uint32_t Mc = glimdd_level_M(var + 1), Tc = glimdd_level_T(var + 1), Mp = glimdd_level_M(var);
@@ -287,6 +295,7 @@ glimdd_stab_dead(uint32_t var, uint64_t s, bool low_dead)
     glimdd_howell(Z, &H);
     res = stab_store(var, &H);
     glimdd_scratch_close(f);
+    GLIMDD_MARK_GIVE(CACHE_GLIMDD_STABEXT, s, 0, key, 0);
     cache_put3(CACHE_GLIMDD_STABEXT, s, 0, key, res);
     return res;
 }
@@ -302,7 +311,10 @@ glimdd_stab_pair(uint32_t var, uint64_t s0, uint64_t s1)
     /* ST5a: the pairs of one module with itself are its lift; equal handles are one module (prop:support). */
     if (s0 == s1) return glimdd_stab_lift1(s0, var);
     uint64_t res;
-    if (cache_get3(CACHE_GLIMDD_STABEXT, s0, s1, stabext_key(var, STABEXT_PAIR), &res)) return res;
+    if (cache_get3(CACHE_GLIMDD_STABEXT, s0, s1, stabext_key(var, STABEXT_PAIR), &res)) {
+        GLIMDD_MARK_TAKE(CACHE_GLIMDD_STABEXT, s0, s1, stabext_key(var, STABEXT_PAIR), 0);
+        return res;
+    }
     GLIMDD_COUNT(stab_pair);
     const glimdd_zn_t *const Z = &glimdd_session.Z;
     const uint32_t Mc = glimdd_level_M(var + 1), Tc = glimdd_level_T(var + 1), Mp = glimdd_level_M(var);
@@ -368,6 +380,7 @@ glimdd_stab_pair(uint32_t var, uint64_t s0, uint64_t s1)
     glimdd_howell(Z, &H);
     res = stab_store(var, &H);
     glimdd_scratch_close(f);
+    GLIMDD_MARK_GIVE(CACHE_GLIMDD_STABEXT, s0, s1, stabext_key(var, STABEXT_PAIR), 0);
     cache_put3(CACHE_GLIMDD_STABEXT, s0, s1, stabext_key(var, STABEXT_PAIR), res);
     return res;
 }
@@ -405,10 +418,21 @@ glimdd_node_stab(LIMDD_TARG t)
         return GLIMDD_STAB_TRIVIAL;
     }
     uint64_t h = limdd_node_stab_raw(t);
-    if (h != 0) return h;
+    if (h != 0) {
+        /* Pairs with the release fence below: the cells of h are read after their writes. */
+        atomic_thread_fence(memory_order_acquire);
+        GLIMDD_MARK_TAKE(GLIMDD_MARK_NODE_STAB, t, 0, 0, 0);
+        return h;
+    }
     /* The children's stores first, before any frame is open: a recursion at most n deep. */
     h = node_compute(t);
-    /* A relaxed store: every worker that races here computes the same canonical handle. */
+    /*
+     * A relaxed store: every worker that races here computes the same canonical handle. The fence
+     * before it orders the cells of h, which this worker made or found, before the handle, for a
+     * worker that reads the handle above and then reads the cells.
+     */
+    atomic_thread_fence(memory_order_release);
+    GLIMDD_MARK_GIVE(GLIMDD_MARK_NODE_STAB, t, 0, 0, 0);
     limdd_node_set_stab_raw(t, h);
     return h;
 }

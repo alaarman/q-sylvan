@@ -21,7 +21,58 @@
  * (limdd_gen_m3_fixtures.h).
  *
  * The parts of design_m3.md 7.1 are CA1 to CA14. They join from step T3 to step T7 (design 8); as of
- * step T3 this test holds CA9's rows of the sector and the clean of a scalar (design 3.3 to 3.5):
+ * step T5 this test holds CA1 to CA7, CA9, CA11, CA13 and CA14 but for the rows that need reading (RD,
+ * step T6) or builders (T7): R4 at a node and the root edge on nodes made by hand (T4), MakeEdge (design
+ * 1.1, 1.2) on states, on records of the fixtures and on arbitrary labels, and BD1 (design 5):
+ *   ca1         glimdd_min_coset_diag NODE at var 0, on children made by hand for every Boolean support of
+ *               1 and 2 qubits, and of 3 where the store has a row with a non-unit pivot, at k up to 2, q from
+ *               1 to 4 and q = 8, each child with itself and two others, random high labels: L* the least of
+ *               the class by its definition (lgo_class_brute, as a work budget affords) and by prop:class
+ *               (lgo_class_formula, where its products are affordable); Z_C = <w_q>, and L* the least of the
+ *               class on its group part (lem:scalars (iii));
+ *               the undo on dense vectors (prop:deposit); the skip iff the state is skippable. Every pair and
+ *               every class with GLIMDD_TEST_SCALE=full. exa:prop14-fails (a), (d) and (d'): one L* for the
+ *               two labels of a row, and MakeEdge's edges: one at (a) and (d), one target and two root labels
+ *               at (d'). MC0's key: one label at two levels, and with two high stores.
+ *   ca2         CA2's reading of lgm3_r4 (design 7.6), which is also CA1's row of the fixtures: every record
+ *               on its cell's nodes made by hand, L* = w w_q^j D(star), the skip, and the undo, on dense
+ *               vectors or, on exact weights with both children the leaf, exactly. Then CA2 through MakeEdge:
+ *               the corpus of design 7.3 on the cells of cast_cells, every call of its direct build skipping
+ *               its level iff the state of its prefix is skippable (lgo_skippable, and lgo_skippable_brute
+ *               where the group is small); exa:entangled and S|+>w, literal.
+ *   ca3         glimdd_edge_canonical: lgm3_edge's records; on Boolean targets made by hand, read at every
+ *               level from their own to 0, the label the least of A Stab(lift t) by brute force, the state
+ *               kept, a label without digits returned as it is (SN0); at k = 0 the digit on a skipped qubit
+ *               the label's and every (R_q^d)_j its own normal form (lem:snf0); rem:snf1's example.
+ *   ca4         lgm3_mk's records, each cell's node list made by hand first: MakeEdge on labels not reduced
+ *               gives the record's root edge and step, denotes |0>|low> + |1>|high>, and makes no node beyond
+ *               the list. Then a pool of targets with dead nodes, built by BD1, and MakeEdge at var 0 on
+ *               arbitrary labels times their own, equal edges and zero edges, at n = 3 and at n >= 4 with
+ *               k = 1: the state on dense vectors, the edge BD1 builds from the same amplitudes, by handle
+ *               (thm:canon (d)), the root the least of its coset where the group is small; ME2, ME3, ME6 and
+ *               ME8 all occur.
+ *   ca5         the corpus, the lifts of the corpus of one qubit less, and each state times a random diagonal
+ *               label: equal states equal edges, one target iff lgo_equiv (thm:canon (c)), h phi on phi's target
+ *               with h^-1 times its root reducing to phi's edge, |+> (x) u on u's target (lem:liftequiv), no
+ *               stored node skippable or with two equal edges (thm:canon (b)).
+ *   ca6         the corpus: limdd_quasi_counts = lgo_level_counts (prop:counts).
+ *   ca7         lgm3_state's records, each cell's node list made by hand first: the direct build's root edge,
+ *               per-level counts and the step of every call the record's, BD1 the same edge, no node beyond
+ *               the list; each record alone in a fresh node table holds the nodes it reaches (CA5). Then every
+ *               vector of the alphabets of design 7.3 (AL12 at n = 1, AL6 at n = 2, {0, 1} at n = 3, and at
+ *               q = 3 their two; {0, 1, -1} at n = 3 and {0, 1} at n = 4 at full scale) through the rows of
+ *               CA2, CA5 and CA6.
+ *   ca11        on the default grid (the fixtures' states and records, the corpus), every counter of
+ *               glimdd_stats_t nonzero.
+ *   ca13        forked children: glimdd_edge_canonical (T4), glimdd_makeedge and BD1 (T5) refuse a session with
+ *               X, on inputs that would otherwise return at once, and come back without it; BD1 stops on 63 and
+ *               64 qubits before any leaf, and reaches its first leaf on 62; q = 3 on exact weights stops at
+ *               init; the node, body, LIM, stab and weight tables of 4096 buckets, filled through MakeEdge, stop
+ *               the run with their messages; and the stab table filled by relevel's root cells alone, the stop
+ *               at relevel's own lookup (Debug: by the counter at the child's exit).
+ *   ca14        macOS only: after a warm-up, MakeEdge, BD1, SN, R4 in both modes and ST3 again on its inputs
+ *               write no word of the image's writable segments, and make no cell or node (design 6.2; D90).
+ * And CA9's rows:
  *   ca9         on floats, a session at each of q = 2, 3, 4, 8 and 16, as the model's boundary cases:
  *               values of moduli 0.3, 1, 2 and 3 on each sector's lower boundary and inside sectors,
  *               rotated by every w_q^j and moved by 0, +-1e-13 and +-3e-11 radians: the sector is j,
@@ -44,8 +95,16 @@
  *               stop at the assert. And on the absolute rule, which no other session runs, in a child
  *               forked before the process's first weight table, at q = 2, 3 and 8: the band capped at a
  *               quarter sector at tiny moduli, and the absolute floor of the band and of the clean.
- * The note's labels this test covers, by the table of design 7.2: none yet (CA9 has no row there; its
- * rows check the scalar part of lem:normal (i) as rem:scalar-impl (2) and (3) describe it).
+ *               Through MakeEdge (step T5; also alone as part ca9t5): the noise test of design 3.5, each base
+ *               state in a session of its own, its unit arm and its modulus-2 arm; q = 3 end to end; the corpus
+ *               with Sylvan's operation cache at 2^20 and at 2^6 entries, the tiny one sized apart from Sylvan's
+ *               node table, the same digests and counts; and, a smoke test, one state at weight tables of 2^14
+ *               and 2^20.
+ * The note's labels this test covers, by the table of design 7.2: prop:class, exa:prop14-fails,
+ * lem:scalars (iii), lem:normal (i) (CA1); lem:normal (iii), def:snf, lem:snf0, rem:snf1 (CA3, CA4);
+ * lem:orbit, cor:orbit0, exa:entangled, lem:skipcond, cor:stateprop, lem:classI, prop:deposit (CA2, CA4);
+ * thm:canon, rem:makeedge (CA4, CA5); lem:liftequiv, cor:levels (CA5); prop:counts (CA6). CA9's rows check
+ * the scalar part of lem:normal (i) as rem:scalar-impl (2) and (3) describe it.
  *
  * The parts of step T0, the plumbing of what the steps after it count and compare (design 8, T0's
  * row). They stay, as the patch of design 7.4 that makes the counter blocks with a plain malloc must
@@ -72,9 +131,11 @@
  *               in its var alone.
  *
  * GLIMDD_TEST_WORKERS (1 to 8) is the Lace workers of the parts that name no count (ca9 but for its
- * children, t0floats, t0digest's first session), and GLIMDD_TEST_PARTS runs the parts it names (design
- * 7's conventions). ca9 comes first in main, as its child on the absolute rule must be forked before
- * the process makes a weight table.
+ * children, ca1, ca2, ca3, ca4's pool, ca5, ca6, ca7's alphabets, t0floats, t0digest's first session; the
+ * readings of lgm3_state and lgm3_mk, which read each call's step from one worker's counters, and the
+ * children of ca13 and ca14 run one), and GLIMDD_TEST_PARTS runs the parts it names (design 7's
+ * conventions). ca9 comes first in main, as its child on the absolute rule must be forked before the
+ * process makes a weight table (D118); the parts of steps T4 and T5 follow it.
  */
 
 #include <inttypes.h>
@@ -87,15 +148,27 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+#if defined(__APPLE__)
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+#endif
 
 #include <lace.h>
 #include <sylvan.h>
 #include <sylvan_platform.h>
 
+#include "qsylvan_glimdd_build.h"
 #include "qsylvan_glimdd_canon.h"
+#include "qsylvan_glimdd_howell.h"
+#include "qsylvan_glimdd_module.h"
 #include "qsylvan_glimdd_sets.h"
+#include "qsylvan_glimdd_stab.h"
+#include "qsylvan_limdd_inspect.h"
 #include "sylvan_edge_weights_complex.h"
 #include "sylvan_edge_weights_qisq2.h"
 
@@ -985,7 +1058,10 @@ ca9_absolute_child(const void *arg)
 
 static char ca9_child_said[4096];
 
-/* body(arg) in a forked child with its stderr piped here: it must exit with status, saying text. */
+/*
+ * body(arg) in a forked child with its stderr piped here: it must exit with status, saying text; what names the
+ * part and the case in the message. Parts ca9 and ca13 fork through it.
+ */
 static int
 ca9_fork(void (*body)(const void *), const void *arg, int status, const char *text, const char *what)
 {
@@ -1016,7 +1092,7 @@ ca9_fork(void (*body)(const void *), const void *arg, int status, const char *te
     int st = 0;
     test_assert(waitpid(pid, &st, 0) == pid);
     if (!WIFEXITED(st) || WEXITSTATUS(st) != status || strstr(ca9_child_said, text) == NULL) {
-        fprintf(stderr, "ca9: %s: wanted exit status %d saying \"%s\"; wait status %d, it said:\n%s\n", what, status, text, st, ca9_child_said);
+        fprintf(stderr, "%s: wanted exit status %d saying \"%s\"; wait status %d, it said:\n%s\n", what, status, text, st, ca9_child_said);
         return 1;
     }
     return 0;
@@ -1051,7 +1127,7 @@ ca9(void)
      * the rule): ca9 is the first part of main, and a part placed before it would stop here.
      */
     test_assert(wgt_storage == NULL);
-    const int absolute_bad = ca9_fork(ca9_absolute_child, NULL, 0, "", "the rows on the absolute rule");
+    const int absolute_bad = ca9_fork(ca9_absolute_child, NULL, 0, "", "ca9: the rows on the absolute rule");
 
     static const uint32_t fq[] = { 2, 3, 4, 8, 16 }, xq[] = { 1, 2, 4, 8 };
     for (size_t i = 0; i < sizeof(fq) / sizeof(fq[0]); i++) {
@@ -1067,8 +1143,8 @@ ca9(void)
 #ifndef NDEBUG
     static const int backend[2] = { QISQ2_MAP, COMP_HASHMAP };
     C.xassert.cases = 2;
-    if (ca9_fork(ca9_assert_child, &backend[0], 3, "8 % N == 0", "N = 16 on exact weights")) C.xassert.bad++;
-    if (ca9_fork(ca9_assert_child, &backend[1], 3, "glimdd_session.q) % N == 0", "N = 3 on floats at q = 2")) C.xassert.bad++;
+    if (ca9_fork(ca9_assert_child, &backend[0], 3, "8 % N == 0", "ca9: N = 16 on exact weights")) C.xassert.bad++;
+    if (ca9_fork(ca9_assert_child, &backend[1], 3, "glimdd_session.q) % N == 0", "ca9: N = 3 on floats at q = 2")) C.xassert.bad++;
 #endif
 
     int bad = 0;
@@ -1094,13 +1170,3253 @@ ca9(void)
     return 0;
 }
 
+/* --- Step T4: R4 at a node and the root edge, what the parts share --------------------------------- */
+
+#define CA_SHOW 4                        /* failures printed per row; the rest are counted */
+#define CA_MAX_NODES 128                 /* the most nodes of one cell of the fixtures (85) */
+#define CA_MAX_KIDS 256                  /* every support on at most 3 qubits */
+
+/* One row of a part of step T4: its cases and failures, the first CA_SHOW failures printed. */
+typedef struct {
+    const char *part, *name;
+    uint64_t cases, bad;
+} ca_row_t;
+
+static bool ca_fail(ca_row_t *R, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+
+/* Counts a failure and prints the first CA_SHOW; true if it printed, so that the caller may add detail. */
+static bool
+ca_fail(ca_row_t *R, const char *fmt, ...)
+{
+    if (R->bad++ >= CA_SHOW) return false;
+    va_list ap;
+    va_start(ap, fmt);
+    fprintf(stderr, "%s: %s: ", R->part, R->name);
+    vfprintf(stderr, fmt, ap);
+    fputc('\n', stderr);
+    va_end(ap);
+    return true;
+}
+
+static int
+ca_print(const ca_row_t *R, const char *what)
+{
+    printf("%s: %s: %" PRIu64 " cases, %" PRIu64 " failed; %s\n", R->part, R->name, R->cases, R->bad, what);
+    return R->bad != 0;
+}
+
+static uint64_t
+ca_rng(uint64_t *s)
+{
+    uint64_t z = (*s += UINT64_C(0x9E3779B97F4A7C15));
+    z = (z ^ (z >> 30)) * UINT64_C(0xBF58476D1CE4E5B9);
+    z = (z ^ (z >> 27)) * UINT64_C(0x94D049BB133111EB);
+    return z ^ (z >> 31);
+}
+
+/* GLIMDD_TEST_SCALE=full: every pair of children and every brute-force class in CA1, more labels in CA3 (design 7). */
+static bool
+ca_full_scale(void)
+{
+    const char *s = getenv("GLIMDD_TEST_SCALE");
+    return s != NULL && strcmp(s, "full") == 0;
+}
+
+/* The oracle's group of the qubits level .. n - 1 of a session: its qubit i is the session's qubit level + i. */
+static void
+ca_group(const lgs_session_t *S, uint32_t level, lgo_group_t *G)
+{
+    lgo_group_init(G, (int)(S->n - level), (int)S->k, (int)S->q, false);
+}
+
+/*
+ * The library's columns at a level against the oracle's sets of G: both number the sets by order (15), so
+ * column c holds the oracle's set c. The conversions below rely on it, and check it.
+ */
+static int
+ca_columns(const lgs_session_t *S, uint32_t level, const lgo_group_t *G)
+{
+    const uint32_t M = glimdd_level_M(level);
+    test_assert((int)M == G->M);
+    for (uint32_t c = 0; c < M; c++) {
+        glimdd_set_t a;
+        glimdd_col_set(level, c, &a);
+        uint32_t mask = 0;
+        for (uint32_t i = 0; i < a.r; i++) {
+            test_assert(a.a[i] >= level && a.a[i] < S->n);
+            mask |= lgo_qubit_bit(G->m, (int)(a.a[i] - level));
+        }
+        test_assert(G->pos[mask] == (int)c);
+    }
+    return 0;
+}
+
+/* The value of the fixtures' weight wi: (a + b sqrt 2 + i (c + d sqrt 2)) / den, times w_3^t. */
+static lgo_cx
+ca_wvalue(uint16_t wi)
+{
+    const lgm3_w_t *w = &lgm3_w[wi];
+    const double r2 = sqrt(2.0), den = (double)w->den;
+    const lgo_cx z = lgo_c(((double)w->a + (double)w->b * r2) / den, ((double)w->c + (double)w->d * r2) / den);
+    return lgo_cmul(z, lgo_omega(3, (long)w->t));
+}
+
+/* The fixtures' weight wi in the session's table: exact where q divides 8, where t is 0, else a float. */
+static EVBDD_WGT
+ca_weight(uint16_t wi)
+{
+    const lgm3_w_t *w = &lgm3_w[wi];
+    if (sylvan_get_edge_weight_type() == WGT_QISQ2) {
+        const unsigned long den = (unsigned long)w->den;
+        return qisq2_lookup((long)w->a, den, (long)w->b, den, (long)w->c, den, (long)w->d, den);
+    }
+    const lgo_cx z = ca_wvalue(wi);
+    return complex_lookup(z.re, z.im);
+}
+
+/* The label w D(d) read at level, digit j of d on the oracle's set j of G(n - level, k, q); zero digits left out. */
+static LIMDD_LIM
+ca_label(const lgs_session_t *S, uint32_t level, const uint8_t *d, EVBDD_WGT w)
+{
+    lgo_group_t G;
+    ca_group(S, level, &G);
+    const int m = G.m;
+    uint64_t key[LGO_MAX_SETS];
+    glimdd_dig_t dig[LGO_MAX_SETS];
+    uint32_t nd = 0;
+    for (int j = 0; j < G.M; j++) {
+        if (d[j] == 0) continue;
+        glimdd_set_t a;
+        memset(&a, 0, sizeof(a));
+        for (int i = 0; i < m; i++)
+            if ((G.mask[j] & lgo_qubit_bit(m, i)) != 0) a.a[a.r++] = (uint8_t)(level + (uint32_t)i);
+        key[nd] = glimdd_set_skey(&a);
+        dig[nd] = (glimdd_dig_t)d[j];
+        nd++;
+    }
+    glimdd_xmask_t x;
+    memset(&x, 0, sizeof(x));
+    return glimdd_lim_make(&x, nd, key, dig, w);
+}
+
+/* The oracle's form of the label l read at level: its digits by the oracle's sets, and its scalar's value. */
+static int
+ca_oracle(const lgs_session_t *S, LIMDD_LIM l, uint32_t level, lgo_lim_t *out)
+{
+    lgo_group_t G;
+    ca_group(S, level, &G);
+    if (ca_columns(S, level, &G)) return 1;
+    uint8_t d[LGO_MAX_SETS];
+    memset(d, 0, sizeof(d));
+    const glimdd_frame_t f = glimdd_scratch_open();
+    EVBDD_WGT lam;
+    const glimdd_xel_t e = xel_from_lim(l, level, &lam);
+    const bool no_x = glimdd_xmask_is_zero(&e.x);
+    for (uint32_t c = 0; c < glimdd_level_M(level); c++) d[c] = (uint8_t)e.d[c];
+    glimdd_scratch_close(f);
+    test_assert(no_x);
+    const complex_t z = weight_as_complex(lam);
+    *out = lgo_lim_make(&G, 0, d, lgo_c((double)z.r, (double)z.i));
+    return 0;
+}
+
+/* The scalars of random labels: 1, -1, i, w_8, 2, 1/2, 1 + i, sqrt 2 and 3 - 4i, (a/ad + b/bd sqrt 2) + i (c/cd + d/dd sqrt 2). */
+typedef struct {
+    long a, ad, b, bd, c, cd, d, dd;
+} ca_value_t;
+
+static const ca_value_t ca_alphabet[] = {
+    { 1, 1, 0, 1, 0, 1, 0, 1 }, { -1, 1, 0, 1, 0, 1, 0, 1 }, { 0, 1, 0, 1, 1, 1, 0, 1 }, { 0, 1, 1, 2, 0, 1, 1, 2 },
+    { 2, 1, 0, 1, 0, 1, 0, 1 }, { 1, 2, 0, 1, 0, 1, 0, 1 }, { 1, 1, 0, 1, 1, 1, 0, 1 }, { 0, 1, 1, 1, 0, 1, 0, 1 },
+    { 3, 1, 0, 1, -4, 1, 0, 1 },
+};
+
+#define CA_NALPHA (sizeof(ca_alphabet) / sizeof(ca_alphabet[0]))
+
+/* A value of the alphabet in the session's table, exact on qisq2. */
+static EVBDD_WGT
+ca_value(const ca_value_t *v)
+{
+    if (sylvan_get_edge_weight_type() == WGT_QISQ2)
+        return qisq2_lookup(v->a, (unsigned long)v->ad, v->b, (unsigned long)v->bd, v->c, (unsigned long)v->cd, v->d, (unsigned long)v->dd);
+    const double r2 = sqrt(2.0);
+    return complex_lookup((double)v->a / (double)v->ad + (double)v->b / (double)v->bd * r2,
+                          (double)v->c / (double)v->cd + (double)v->d / (double)v->dd * r2);
+}
+
+/* A random scalar: a value of the alphabet times a random w_q^r. */
+static EVBDD_WGT
+ca_scalar(const lgs_session_t *S, uint64_t *seed)
+{
+    const ca_value_t *v = &ca_alphabet[ca_rng(seed) % CA_NALPHA];
+    const uint32_t r = (uint32_t)(ca_rng(seed) % S->q);
+    return wgt_mul(ca_value(v), glimdd_phase(r));
+}
+
+/* A random label read at level: with digits, a random one in Z_q on every set, else none; a random scalar. */
+static LIMDD_LIM
+ca_random_label(const lgs_session_t *S, uint32_t level, uint64_t *seed, bool digits)
+{
+    lgo_group_t G;
+    ca_group(S, level, &G);
+    uint8_t d[LGO_MAX_SETS];
+    memset(d, 0, sizeof(d));
+    for (int j = 0; digits && j < G.M; j++) d[j] = (uint8_t)(ca_rng(seed) % S->q);
+    return ca_label(S, level, d, ca_scalar(S, seed));
+}
+
+/*
+ * The edge read at level of the Boolean state whose truth table is f on the qubits level .. n - 1 (bit y of
+ * f for the basis state y of the oracle's order, qubit level its most significant bit), made by hand: every
+ * label I, a level skipped where both halves agree, as |+> there, and each node made with the flag word of
+ * glimdd_tflags. Every edge of a Boolean state has the label I in its canonical form (the note's cor:bool),
+ * and two Boolean states with different supports are inequivalent, so these are the canonical nodes.
+ */
+static LIMDD
+ca_bool_edge(const lgs_session_t *S, uint32_t level, uint64_t f)
+{
+    if (f == 0) return limdd_zero_edge();
+    if (level == S->n) return limdd_one_edge();
+    const uint32_t half = UINT32_C(1) << (S->n - level - 1);
+    const uint64_t mask = half >= 64 ? ~UINT64_C(0) : (UINT64_C(1) << half) - 1;
+    const uint64_t f0 = f & mask, f1 = (f >> half) & mask;
+    if (f0 == f1) return ca_bool_edge(S, level + 1, f0);
+    const LIMDD lo = ca_bool_edge(S, level + 1, f0), hi = ca_bool_edge(S, level + 1, f1);
+    const LIMDD_TARG t = limdd_makenode_flags(level, lo, hi, glimdd_tflags(level, lo, hi));
+    return limdd_bundle(LIMDD_LIM_IDENTITY, t);
+}
+
+/* The dense vector, on m qubits, of the truth table f on its last qubits, |+> on those above them. */
+static void
+ca_bool_dense(uint64_t f, uint32_t mf, uint32_t m, lgo_cx *v)
+{
+    for (uint64_t y = 0; y < (UINT64_C(1) << m); y++) v[y] = lgo_c((double)((f >> (y & ((UINT64_C(1) << mf) - 1))) & 1), 0.0);
+}
+
+/* Whether the store h read at level has a row whose pivot entry is not 1, a divisor of q above 1. */
+static bool
+ca_nonunit_pivot(uint64_t h, uint32_t level)
+{
+    const uint32_t nc = glimdd_level_M(level) + 1;
+    const glimdd_frame_t f = glimdd_scratch_open();
+    glimdd_mat_t L = glimdd_mat_alloc(nc, nc);
+    glimdd_stab_load_primal(h, level, GLIMDD_CMAP_FULL, &L);
+    bool non = false;
+    for (uint32_t i = 0; i < L.nrows; i++) non |= glimdd_mat_row(&L, i)[L.piv[i]] != 1;
+    glimdd_scratch_close(f);
+    return non;
+}
+
+/* A cell of the fixtures with its nodes made by hand in list order, and the state of each, as test_limdd_gen_stab makes them. */
+typedef struct {
+    uint32_t n, k, q, nnode;
+    const lgm3_node_t *rec;                 /* lgm3_node + the cell's first node */
+    LIMDD_TARG t[CA_MAX_NODES];
+    lgo_cx v[CA_MAX_NODES][LGO_MAX_DIM];    /* on the n - var qubits of the node, in the oracle's order */
+} ca_cell_t;
+
+/* The library's target of the fixtures' target r of the cell, and its level. */
+static int
+ca_cell_target(const ca_cell_t *C, int16_t r, LIMDD_TARG *t, uint32_t *level)
+{
+    if (r == LGM3_LEAF) {
+        *t = LIMDD_TERMINAL;
+        *level = C->n;
+        return 0;
+    }
+    test_assert(r >= 0 && (uint32_t)r < C->nnode);
+    *t = C->t[r];
+    *level = C->rec[r].var;
+    return 0;
+}
+
+/* What the edge (I, r) denotes read at level l: the state of r with |+> on the levels it skips. */
+static void
+ca_cell_lifted(const ca_cell_t *C, int16_t r, uint32_t l, lgo_cx *out)
+{
+    const lgo_cx leaf[1] = { { 1.0, 0.0 } };
+    const lgo_cx *w = r == LGM3_LEAF ? leaf : C->v[r];
+    const uint32_t lt = r == LGM3_LEAF ? C->n : C->rec[r].var;
+    lgo_lift(w, (int)(C->n - lt), (int)(lt - l), out);
+}
+
+/* The cell's nodes, children before parents, each with the state its record denotes, computed on dense vectors. */
+static int
+ca_cell_build(ca_cell_t *C, const lgs_session_t *S, const lgm3_cell_t *cell)
+{
+    memset(C, 0, sizeof(*C));
+    C->n = cell->n;
+    C->k = cell->k;
+    C->q = cell->q;
+    C->nnode = cell->nnode;
+    C->rec = &lgm3_node[cell->node];
+    test_assert(C->nnode <= CA_MAX_NODES);
+    const LIMDD zero = limdd_zero_edge();
+    for (uint32_t i = 0; i < C->nnode; i++) {
+        const lgm3_node_t *R = &C->rec[i];
+        const uint32_t var = R->var, half = UINT32_C(1) << (C->n - var - 1);
+        LIMDD low = zero, high = zero;
+        LIMDD_TARG t;
+        uint32_t level;
+        if (R->low != LGM3_ZERO) {
+            test_assert(R->low == LGM3_LEAF || (R->low >= 0 && (uint32_t)R->low < i));
+            if (ca_cell_target(C, R->low, &t, &level)) return 1;
+            test_assert(level > var);
+            low = limdd_bundle(LIMDD_LIM_IDENTITY, t);
+            ca_cell_lifted(C, R->low, var + 1, C->v[i]);
+        }
+        if (R->high != LGM3_ZERO) {
+            test_assert(R->high == LGM3_LEAF || (R->high >= 0 && (uint32_t)R->high < i));
+            if (ca_cell_target(C, R->high, &t, &level)) return 1;
+            test_assert(level > var);
+            const uint8_t *d = &lgm3_u8[R->high_d];
+            high = limdd_bundle(ca_label(S, var + 1, d, ca_weight(R->high_w)), t);
+            lgo_group_t G;
+            ca_group(S, var + 1, &G);
+            const lgo_lim_t A = lgo_lim_make(&G, 0, d, ca_wvalue(R->high_w));
+            lgo_cx w[LGO_MAX_DIM];
+            ca_cell_lifted(C, R->high, var + 1, w);
+            lgo_apply(&G, &A, w, C->v[i] + half);
+        }
+        C->t[i] = limdd_makenode_flags(var, low, high, glimdd_tflags(var, low, high));
+    }
+    return 0;
+}
+
+/* --- ca1: R4 against the brute-force class (CA1; design 1.3) ------------------------------------- */
+
+/*
+ * The cells of CA1's class rows: (m, k, q) for children on m qubits below a node at var 0 of m + 1. Every
+ * support at m <= 2; at m = 3 only those whose store has a row with a non-unit pivot, which exist at q = 4
+ * and 8 only. The node group of each is small enough to enumerate; (2, 2, 8) and (3, 1, 4) are the largest.
+ */
+typedef struct {
+    uint32_t m, k, q;
+} ca1_cell_t;
+
+static const ca1_cell_t ca1_cells[] = {
+    { 1, 0, 1 }, { 1, 0, 2 }, { 1, 1, 2 }, { 1, 0, 3 }, { 1, 0, 4 }, { 1, 1, 4 }, { 1, 0, 8 }, { 1, 1, 8 },
+    { 2, 1, 1 }, { 2, 0, 2 }, { 2, 1, 2 }, { 2, 2, 2 }, { 2, 0, 3 }, { 2, 1, 3 }, { 2, 2, 3 }, { 2, 0, 4 },
+    { 2, 1, 4 }, { 2, 2, 4 }, { 2, 0, 8 }, { 2, 1, 8 }, { 2, 2, 8 }, { 3, 0, 4 }, { 3, 1, 4 }, { 3, 0, 8 },
+};
+
+#define CA1_NCELL (sizeof(ca1_cells) / sizeof(ca1_cells[0]))
+
+typedef struct {
+    ca_row_t brute, formula, scalars, undo, skip, prop14, cache;
+    uint32_t ci;
+    bool full;
+    uint64_t calls, kids, nonunit_kids, reduce, skips, nonunit_mc3;
+} ca1_ctx_t;
+
+/* The first failures of a case, printed with the label, the result and the oracle's minimum. */
+static void
+ca1_show(const lgo_group_t *Gc, const lgo_lim_t *b, const lgo_lim_t *L, const lgo_lim_t *mn)
+{
+    fprintf(stderr, "   b = ");
+    lgo_lim_fprint(stderr, Gc, b);
+    fprintf(stderr, ", L* = ");
+    lgo_lim_fprint(stderr, Gc, L);
+    if (mn != NULL) {
+        fprintf(stderr, ", the class's minimum ");
+        lgo_lim_fprint(stderr, Gc, mn);
+    }
+    fprintf(stderr, "\n");
+}
+
+/*
+ * One node: the children (I, t0) and (I, t1) read at level 1, truth tables f0 and f1, and a random high label
+ * b. L* and U from glimdd_min_coset_diag NODE at var 0, then: U (|0>w0 + |1> L* w1) = |0>w0 + |1> b w1 on
+ * dense vectors (prop:deposit); the skip, equal targets and L* = I exactly, iff the node's state is
+ * skippable (lem:skipcond, lem:classI (c)); L* the minimum of D_{k-1} S_0 b S_1 by prop:class, where its
+ * products are affordable; and with brute, L* the minimum of the class by its definition, whose scalars over
+ * any group part are a coset of <w_q> (lem:scalars (iii)), and L* in the class with no element of its group part
+ * below it, MC5's choice in that coset.
+ */
+static int
+ca1_case(const lgs_session_t *S, ca1_ctx_t *C, const lgo_group_t *Gc, const lgo_group_t *Gn, LIMDD e0, uint64_t f0, LIMDD e1, uint64_t f1,
+         uint64_t *seed, bool brute)
+{
+    const uint32_t m = S->n - 1, q = S->q;
+    const LIMDD_TARG t0 = limdd_target(e0), t1 = limdd_target(e1);
+    const uint64_t s0 = glimdd_stab_at(1, t0), s1 = glimdd_stab_at(1, t1);
+    const LIMDD_LIM b = ca_random_label(S, 1, seed, true);
+    LIMDD_LIM U = LIMDD_LIM_ZERO;
+    const LIMDD_LIM L = glimdd_min_coset_diag(0, b, s0, s1, LIMDD_COSET_NODE, &U);
+    C->calls++;
+    lgo_lim_t bo, Lo, Uo;
+    if (ca_oracle(S, b, 1, &bo) || ca_oracle(S, L, 1, &Lo) || ca_oracle(S, U, 0, &Uo)) return 1;
+    /*
+     * Whether the inputs reach MC3, a top digit of b (the first T sets, order (15)) and a store that is not
+     * trivial, read from the inputs and not from the counters, which move on misses of a lossy cache only.
+     */
+    bool top = false;
+    for (uint32_t j = 0; j < glimdd_level_T(1); j++) top |= bo.d[j] != 0;
+    if (top && !(s0 == GLIMDD_STAB_TRIVIAL && s1 == GLIMDD_STAB_TRIVIAL)) {
+        C->reduce++;
+        if (ca_nonunit_pivot(s0, 1) || ca_nonunit_pivot(s1, 1)) C->nonunit_mc3++;
+    }
+    lgo_cx w0[LGO_MAX_DIM], w1[LGO_MAX_DIM], v[LGO_MAX_DIM], vs[LGO_MAX_DIM], out[LGO_MAX_DIM];
+    ca_bool_dense(f0, m, m, w0);
+    ca_bool_dense(f1, m, m, w1);
+    lgo_node_vec(Gc, w0, w1, &bo, v);
+    lgo_node_vec(Gc, w0, w1, &Lo, vs);
+    lgo_apply(Gn, &Uo, vs, out);
+    const double tol = 1e-9 * fmax(1.0, lgo_vnorm(v, Gn->N));
+    C->undo.cases++;
+    if (!lgo_vequal(out, v, Gn->N, tol) &&
+        ca_fail(&C->undo, "(n, k, q) = (%u, %u, %u), supports %#" PRIx64 " and %#" PRIx64 ": U (|0>w0 + |1> L* w1) is not |0>w0 + |1> b w1",
+                S->n, S->k, q, f0, f1))
+        ca1_show(Gc, &bo, &Lo, NULL);
+    const bool sk = t0 == t1 && L == LIMDD_LIM_IDENTITY;
+    C->skips += sk;
+    C->skip.cases++;
+    if (sk != lgo_skippable(Gn, v) &&
+        ca_fail(&C->skip, "(n, k, q) = (%u, %u, %u), supports %#" PRIx64 " and %#" PRIx64 ": the skip %s, the state %s skippable", S->n,
+                S->k, q, f0, f1, sk ? "taken" : "not taken", sk ? "not" : ""))
+        ca1_show(Gc, &bo, &Lo, NULL);
+
+    lgo_set_t S0, S1;
+    lgo_set_init(&S0, Gc);
+    lgo_set_init(&S1, Gc);
+    lgo_stab(Gc, w0, &S0);
+    lgo_stab(Gc, w1, &S1);
+    const uint64_t nf = lgo_diag_count(Gc, (int)S->k), n0 = lgo_set_size(&S0), n1 = lgo_set_size(&S1);
+    const uint64_t most = (uint64_t)q * Gc->nD, mid = nf * n0 < most ? nf * n0 : most;
+    if (nf * n0 + mid * n1 <= (UINT64_C(1) << 20)) {
+        lgo_set_t F;
+        lgo_set_init(&F, Gc);
+        lgo_class_formula(Gc, &S0, &S1, &bo, false, &F);
+        const lgo_lim_t mn = lgo_set_min(&F);
+        C->formula.cases++;
+        if (!lgo_lim_eq(Gc, &Lo, &mn) &&
+            ca_fail(&C->formula, "(n, k, q) = (%u, %u, %u), supports %#" PRIx64 " and %#" PRIx64 ": L* is not the least of D_{k-1} S0 b S1",
+                    S->n, S->k, q, f0, f1))
+            ca1_show(Gc, &bo, &Lo, &mn);
+        lgo_set_free(&F);
+    }
+    lgo_set_free(&S0);
+    lgo_set_free(&S1);
+
+    if (brute) {
+        lgo_set_t Cl;
+        lgo_set_init(&Cl, Gc);
+        lgo_class_brute(Gc, w0, w1, &bo, true, &Cl);
+        const lgo_lim_t mn = lgo_set_min(&Cl);
+        C->brute.cases++;
+        if (!lgo_lim_eq(Gc, &Lo, &mn) &&
+            ca_fail(&C->brute, "(n, k, q) = (%u, %u, %u), supports %#" PRIx64 " and %#" PRIx64 ": L* is not the least of the brute-force class",
+                    S->n, S->k, q, f0, f1))
+            ca1_show(Gc, &bo, &Lo, &mn);
+        /*
+         * lem:scalars (iii) on MC5's own scalar: L* is in the class, Z_C, the scalars z with z C = C, is <w_q>, and
+         * the class's elements on L*'s group part, L* times Z_C, have none below L* (def:order).
+         */
+        lgo_cx zs[4 * LGO_MAX_Q];
+        const bool in = lgo_set_contains(&Cl, &Lo);
+        const int z = lgo_set_scalar_group(&Cl, in ? &Lo : &mn, zs);
+        bool least = in;
+        for (int i = 0; i < z && least; i++) {
+            lgo_lim_t g = Lo;
+            g.mu = lgo_cmul(Lo.mu, zs[i]);
+            least = lgo_cmp(Gc, &Lo, &g) <= 0;
+        }
+        C->scalars.cases++;
+        if ((z != (int)q || !least) &&
+            ca_fail(&C->scalars, "(n, k, q) = (%u, %u, %u), supports %#" PRIx64 " and %#" PRIx64 ": Z_C has %d elements, and L* %s", S->n,
+                    S->k, q, f0, f1, z,
+                    !in ? "is not in the class" : least ? "is the least on its group part" : "is not the least of the class on its group part"))
+            ca1_show(Gc, &bo, &Lo, &mn);
+        lgo_set_free(&Cl);
+    }
+    return 0;
+}
+
+static int
+ca1_session(const lgs_session_t *S)
+{
+    ca1_ctx_t *C = (ca1_ctx_t *)S->ctx;
+    const uint32_t m = S->n - 1;
+    lgo_group_t Gc, Gn;
+    ca_group(S, 1, &Gc);
+    ca_group(S, 0, &Gn);
+    if (ca_columns(S, 1, &Gc) || ca_columns(S, 0, &Gn)) return 1;
+
+    LIMDD kid[CA_MAX_KIDS];
+    uint64_t kf[CA_MAX_KIDS];
+    uint32_t nk = 0;
+    const uint64_t last = (UINT64_C(1) << (UINT32_C(1) << m)) - 1;
+    for (uint64_t f = 1; f <= last; f++) {
+        const LIMDD e = ca_bool_edge(S, 1, f);
+        if (m == 3 && !ca_nonunit_pivot(glimdd_stab_at(1, limdd_target(e)), 1)) continue;
+        test_assert(nk < CA_MAX_KIDS);
+        kid[nk] = e;
+        kf[nk] = f;
+        nk++;
+    }
+    test_assert(nk > 0);
+    C->kids += nk;
+    if (m == 3) C->nonunit_kids += nk;
+
+    /*
+     * The pairs: at the default scale each child with itself and with two others, so that every child is on
+     * both sides, its equal children included; at full scale every pair. The brute-force class on every case
+     * at full scale, and at the default scale on as many as a work budget of 2^25 entries of node-group
+     * vectors affords, spread over the cases.
+     */
+    const uint32_t labels = C->full || Gn.size <= 4096 ? 2 : 1;
+    const uint32_t npair = C->full ? nk * nk : 3 * nk;
+    const uint64_t ncase = (uint64_t)npair * labels, work = Gn.size * Gn.N;
+    uint64_t nbrute = C->full ? ncase : (UINT64_C(1) << 25) / work;
+    if (nbrute > ncase) nbrute = ncase;
+    if (nbrute == 0) nbrute = 1;
+    const uint64_t stride = (ncase + nbrute - 1) / nbrute;
+    uint64_t ci = 0;
+    for (uint32_t p = 0; p < npair; p++) {
+        uint32_t i = p / 3, j = i;
+        if (C->full) {
+            i = p / nk;
+            j = p % nk;
+        } else if (p % 3 == 1) {
+            j = (i + 1) % nk;
+        } else if (p % 3 == 2) {
+            j = (i + nk / 2) % nk;
+        }
+        for (uint32_t li = 0; li < labels; li++, ci++) {
+            uint64_t seed = ((uint64_t)C->ci << 48) ^ ((uint64_t)i << 32) ^ ((uint64_t)j << 16) ^ li;
+            if (ca1_case(S, C, &Gc, &Gn, kid[i], kf[i], kid[j], kf[j], &seed, ci % stride == 0)) return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * exa:prop14-fails (a), (d) and (d'): the two labels of a row give one L* (and so one high edge), the
+ * minimum of the brute-force class; their children are one node, and L* = I, the skip. (a) G(0, 2),
+ * w0 = w1 = |1>, the labels -I and Z; (d) G(1, 2), w0 = w1 = |01> + |10> + |11>, the labels I and
+ * -Z_a Z_b CZ_ab; (d') as (d), I and CZ_ab (a, b the child qubits, here 1 and 2).
+ */
+static int
+ca1_prop14_session(const lgs_session_t *S)
+{
+    ca1_ctx_t *C = (ca1_ctx_t *)S->ctx;
+    const uint32_t m = S->n - 1;
+    lgo_group_t Gc;
+    ca_group(S, 1, &Gc);
+    const uint64_t f = S->k == 0 ? UINT64_C(0x2) : UINT64_C(0xe);
+    const LIMDD e = ca_bool_edge(S, 1, f);
+    const uint64_t s = glimdd_stab_at(1, limdd_target(e));
+    test_assert(s != GLIMDD_STAB_TRIVIAL);
+    lgo_cx w[LGO_MAX_DIM];
+    ca_bool_dense(f, m, m, w);
+    /* Digits in the oracle's order (15): at m = 2 the set {1, 2} first, then {1} and {2}. */
+    static const uint8_t none[3] = { 0, 0, 0 }, z1[3] = { 1, 0, 0 }, zzcz[3] = { 1, 1, 1 }, cz[3] = { 1, 0, 0 };
+    const LIMDD_LIM rows[3][2] = {
+        { ca_label(S, 1, none, EVBDD_MIN_ONE), ca_label(S, 1, z1, EVBDD_ONE) },
+        { ca_label(S, 1, none, EVBDD_ONE), ca_label(S, 1, zzcz, EVBDD_MIN_ONE) },
+        { ca_label(S, 1, none, EVBDD_ONE), ca_label(S, 1, cz, EVBDD_ONE) },
+    };
+    const int first = S->k == 0 ? 0 : 1, end = S->k == 0 ? 1 : 3;
+    static const char *const name[3] = { "(a)", "(d)", "(d')" };
+    for (int r = first; r < end; r++) {
+        LIMDD_LIM L[2], U[2];
+        for (int i = 0; i < 2; i++) L[i] = glimdd_min_coset_diag(0, rows[r][i], s, s, LIMDD_COSET_NODE, &U[i]);
+        lgo_lim_t bo, Lo;
+        if (ca_oracle(S, rows[r][0], 1, &bo) || ca_oracle(S, L[0], 1, &Lo)) return 1;
+        lgo_set_t Cl;
+        lgo_set_init(&Cl, &Gc);
+        lgo_class_brute(&Gc, w, w, &bo, true, &Cl);
+        const lgo_lim_t mn = lgo_set_min(&Cl);
+        lgo_set_free(&Cl);
+        C->prop14.cases++;
+        if (L[0] != L[1] || L[0] != LIMDD_LIM_IDENTITY || !lgo_lim_eq(&Gc, &Lo, &mn))
+            ca_fail(&C->prop14, "exa:prop14-fails %s: L* %" PRIu64 " and %" PRIu64 ", I is %" PRIu64 ", or not the class's minimum", name[r],
+                    L[0], L[1], (uint64_t)LIMDD_LIM_IDENTITY);
+        /*
+         * MakeEdge's returned edges (step T5, D121 (b)): at (a) and (d) the two labels are one state, so one edge;
+         * at (d') I and CZ are two states of one class: one target, the child's, and two root labels, I and the
+         * deposit R[0]^1 R[0,1]^1 R[0,2]^1 (order (15) at level 0 on three qubits: {0,1}, {0,2}, {1,2}, {0}, {1}, {2}).
+         */
+        LIMDD me[2];
+        for (int i = 0; i < 2; i++) me[i] = glimdd_makeedge(0, e, limdd_bundle(rows[r][i], limdd_target(e)));
+        C->prop14.cases++;
+        if (r < 2 && me[0] != me[1]) ca_fail(&C->prop14, "exa:prop14-fails %s: MakeEdge gives two edges for one state", name[r]);
+        static const uint8_t dep[6] = { 1, 1, 0, 1, 0, 0 };
+        if (r == 2 && (limdd_target(me[0]) != limdd_target(e) || limdd_target(me[1]) != limdd_target(e) || limdd_label(me[0]) != LIMDD_LIM_IDENTITY ||
+                       limdd_label(me[1]) != ca_label(S, 0, dep, EVBDD_ONE)))
+            ca_fail(&C->prop14, "exa:prop14-fails (d'): MakeEdge's edges are not I and R[0]^1 R[0,1]^1 R[0,2]^1 on the child's node");
+    }
+    return 0;
+}
+
+/*
+ * MC0's key (design 1.5). (a) The scalar i, a label of no digit read at levels 2 and 1, at var 1 and then at
+ * var 0, with trivial stores: L* = I both times, and the undo R_4 on qubit var, a control on the node's
+ * level, so a key without the level hands var 0 the undo of var 1. (b) One label with the store of |++> low
+ * and two high stores, |0+> whose row R_1 reduces its top digit on {1} and |++> which reduces nothing: a key
+ * without the high store hands the second call the first's L*. Each result against the brute-force class,
+ * each undo on dense vectors. q = 4, k = 0, n = 3.
+ */
+static int
+ca1_cache_session(const lgs_session_t *S)
+{
+    ca1_ctx_t *C = (ca1_ctx_t *)S->ctx;
+    test_assert(S->n == 3 && S->k == 0 && S->q == 4 && S->backend == QISQ2_MAP);
+    const LIMDD_LIM bi = glimdd_lim_scalar(qisq2_lookup(0, 1, 0, 1, 1, 1, 0, 1));
+    for (uint32_t var = 2; var-- > 0;) {
+        const uint32_t m = S->n - var - 1;
+        lgo_group_t Gc, Gn;
+        ca_group(S, var + 1, &Gc);
+        ca_group(S, var, &Gn);
+        LIMDD_LIM U;
+        const LIMDD_LIM L = glimdd_min_coset_diag(var, bi, GLIMDD_STAB_TRIVIAL, GLIMDD_STAB_TRIVIAL, LIMDD_COSET_NODE, &U);
+        lgo_lim_t bo, Lo, Uo;
+        if (ca_oracle(S, bi, var + 1, &bo) || ca_oracle(S, L, var + 1, &Lo) || ca_oracle(S, U, var, &Uo)) return 1;
+        lgo_cx w[LGO_MAX_DIM], v[LGO_MAX_DIM], vs[LGO_MAX_DIM], out[LGO_MAX_DIM];
+        ca_bool_dense((UINT64_C(1) << (UINT32_C(1) << m)) - 1, m, m, w);
+        lgo_node_vec(&Gc, w, w, &bo, v);
+        lgo_node_vec(&Gc, w, w, &Lo, vs);
+        lgo_apply(&Gn, &Uo, vs, out);
+        C->cache.cases++;
+        if (L != LIMDD_LIM_IDENTITY || !lgo_vequal(out, v, Gn.N, 1e-9 * lgo_vnorm(v, Gn.N)))
+            ca_fail(&C->cache, "the scalar i at var %u with trivial stores: L* %" PRIu64 " (I is %" PRIu64 "), or the undo is wrong", var, L,
+                    (uint64_t)LIMDD_LIM_IDENTITY);
+    }
+
+    lgo_group_t Gc, Gn;
+    ca_group(S, 1, &Gc);
+    ca_group(S, 0, &Gn);
+    static const uint8_t d12[2] = { 1, 2 };
+    const LIMDD_LIM b = ca_label(S, 1, d12, EVBDD_ONE);
+    static const uint64_t fh[2] = { UINT64_C(0x3), UINT64_C(0xf) };     /* |0+> and |++> on qubits 1 and 2 */
+    const uint64_t sl = glimdd_stab_at(1, limdd_target(ca_bool_edge(S, 1, UINT64_C(0xf))));
+    test_assert(sl == GLIMDD_STAB_TRIVIAL);
+    LIMDD_LIM Ls[2];
+    for (int i = 0; i < 2; i++) {
+        const uint64_t sr = glimdd_stab_at(1, limdd_target(ca_bool_edge(S, 1, fh[i])));
+        test_assert((sr == GLIMDD_STAB_TRIVIAL) == (i == 1));
+        LIMDD_LIM U;
+        Ls[i] = glimdd_min_coset_diag(0, b, sl, sr, LIMDD_COSET_NODE, &U);
+        lgo_lim_t bo, Lo;
+        if (ca_oracle(S, b, 1, &bo) || ca_oracle(S, Ls[i], 1, &Lo)) return 1;
+        lgo_cx w0[LGO_MAX_DIM], w1[LGO_MAX_DIM];
+        ca_bool_dense(UINT64_C(0xf), 2, 2, w0);
+        ca_bool_dense(fh[i], 2, 2, w1);
+        lgo_set_t Cl;
+        lgo_set_init(&Cl, &Gc);
+        lgo_class_brute(&Gc, w0, w1, &bo, true, &Cl);
+        const lgo_lim_t mn = lgo_set_min(&Cl);
+        lgo_set_free(&Cl);
+        C->cache.cases++;
+        if (!lgo_lim_eq(&Gc, &Lo, &mn) &&
+            ca_fail(&C->cache, "R_4[1] R_4[2]^2 with the high store of %s: L* is not the class's minimum", i == 0 ? "|0+>" : "|++>"))
+            ca1_show(&Gc, &bo, &Lo, &mn);
+    }
+    C->cache.cases++;
+    if (Ls[0] == Ls[1]) ca_fail(&C->cache, "the two high stores give one L*, %" PRIu64, Ls[0]);
+    return 0;
+}
+
+static int
+ca1(void)
+{
+    ca1_ctx_t C;
+    memset(&C, 0, sizeof(C));
+    C.full = ca_full_scale();
+    C.brute.part = C.formula.part = C.scalars.part = C.undo.part = C.skip.part = C.prop14.part = C.cache.part = "ca1";
+    C.brute.name = "L* against the brute-force class";
+    C.formula.name = "L* against prop:class";
+    C.scalars.name = "lem:scalars (iii)";
+    C.undo.name = "the undo";
+    C.skip.name = "the skip";
+    C.prop14.name = "exa:prop14-fails";
+    C.cache.name = "MC0's key";
+    for (uint32_t i = 0; i < CA1_NCELL; i++) {
+        const ca1_cell_t *c = &ca1_cells[i];
+        C.ci = i;
+        lgs_session_t S = lgs_session_of(c->m + 1, c->k, c->q, 8 % c->q == 0 ? QISQ2_MAP : COMP_HASHMAP, ca1_session);
+        S.ctx = &C;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "ca1: cell (m, k, q) = (%u, %u, %u)\n", c->m, c->k, c->q);
+            return 1;
+        }
+    }
+    lgs_session_t S = lgs_session_of(2, 0, 2, QISQ2_MAP, ca1_prop14_session);
+    S.ctx = &C;
+    if (lgs_session_run(&S)) return 1;
+    S = lgs_session_of(3, 1, 2, QISQ2_MAP, ca1_prop14_session);
+    S.ctx = &C;
+    if (lgs_session_run(&S)) return 1;
+    S = lgs_session_of(3, 0, 4, QISQ2_MAP, ca1_cache_session);
+    S.ctx = &C;
+    if (lgs_session_run(&S)) return 1;
+
+    printf("ca1: %u cells, %" PRIu64 " children made by hand (every support on 1 and 2 qubits, and %" PRIu64
+           " supports on 3 whose store has a non-unit pivot), %" PRIu64 " calls of min_coset NODE at the %s scale: %" PRIu64
+           " reach MC3, %" PRIu64 " of them with a store that has a non-unit pivot; %" PRIu64 " skips\n",
+           (unsigned)CA1_NCELL, C.kids, C.nonunit_kids, C.calls, C.full ? "full" : "default", C.reduce, C.nonunit_mc3, C.skips);
+    int bad = 0;
+    bad |= ca_print(&C.brute, "L* the least of the class by its definition, lgo_class_brute");
+    bad |= ca_print(&C.formula, "L* the least of D_{k-1} S0 b S1, lgo_class_formula, where its products are affordable");
+    bad |= ca_print(&C.scalars, "Z_C = <w_q> on the brute-force classes, and L* in its class the least of L* Z_C");
+    bad |= ca_print(&C.undo, "|0>w0 + |1> b w1 = U (|0>w0 + |1> L* w1) on dense vectors (prop:deposit)");
+    bad |= ca_print(&C.skip, "equal targets and L* = I exactly iff the node's state is skippable (lgo_skippable)");
+    bad |= ca_print(&C.prop14, "(a), (d) and (d'): the two labels of a row give one L*, I, the class's minimum; MakeEdge one edge at (a) and (d),"
+                               " one target and the root labels I and R[0]^1 R[0,1]^1 R[0,2]^1 at (d')");
+    bad |= ca_print(&C.cache, "one label at var 1 and 0, and with two high stores: each result its own");
+    test_assert(C.brute.cases > 0 && C.formula.cases > 0 && C.reduce > 0 && C.nonunit_mc3 > 0 && C.skips > 0);
+    test_assert(bad == 0);
+    return 0;
+}
+
+/* --- ca2: R4 on the fixtures' records, lgm3_r4 (CA2's reading, and CA1's row of the fixtures) ---------- */
+
+typedef struct {
+    ca_row_t star, skip, undo;
+    uint32_t ci;
+    uint64_t records, exact, skips, exact_undo;
+} ca2_ctx_t;
+
+/*
+ * Each record of lgm3_r4 on its cell, its nodes made by hand: glimdd_min_coset_diag NODE at the record's var,
+ * with the stores of t0 and t1 read at var + 1, on the label w D(b): L* = w w_q^j D(star), by handle on exact
+ * weights and by value on floats; the skip, t0 = t1 and L* = I, the record's; and U on dense vectors, as no
+ * witness is pinned (design 7.6).
+ */
+static int
+ca2_session(const lgs_session_t *S)
+{
+    ca2_ctx_t *X = (ca2_ctx_t *)S->ctx;
+    const lgm3_cell_t *cell = &lgm3_cell[X->ci];
+    ca_cell_t *C = (ca_cell_t *)malloc(sizeof(ca_cell_t));
+    test_assert(C != NULL);
+    if (ca_cell_build(C, S, cell)) return 1;
+    const bool exact = S->backend == QISQ2_MAP;
+    for (uint32_t ri = cell->r4; ri < (uint32_t)cell->r4 + cell->nr4; ri++) {
+        const lgm3_r4_t *rec = &lgm3_r4[ri];
+        const uint32_t var = rec->var, lv = var + 1;
+        test_assert(var < S->n);
+        LIMDD_TARG t0, t1;
+        uint32_t l0, l1;
+        if (ca_cell_target(C, rec->t0, &t0, &l0) || ca_cell_target(C, rec->t1, &t1, &l1)) return 1;
+        test_assert(l0 >= lv && l1 >= lv);
+        const uint64_t s0 = glimdd_stab_at(lv, t0), s1 = glimdd_stab_at(lv, t1);
+        const LIMDD_LIM b = ca_label(S, lv, &lgm3_u8[rec->b], ca_weight(rec->w));
+        LIMDD_LIM U = LIMDD_LIM_ZERO;
+        const LIMDD_LIM L = glimdd_min_coset_diag(var, b, s0, s1, LIMDD_COSET_NODE, &U);
+        const LIMDD_LIM want = ca_label(S, lv, &lgm3_u8[rec->star], wgt_mul(ca_weight(rec->w), glimdd_phase(rec->j)));
+        X->records++;
+        X->exact += rec->exact;
+        lgo_lim_t bo, Lo, Wo, Uo;
+        if (ca_oracle(S, b, lv, &bo) || ca_oracle(S, L, lv, &Lo) || ca_oracle(S, want, lv, &Wo) || ca_oracle(S, U, var, &Uo)) return 1;
+        lgo_group_t Gc, Gn;
+        ca_group(S, lv, &Gc);
+        ca_group(S, var, &Gn);
+        X->star.cases++;
+        if ((exact ? L != want : !lgo_lim_eq(&Gc, &Lo, &Wo)) &&
+            ca_fail(&X->star, "cell (%u, %u, %u), record %u at var %u: L* is not the record's w w_q^%u D(star)", S->n, S->k, S->q, ri, var,
+                    (unsigned)rec->j))
+            ca1_show(&Gc, &bo, &Lo, &Wo);
+        const bool sk = t0 == t1 && L == LIMDD_LIM_IDENTITY;
+        X->skips += sk;
+        X->skip.cases++;
+        if (sk != (rec->skip != 0))
+            ca_fail(&X->skip, "cell (%u, %u, %u), record %u: the skip %s, the record's %u", S->n, S->k, S->q, ri, sk ? "taken" : "not taken",
+                    (unsigned)rec->skip);
+        /* Every exact record of design 3.4 gets the exact check below: its children are the leaf, on exact weights. */
+        test_assert(!rec->exact || (exact && rec->t0 == LGM3_LEAF && rec->t1 == LGM3_LEAF));
+        if (exact && rec->t0 == LGM3_LEAF && rec->t1 == LGM3_LEAF) {
+            /*
+             * Both children the leaf, on exact weights: U = ctl_var(gt) (I (x) A) by M2's split, and the
+             * identity is A = I and gt L* = b, by handle. The records of design 3.4 are of this kind, and
+             * their double images have no correct digit, so the dense check below cannot read them.
+             */
+            bool flip = true;
+            LIMDD_LIM lo = LIMDD_LIM_ZERO, hi = LIMDD_LIM_ZERO;
+            limdd_group->split(U, var, &flip, &lo, &hi);
+            X->exact_undo++;
+            X->undo.cases++;
+            if (flip || lo != LIMDD_LIM_IDENTITY || limdd_group->mul(hi, L) != b)
+                ca_fail(&X->undo, "cell (%u, %u, %u), record %u: U split at var %u is not ctl(gt) with gt L* = b", S->n, S->k, S->q, ri, var);
+        }
+        if (!rec->exact) {
+            lgo_cx w0[LGO_MAX_DIM], w1[LGO_MAX_DIM], v[LGO_MAX_DIM], vs[LGO_MAX_DIM], out[LGO_MAX_DIM];
+            ca_cell_lifted(C, rec->t0, lv, w0);
+            ca_cell_lifted(C, rec->t1, lv, w1);
+            lgo_node_vec(&Gc, w0, w1, &bo, v);
+            lgo_node_vec(&Gc, w0, w1, &Lo, vs);
+            lgo_apply(&Gn, &Uo, vs, out);
+            X->undo.cases++;
+            if (!lgo_vequal(out, v, Gn.N, 1e-9 * fmax(1.0, lgo_vnorm(v, Gn.N))))
+                ca_fail(&X->undo, "cell (%u, %u, %u), record %u: U (|0>w0 + |1> L* w1) is not |0>w0 + |1> b w1", S->n, S->k, S->q, ri);
+        }
+    }
+    free(C);
+    return 0;
+}
+
+static int
+ca2_r4(void)
+{
+    ca2_ctx_t X;
+    memset(&X, 0, sizeof(X));
+    X.star.part = X.skip.part = X.undo.part = "ca2";
+    X.star.name = "L* of lgm3_r4";
+    X.skip.name = "the skip of lgm3_r4";
+    X.undo.name = "the undo on lgm3_r4";
+    for (uint32_t ci = 0; ci < LGM3_N_CELL; ci++) {
+        const lgm3_cell_t *cell = &lgm3_cell[ci];
+        if (cell->nr4 == 0) continue;
+        X.ci = ci;
+        lgs_session_t S = lgs_session_of(cell->n, cell->k, cell->q, 8 % cell->q == 0 ? QISQ2_MAP : COMP_HASHMAP, ca2_session);
+        S.ctx = &X;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "ca2: cell (n, k, q) = (%u, %u, %u)\n", cell->n, cell->k, cell->q);
+            return 1;
+        }
+    }
+    printf("ca2: lgm3_r4, %" PRIu64 " records on the fixtures' cells (%" PRIu64 " of them the exact ones of design 3.4), each on its"
+           " cell's nodes made by hand; %" PRIu64 " skips\n",
+           X.records, X.exact, X.skips);
+    printf("ca2: the undo checked exactly, by M2's split and product, on the %" PRIu64 " records on exact weights whose children are"
+           " both the leaf, and on dense vectors on the other records but design 3.4's\n",
+           X.exact_undo);
+    int bad = 0;
+    bad |= ca_print(&X.star, "L* = w w_q^j D(star) by handle on exact weights, by value on floats (CA1's row of the fixtures)");
+    bad |= ca_print(&X.skip, "t0 = t1 and L* = I exactly iff the record says skip");
+    bad |= ca_print(&X.undo, "|0>w0 + |1> b w1 = U (|0>w0 + |1> L* w1), on dense vectors or exactly");
+    test_assert(X.records == LGM3_N_R4 && X.exact == 28 && X.exact_undo >= 28);
+    test_assert(bad == 0);
+    return 0;
+}
+
+/* --- ca3: the root edge against the brute-force coset (CA3; design 1.4) ----------------------------- */
+
+typedef struct {
+    ca_row_t rec, coset, state, nodigit, snf0, snf1;
+    uint32_t ci;
+    bool full;
+    uint64_t records, targets, reduced, skipped_levels;
+} ca3_ctx_t;
+
+/* The records of lgm3_edge on their cell: glimdd_edge_canonical of (w D(d), target) at level is (w w_q^j D(min), target). */
+static int
+ca3_records_session(const lgs_session_t *S)
+{
+    ca3_ctx_t *X = (ca3_ctx_t *)S->ctx;
+    const lgm3_cell_t *cell = &lgm3_cell[X->ci];
+    ca_cell_t *C = (ca_cell_t *)malloc(sizeof(ca_cell_t));
+    test_assert(C != NULL);
+    if (ca_cell_build(C, S, cell)) return 1;
+    const bool exact = S->backend == QISQ2_MAP;
+    for (uint32_t ri = cell->edge; ri < (uint32_t)cell->edge + cell->nedge; ri++) {
+        const lgm3_edge_t *rec = &lgm3_edge[ri];
+        LIMDD_TARG t;
+        uint32_t lt;
+        if (ca_cell_target(C, rec->target, &t, &lt)) return 1;
+        const uint32_t level = rec->level;
+        test_assert(level <= lt && level < S->n);
+        const LIMDD_LIM A = ca_label(S, level, &lgm3_u8[rec->d], ca_weight(rec->w));
+        const LIMDD e = glimdd_edge_canonical(level, limdd_bundle(A, t));
+        const LIMDD_LIM want = ca_label(S, level, &lgm3_u8[rec->min], wgt_mul(ca_weight(rec->w), glimdd_phase(rec->j)));
+        X->records++;
+        lgo_lim_t Lo, Wo, Ao;
+        test_assert(!limdd_edge_is_zero(e) && limdd_target(e) == t);
+        if (ca_oracle(S, limdd_label(e), level, &Lo) || ca_oracle(S, want, level, &Wo) || ca_oracle(S, A, level, &Ao)) return 1;
+        lgo_group_t G;
+        ca_group(S, level, &G);
+        X->rec.cases++;
+        if ((exact ? limdd_label(e) != want : !lgo_lim_eq(&G, &Lo, &Wo)) &&
+            ca_fail(&X->rec, "cell (%u, %u, %u), record %u at level %u: not the record's w w_q^%u D(min)", S->n, S->k, S->q, ri, level,
+                    (unsigned)rec->j))
+            ca1_show(&G, &Ao, &Lo, &Wo);
+        lgo_cx lifted[LGO_MAX_DIM], a[LGO_MAX_DIM], l[LGO_MAX_DIM];
+        ca_cell_lifted(C, rec->target, level, lifted);
+        lgo_apply(&G, &Ao, lifted, a);
+        lgo_apply(&G, &Lo, lifted, l);
+        X->state.cases++;
+        if (!lgo_vequal(a, l, G.N, 1e-9 * fmax(1.0, lgo_vnorm(a, G.N))))
+            ca_fail(&X->state, "cell (%u, %u, %u), record %u: the root edge denotes another state", S->n, S->k, S->q, ri);
+    }
+    free(C);
+    return 0;
+}
+
+/*
+ * The cells of the brute-force rows: (n, k, q), targets the Boolean states on qubits 1 .. n - 1 made by hand,
+ * read at every level from their own down to 0. At n = 4 every support at the cheap cells, and a sample of
+ * them at (4, 1, 4), where the stabiliser at level 0 is a walk over 2^20 elements.
+ */
+typedef struct {
+    uint32_t n, k, q;
+} ca3_cell_t;
+
+static const ca3_cell_t ca3_cells[] = {
+    { 2, 0, 1 }, { 2, 0, 2 }, { 2, 1, 2 }, { 2, 0, 3 }, { 2, 0, 4 }, { 2, 1, 4 }, { 2, 0, 8 }, { 2, 1, 8 },
+    { 3, 0, 2 }, { 3, 1, 2 }, { 3, 2, 2 }, { 3, 0, 3 }, { 3, 1, 3 }, { 3, 0, 4 }, { 3, 1, 4 }, { 3, 2, 4 },
+    { 3, 0, 8 }, { 3, 1, 8 }, { 4, 0, 2 }, { 4, 1, 2 }, { 4, 0, 4 }, { 4, 1, 4 }, { 4, 0, 8 },
+};
+
+#define CA3_NCELL (sizeof(ca3_cells) / sizeof(ca3_cells[0]))
+
+/*
+ * One target t, the truth table f on qubits 1 .. n - 1, read at level: its stabiliser by brute force on the
+ * lifted state, and for random labels A, glimdd_edge_canonical(level, (A, t)): the target kept, the label the
+ * least of A Stab (def:snf, lem:normal (iii)), the state the same; a label without digits returned as it is
+ * (SN0). At k = 0 (lem:snf0) the digit on each skipped qubit j is A's, and every (R_q^d)_j is its own normal form.
+ */
+static int
+ca3_target(const lgs_session_t *S, ca3_ctx_t *X, LIMDD e1, uint64_t f, uint32_t level, uint64_t *seed, uint32_t labels)
+{
+    const LIMDD_TARG t = limdd_target(e1);
+    const uint32_t m = S->n - level, lt = limdd_level(t);
+    lgo_group_t G;
+    ca_group(S, level, &G);
+    if (ca_columns(S, level, &G)) return 1;
+    lgo_cx v[LGO_MAX_DIM];
+    ca_bool_dense(f, S->n - 1, m, v);
+    lgo_set_t St;
+    lgo_set_init(&St, &G);
+    lgo_stab(&G, v, &St);
+    X->reduced += glimdd_stab_at(level, t) != GLIMDD_STAB_TRIVIAL;
+    for (uint32_t li = 0; li <= labels; li++) {
+        /* The last label has no digit: SN0's case. */
+        const bool digits = li < labels;
+        const LIMDD_LIM A = ca_random_label(S, level, seed, digits);
+        const LIMDD in = limdd_bundle(A, t), e = glimdd_edge_canonical(level, in);
+        lgo_lim_t Ao, Lo;
+        test_assert(!limdd_edge_is_zero(e) && limdd_target(e) == t);
+        if (ca_oracle(S, A, level, &Ao) || ca_oracle(S, limdd_label(e), level, &Lo)) return 1;
+        if (!digits) {
+            X->nodigit.cases++;
+            if (e != in) ca_fail(&X->nodigit, "(%u, %u, %u), support %#" PRIx64 " at level %u: a label without digits changed", S->n, S->k, S->q, f, level);
+        }
+        lgo_set_t cos;
+        lgo_set_init(&cos, &G);
+        lgo_coset(&Ao, &St, &cos);
+        const lgo_lim_t mn = lgo_set_min(&cos);
+        lgo_set_free(&cos);
+        X->coset.cases++;
+        if (!lgo_lim_eq(&G, &Lo, &mn) &&
+            ca_fail(&X->coset, "(%u, %u, %u), support %#" PRIx64 " at level %u: the label is not the least of A Stab", S->n, S->k, S->q, f, level))
+            ca1_show(&G, &Ao, &Lo, &mn);
+        lgo_cx a[LGO_MAX_DIM], l[LGO_MAX_DIM];
+        lgo_apply(&G, &Ao, v, a);
+        lgo_apply(&G, &Lo, v, l);
+        X->state.cases++;
+        if (!lgo_vequal(a, l, G.N, 1e-9 * fmax(1.0, lgo_vnorm(a, G.N))))
+            ca_fail(&X->state, "(%u, %u, %u), support %#" PRIx64 " at level %u: the edge denotes another state", S->n, S->k, S->q, f, level);
+        if (S->k == 0) {
+            for (uint32_t j = level; j < lt && j < S->n; j++) {
+                const int c = G.pos[lgo_qubit_bit(G.m, (int)(j - level))];
+                X->snf0.cases++;
+                if (Lo.d[c] != Ao.d[c])
+                    ca_fail(&X->snf0, "(%u, %u, %u), support %#" PRIx64 " at level %u: the digit on the skipped qubit %u is %u, A's %u", S->n, S->k,
+                            S->q, f, level, j, (unsigned)Lo.d[c], (unsigned)Ao.d[c]);
+            }
+        }
+    }
+    if (S->k == 0) {
+        for (uint32_t j = level; j < lt && j < S->n; j++) {
+            X->skipped_levels++;
+            for (uint32_t d = 0; d < S->q; d++) {
+                uint8_t dd[LGO_MAX_SETS];
+                memset(dd, 0, sizeof(dd));
+                dd[G.pos[lgo_qubit_bit(G.m, (int)(j - level))]] = (uint8_t)d;
+                const LIMDD in = limdd_bundle(ca_label(S, level, dd, EVBDD_ONE), t);
+                X->snf0.cases++;
+                if (glimdd_edge_canonical(level, in) != in)
+                    ca_fail(&X->snf0, "(%u, %u, %u), support %#" PRIx64 " at level %u: (R_q^%u) on the skipped qubit %u is not its own normal form",
+                            S->n, S->k, S->q, f, level, d, j);
+            }
+        }
+    }
+    lgo_set_free(&St);
+    X->targets++;
+    return 0;
+}
+
+static int
+ca3_session(const lgs_session_t *S)
+{
+    ca3_ctx_t *X = (ca3_ctx_t *)S->ctx;
+    const uint32_t mt = S->n - 1;
+    const uint64_t last = (UINT64_C(1) << (UINT32_C(1) << mt)) - 1;
+    /* At (4, 1, 4) a sample of the supports, each read at every level; elsewhere every support. */
+    const bool sample = !X->full && S->n == 4 && S->k == 1 && S->q == 4;
+    const uint32_t labels = X->full ? 6 : 2;
+    for (uint64_t f = 1; f <= last; f++) {
+        if (sample && f % 37 != 1) continue;
+        const LIMDD e = ca_bool_edge(S, 1, f);
+        const uint32_t lt = limdd_level(limdd_target(e));
+        for (uint32_t level = 0; level <= lt && level < S->n; level++) {
+            uint64_t seed = ((uint64_t)X->ci << 48) ^ (f << 8) ^ level;
+            if (ca3_target(S, X, e, f, level, &seed, labels)) return 1;
+        }
+    }
+    return 0;
+}
+
+/*
+ * rem:snf1: with qubit 1 equal to 1 on the whole support of the target (|1> on qubit 1, n = 2, k = 1), the
+ * row of w_q^-1 R_q on qubit 1, lifted, trades the digit on {0, 1} for the digit on {0}: the coset of I holds
+ * (R_q^-c)_0 (CR_q^c)_01 for every c, the note's example (R_4^3)_0 (CR_4)_01 at c = 1, q = 4. Each is
+ * brought to I by the root edge's reduction. At q = 2 and q = 4.
+ */
+static int
+ca3_snf1_session(const lgs_session_t *S)
+{
+    ca3_ctx_t *X = (ca3_ctx_t *)S->ctx;
+    test_assert(S->n == 2 && S->k == 1);
+    const LIMDD e1 = ca_bool_edge(S, 1, UINT64_C(0x2));
+    const LIMDD_TARG t = limdd_target(e1);
+    test_assert(limdd_level(t) == 1);
+    for (uint32_t c = 0; c < S->q; c++) {
+        /* At level 0 on two qubits, order (15): {0, 1}, then {0} and {1}. */
+        const uint8_t d[3] = { (uint8_t)c, (uint8_t)((S->q - c) % S->q), 0 };
+        const LIMDD e = glimdd_edge_canonical(0, limdd_bundle(ca_label(S, 0, d, EVBDD_ONE), t));
+        X->snf1.cases++;
+        if (limdd_label(e) != LIMDD_LIM_IDENTITY || limdd_target(e) != t)
+            ca_fail(&X->snf1, "q = %u: (R_q^-%u)_0 (CR_q^%u)_01 on |1> read at level 0 is not brought to I", S->q, c, c);
+    }
+    if (S->q == 4) {
+        static const uint8_t lit[3] = { 1, 3, 0 };
+        const LIMDD e = glimdd_edge_canonical(0, limdd_bundle(ca_label(S, 0, lit, EVBDD_ONE), t));
+        X->snf1.cases++;
+        if (limdd_label(e) != LIMDD_LIM_IDENTITY) ca_fail(&X->snf1, "the literal (R_4^3)_0 (CR_4)_01 is not brought to I");
+    }
+    return 0;
+}
+
+static int
+ca3(void)
+{
+    ca3_ctx_t X;
+    memset(&X, 0, sizeof(X));
+    X.full = ca_full_scale();
+    X.rec.part = X.coset.part = X.state.part = X.nodigit.part = X.snf0.part = X.snf1.part = "ca3";
+    X.rec.name = "lgm3_edge";
+    X.coset.name = "the least of A Stab";
+    X.state.name = "the state";
+    X.nodigit.name = "SN0";
+    X.snf0.name = "lem:snf0";
+    X.snf1.name = "rem:snf1";
+    for (uint32_t ci = 0; ci < LGM3_N_CELL; ci++) {
+        const lgm3_cell_t *cell = &lgm3_cell[ci];
+        if (cell->nedge == 0) continue;
+        X.ci = ci;
+        lgs_session_t S = lgs_session_of(cell->n, cell->k, cell->q, 8 % cell->q == 0 ? QISQ2_MAP : COMP_HASHMAP, ca3_records_session);
+        S.ctx = &X;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "ca3: cell (n, k, q) = (%u, %u, %u)\n", cell->n, cell->k, cell->q);
+            return 1;
+        }
+    }
+    for (uint32_t i = 0; i < CA3_NCELL; i++) {
+        const ca3_cell_t *c = &ca3_cells[i];
+        X.ci = i;
+        lgs_session_t S = lgs_session_of(c->n, c->k, c->q, 8 % c->q == 0 ? QISQ2_MAP : COMP_HASHMAP, ca3_session);
+        S.ctx = &X;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "ca3: cell (n, k, q) = (%u, %u, %u)\n", c->n, c->k, c->q);
+            return 1;
+        }
+    }
+    for (uint32_t q = 2; q <= 4; q += 2) {
+        lgs_session_t S = lgs_session_of(2, 1, q, QISQ2_MAP, ca3_snf1_session);
+        S.ctx = &X;
+        if (lgs_session_run(&S)) return 1;
+    }
+    printf("ca3: lgm3_edge, %" PRIu64 " records; %" PRIu64 " (target, level) pairs of %u cells made by hand, %" PRIu64
+           " of them with a nontrivial store, at the %s scale\n",
+           X.records, X.targets, (unsigned)CA3_NCELL, X.reduced, X.full ? "full" : "default");
+    int bad = 0;
+    bad |= ca_print(&X.rec, "the root edge (w w_q^j D(min), target), by handle on exact weights, by value on floats");
+    bad |= ca_print(&X.coset, "the label the least of A Stab(lift t), by lgo_stab and lgo_coset (def:snf, lem:normal (iii))");
+    bad |= ca_print(&X.state, "the root edge denotes the state it was given");
+    bad |= ca_print(&X.nodigit, "a label without digits returned as it is");
+    printf("ca3: lem:snf0: %" PRIu64 " skipped levels at k = 0\n", X.skipped_levels);
+    bad |= ca_print(&X.snf0, "at k = 0 the digit on a skipped qubit is the label's, and every (R_q^d)_j its own normal form");
+    bad |= ca_print(&X.snf1, "(R_q^-c)_0 (CR_q^c)_01 on |1> brought to I for every c, at q = 2 and 4, and the note's literal");
+    test_assert(X.records == LGM3_N_EDGE && X.reduced > 0 && X.skipped_levels > 0);
+    test_assert(bad == 0);
+    return 0;
+}
+
+/* --- Step T5: MakeEdge, what the parts share ---------------------------------------------------------- */
+
+/* The steps a MakeEdge call ends in, numbered as the fixtures' LGM3_ME_*. */
+static const char *const ca_step_name[6] = { "ME1 (zero)", "ME2 (dead low)", "ME2 (dead high)", "ME3 (equal)", "ME6 (skip)", "ME7 (node)" };
+
+/* The calling worker's own counters (design 7.5): zeros before its first count. */
+static glimdd_stats_t
+ca_own(void)
+{
+    glimdd_stats_t s;
+    if (glimdd_tls_block == NULL) memset(&s, 0, sizeof(s));
+    else s = glimdd_tls_block->stats;
+    return s;
+}
+
+/*
+ * One MakeEdge, and the step it ends in (LGM3_ME_*), read from the calling worker's own counter block before
+ * and after the call: makeedge counts once, and exactly one of zero, dead_low, dead_high, equal, skip and
+ * node once (design 7.5). MakeEdge makes no Lace call, so the call is the calling worker's alone.
+ */
+static LIMDD
+ca_makeedge(uint32_t var, LIMDD low, LIMDD high, int *step)
+{
+    const glimdd_stats_t a = ca_own();
+    const LIMDD e = glimdd_makeedge(var, low, high);
+    const glimdd_stats_t b = ca_own();
+    const uint64_t d[6] = { b.zero - a.zero, b.dead_low - a.dead_low, b.dead_high - a.dead_high, b.equal - a.equal, b.skip - a.skip,
+                            b.node - a.node };
+    int st = -1;
+    uint64_t moved = 0;
+    for (int i = 0; i < 6; i++) {
+        if (d[i] != 0) st = i;
+        moved += d[i];
+    }
+    if (b.makeedge != a.makeedge + 1 || moved != 1) {
+        fprintf(stderr, "ca_makeedge: one call counted makeedge %" PRIu64 " times and %" PRIu64 " steps, not once and one\n",
+                b.makeedge - a.makeedge, moved);
+        exit(1);
+    }
+    *step = st;
+    return e;
+}
+
+/* An exact value of the oracle header, or its double, as a weight of the session's table: 0 within 1e-12 on floats, as BD1's callers do. */
+static EVBDD_WGT
+ca_q8_weight(bool exact, lgq8_t x, lgo_cx z)
+{
+    if (sylvan_get_edge_weight_type() == WGT_QISQ2) {
+        if (!exact) {
+            fprintf(stderr, "ca_q8_weight: a value outside Q(zeta_8) asked for on exact weights\n");
+            exit(1);
+        }
+        long num[4];
+        unsigned long den[4];
+        lgq8_qisq2(x, num, den);
+        return qisq2_lookup(num[0], den[0], num[1], den[1], num[2], den[2], num[3], den[3]);
+    }
+    if (hypot(z.re, z.im) < 1e-12) return EVBDD_ZERO;
+    return complex_lookup(z.re, z.im);
+}
+
+/*
+ * The direct build of the fixtures, and of design 7.6: the edge read at `level` of the amplitudes w of the n
+ * qubits (the oracle's order), restricted to the prefix y of `level` bits, by one MakeEdge per prefix, low half
+ * first; the step of each call into dec[2^level - 1 + y] where dec is not NULL. A plain recursion on the calling
+ * worker, so each step is read from its block (design 7.5).
+ */
+static LIMDD
+ca_direct(const lgs_session_t *S, const EVBDD_WGT *w, uint32_t level, uint64_t y, uint8_t *dec)
+{
+    if (level == S->n) return w[y] == EVBDD_ZERO ? limdd_zero_edge() : limdd_bundle(glimdd_lim_scalar(w[y]), LIMDD_TERMINAL);
+    const LIMDD lo = ca_direct(S, w, level + 1, 2 * y, dec), hi = ca_direct(S, w, level + 1, 2 * y + 1, dec);
+    int step = -1;
+    const LIMDD e = ca_makeedge(level, lo, hi, &step);
+    if (dec != NULL) dec[(UINT64_C(1) << level) - 1 + y] = (uint8_t)step;
+    return e;
+}
+
+/* BD1's callback on amplitudes kept as weights, in the oracle's order: bit j of y is qubit j, which lgs_rev turns round. */
+typedef struct {
+    const EVBDD_WGT *w;
+    uint32_t n;
+} ca_amps_t;
+
+static EVBDD_WGT
+ca_amp_fn(uint64_t y, void *ctx)
+{
+    const ca_amps_t *A = (const ca_amps_t *)ctx;
+    return A->w[lgs_rev(y, A->n)];
+}
+
+/*
+ * BD1 on amplitudes kept as weights. Design 5 has the callback look a weight up at the leaf, so that no index is
+ * held across a collection that remaps the weights; no part of this test collects, so the indices stay valid.
+ */
+static LIMDD
+ca_bd1(const lgs_session_t *S, const EVBDD_WGT *w)
+{
+    ca_amps_t A = { w, S->n };
+    return glimdd_from_amps(ca_amp_fn, &A);
+}
+
+/* BD1's callback on a state of the corpus: the weight looked up at the leaf, from the exact value or the double. */
+static EVBDD_WGT
+ca_corpus_fn(uint64_t y, void *ctx)
+{
+    const lgc_state_t *s = (const lgc_state_t *)((const void *const *)ctx)[0];
+    const uint32_t n = *(const uint32_t *)((const void *const *)ctx)[1];
+    const uint64_t yo = lgs_rev(y, n);
+    return ca_q8_weight(s->exact, s->a[yo], s->z[yo]);
+}
+
+static LIMDD
+ca_bd1_corpus(const lgs_session_t *S, const lgc_state_t *s)
+{
+    const void *ctx[2] = { s, &S->n };
+    return glimdd_from_amps(ca_corpus_fn, (void *)ctx);
+}
+
+/* The weights of a state of the corpus, in the oracle's order. */
+static void
+ca_corpus_weights(const lgs_session_t *S, const lgc_state_t *s, EVBDD_WGT *w)
+{
+    for (uint64_t y = 0; y < (UINT64_C(1) << S->n); y++) w[y] = ca_q8_weight(s->exact, s->a[y], s->z[y]);
+}
+
+/* Whether e denotes the dense vector v (the oracle's order), within 1e-9 of its norm. */
+static bool
+ca_denotes(const lgs_session_t *S, LIMDD e, const lgo_cx *v)
+{
+    lgo_cx got[LGO_MAX_DIM];
+    lgs_dense(e, S->n, got);
+    const uint32_t N = UINT32_C(1) << S->n;
+    return lgo_vequal(got, v, N, 1e-9 * fmax(1.0, lgo_vnorm(v, N)));
+}
+
+/* The state of the node t at var on its n - var qubits, read through (I, t) with the qubits above var 0, in the oracle's order. */
+static void
+ca_node_state(const lgs_session_t *S, LIMDD_TARG t, lgo_cx *v)
+{
+    const uint32_t var = t == LIMDD_TERMINAL ? S->n : limdd_node_var(t), m = S->n - var;
+    const LIMDD e = limdd_bundle(LIMDD_LIM_IDENTITY, t);
+    for (uint64_t y = 0; y < (UINT64_C(1) << m); y++) v[y] = lgs_amp(e, S->n, y);
+}
+
+/* The distinct nodes an edge reaches, children first, into a list the caller keeps (a walk of one session). */
+typedef struct {
+    LIMDD_TARG *t;
+    size_t n, cap;
+} ca_nodes_t;
+
+static bool
+ca_nodes_has(const ca_nodes_t *L, LIMDD_TARG t)
+{
+    for (size_t i = 0; i < L->n; i++)
+        if (L->t[i] == t) return true;
+    return false;
+}
+
+static int
+ca_nodes_walk(ca_nodes_t *L, LIMDD e)
+{
+    if (limdd_edge_is_zero(e)) return 0;
+    const LIMDD_TARG t = limdd_target(e);
+    if (t == LIMDD_TERMINAL || ca_nodes_has(L, t)) return 0;
+    if (ca_nodes_walk(L, limdd_node_low(t)) || ca_nodes_walk(L, limdd_node_high(t))) return 1;
+    if (L->n == L->cap) {
+        L->cap = L->cap == 0 ? 64 : 2 * L->cap;
+        L->t = (LIMDD_TARG *)realloc(L->t, L->cap * sizeof(LIMDD_TARG));
+        test_assert(L->t != NULL);
+    }
+    L->t[L->n++] = t;
+    return 0;
+}
+
+/* The sum of the steps of glimdd_stats_t over sessions, for CA11. */
+static glimdd_stats_t ca11_sum;
+static uint32_t ca11_sessions;
+
+/* Adds the session's counters to CA11's sum: between operations, before the session's quit frees them. */
+static void
+ca11_add(void)
+{
+    glimdd_stats_t s;
+    glimdd_stats_read(&s);
+#define CA11_ADD(f) ca11_sum.f += s.f;
+    GLIMDD_STATS_FIELDS(CA11_ADD)
+#undef CA11_ADD
+    ca11_sessions++;
+}
+
+/* --- ca7 and ca4: the fixtures' states and MakeEdge records (lgm3_state, lgm3_mk; design 7.6) --------- */
+
+typedef struct {
+    ca_row_t root, counts, dec, dense, bd1, table, mkroot, mkdec, mkstate, fresh;
+    uint32_t ci;
+    bool states, mk;                    /* which records the cells' sessions read: ca7's, ca4's */
+    uint64_t nstates, nmk, calls, steps[6], mksteps[6];
+} cafx_ctx_t;
+
+/* The library's edge of a fixture's target r with label l: the zero edge for LGM3_ZERO. */
+static LIMDD
+cafx_edge(const ca_cell_t *C, int16_t r, LIMDD_LIM l)
+{
+    if (r == LGM3_ZERO) return limdd_zero_edge();
+    LIMDD_TARG t;
+    uint32_t level;
+    (void)ca_cell_target(C, r, &t, &level);
+    return limdd_bundle(l, t);
+}
+
+/* Whether e is the fixture's edge (l, r) read at level: by handle on exact weights, by target and value on floats. */
+static bool
+cafx_same(const lgs_session_t *S, const ca_cell_t *C, LIMDD e, int16_t r, LIMDD_LIM l, uint32_t level)
+{
+    if (r == LGM3_ZERO) return limdd_edge_is_zero(e);
+    const LIMDD want = cafx_edge(C, r, l);
+    if (S->backend == QISQ2_MAP) return e == want;
+    if (limdd_edge_is_zero(e) || limdd_target(e) != limdd_target(want)) return false;
+    lgo_lim_t a, b;
+    lgo_group_t G;
+    ca_group(S, level, &G);
+    if (ca_oracle(S, limdd_label(e), level, &a) || ca_oracle(S, l, level, &b)) return false;
+    return lgo_lim_eq(&G, &a, &b);
+}
+
+/*
+ * A cell of the fixtures in a session of its own, its node list made by hand first (ca_cell_build). Then every
+ * lgm3_state record by the direct build, MakeEdge per prefix: the root edge the record's (amps[y0] w_q^root_j
+ * D(root_d) on the root's node), the per-level counts limdd_quasi_counts gives the record's stored and quasi,
+ * and the step of every call the record's dec; the dense vector the amplitudes'; BD1 on the same amplitudes the
+ * same edge. And every lgm3_mk record: MakeEdge on its two edges, labels not reduced, gives its root and its step,
+ * and denotes |0>|low> + |1>|high>. A MakeEdge whose node is not on the list makes a node the hand did not:
+ * the table holds the cell's nodes and no other at the end.
+ */
+static int
+cafx_session(const lgs_session_t *S)
+{
+    cafx_ctx_t *X = (cafx_ctx_t *)S->ctx;
+    const lgm3_cell_t *cell = &lgm3_cell[X->ci];
+    ca_cell_t *C = (ca_cell_t *)malloc(sizeof(ca_cell_t));
+    test_assert(C != NULL);
+    if (ca_cell_build(C, S, cell)) return 1;
+    test_assert(limdd_node_table_count() == cell->nnode);
+    const uint32_t n = S->n, N = UINT32_C(1) << n;
+    lgo_group_t G0;
+    ca_group(S, 0, &G0);
+    for (uint32_t ri = cell->state; X->states && ri < (uint32_t)cell->state + cell->nstate; ri++) {
+        const lgm3_state_t *rec = &lgm3_state[ri];
+        EVBDD_WGT w[LGO_MAX_DIM];
+        lgo_cx v[LGO_MAX_DIM];
+        int64_t y0 = -1;
+        for (uint32_t y = 0; y < N; y++) {
+            const uint16_t wi = lgm3_a[rec->amps + y];
+            w[y] = ca_weight(wi);
+            v[y] = ca_wvalue(wi);
+            if (y0 < 0 && wi != 0) y0 = y;
+        }
+        uint8_t dec[LGO_MAX_DIM];
+        memset(dec, 0xff, sizeof(dec));
+        const LIMDD e = ca_direct(S, w, 0, 0, dec);
+        X->nstates++;
+        X->calls += N - 1;
+        /* The root edge. */
+        const LIMDD_LIM want = y0 < 0 ? LIMDD_LIM_ZERO
+                                      : ca_label(S, 0, &lgm3_u8[rec->root_d], wgt_mul(ca_weight(lgm3_a[rec->amps + (uint32_t)y0]), glimdd_phase(rec->root_j)));
+        X->root.cases++;
+        if (!cafx_same(S, C, e, rec->root, want, 0))
+            ca_fail(&X->root, "cell (%u, %u, %u), state %u (%s): the root edge is not the record's", n, S->k, S->q, ri, lgm3_family[rec->family]);
+        /* The counts. */
+        size_t stored[4] = { 0 }, quasi[4] = { 0 };
+        (void)limdd_quasi_counts(e, stored, quasi, n);
+        X->counts.cases++;
+        for (uint32_t i = 0; i < n; i++) {
+            if (stored[i] != rec->stored[i] || quasi[i] != rec->quasi[i]) {
+                ca_fail(&X->counts, "cell (%u, %u, %u), state %u: level %u has %zu stored and %zu quasi, the record %u and %u", n, S->k, S->q, ri, i,
+                        stored[i], quasi[i], (unsigned)rec->stored[i], (unsigned)rec->quasi[i]);
+                break;
+            }
+        }
+        /* The step of every call. */
+        X->dec.cases++;
+        for (uint32_t c = 0; c + 1 < N; c++) {
+            const uint8_t r = lgm3_u8[rec->dec + c];
+            if (dec[c] < 6) X->steps[dec[c]]++;
+            if (dec[c] != r) {
+                ca_fail(&X->dec, "cell (%u, %u, %u), state %u: call %u ends in %s, the record's in %s", n, S->k, S->q, ri, c,
+                        dec[c] < 6 ? ca_step_name[dec[c]] : "no step", r < 6 ? ca_step_name[r] : "no step");
+                break;
+            }
+        }
+        X->dense.cases++;
+        if (!ca_denotes(S, e, v)) ca_fail(&X->dense, "cell (%u, %u, %u), state %u: the edge denotes another vector", n, S->k, S->q, ri);
+        X->bd1.cases++;
+        if (ca_bd1(S, w) != e) ca_fail(&X->bd1, "cell (%u, %u, %u), state %u: BD1 builds another edge than the direct build", n, S->k, S->q, ri);
+    }
+    for (uint32_t ri = cell->mk; X->mk && ri < (uint32_t)cell->mk + cell->nmk; ri++) {
+        const lgm3_mk_t *rec = &lgm3_mk[ri];
+        const uint32_t var = rec->var, lv = var + 1;
+        const LIMDD low = cafx_edge(C, rec->low, rec->low == LGM3_ZERO ? LIMDD_LIM_ZERO : ca_label(S, lv, &lgm3_u8[rec->low_d], ca_weight(rec->low_w)));
+        const LIMDD high =
+            cafx_edge(C, rec->high, rec->high == LGM3_ZERO ? LIMDD_LIM_ZERO : ca_label(S, lv, &lgm3_u8[rec->high_d], ca_weight(rec->high_w)));
+        int step = -1;
+        const LIMDD e = ca_makeedge(var, low, high, &step);
+        X->nmk++;
+        X->mksteps[step]++;
+        X->mkdec.cases++;
+        if (step != rec->dec)
+            ca_fail(&X->mkdec, "cell (%u, %u, %u), record %u at var %u: MakeEdge ends in %s, the record's in %s", n, S->k, S->q, ri, var, ca_step_name[step],
+                    rec->dec < 6 ? ca_step_name[rec->dec] : "no step");
+        const LIMDD_LIM want = rec->root == LGM3_ZERO ? LIMDD_LIM_ZERO : ca_label(S, var, &lgm3_u8[rec->root_d], ca_weight(rec->root_w));
+        X->mkroot.cases++;
+        if (!cafx_same(S, C, e, rec->root, want, var))
+            ca_fail(&X->mkroot, "cell (%u, %u, %u), record %u at var %u: the root edge is not the record's", n, S->k, S->q, ri, var);
+        /* The state: |0>|low> + |1>|high> on the n - var qubits, each read at var + 1. */
+        lgo_group_t Gc, Gv;
+        ca_group(S, lv, &Gc);
+        ca_group(S, var, &Gv);
+        lgo_cx w0[LGO_MAX_DIM], w1[LGO_MAX_DIM], want_v[LGO_MAX_DIM], got[LGO_MAX_DIM];
+        memset(w0, 0, sizeof(w0));
+        memset(w1, 0, sizeof(w1));
+        for (int side = 0; side < 2; side++) {
+            const LIMDD in = side == 0 ? low : high;
+            if (limdd_edge_is_zero(in)) continue;
+            lgo_lim_t A;
+            if (ca_oracle(S, limdd_label(in), lv, &A)) return 1;
+            lgo_cx lifted[LGO_MAX_DIM];
+            ca_cell_lifted(C, side == 0 ? rec->low : rec->high, lv, lifted);
+            lgo_apply(&Gc, &A, lifted, side == 0 ? w0 : w1);
+        }
+        memcpy(want_v, w0, Gc.N * sizeof(lgo_cx));
+        memcpy(want_v + Gc.N, w1, Gc.N * sizeof(lgo_cx));
+        memset(got, 0, sizeof(got));
+        if (!limdd_edge_is_zero(e)) {
+            lgo_lim_t R;
+            if (ca_oracle(S, limdd_label(e), var, &R)) return 1;
+            lgo_cx lifted[LGO_MAX_DIM];
+            const LIMDD_TARG t = limdd_target(e);
+            ca_node_state(S, t, lifted);
+            lgo_cx up[LGO_MAX_DIM];
+            const uint32_t lt = t == LIMDD_TERMINAL ? n : limdd_node_var(t);
+            lgo_lift(lifted, (int)(n - lt), (int)(lt - var), up);
+            lgo_apply(&Gv, &R, up, got);
+        }
+        X->mkstate.cases++;
+        if (!lgo_vequal(got, want_v, Gv.N, 1e-9 * fmax(1.0, lgo_vnorm(want_v, Gv.N))))
+            ca_fail(&X->mkstate, "cell (%u, %u, %u), record %u at var %u: the edge does not denote |0>|low> + |1>|high>", n, S->k, S->q, ri, var);
+    }
+    X->table.cases++;
+    if (limdd_node_table_count() != cell->nnode)
+        ca_fail(&X->table, "cell (%u, %u, %u): %zu nodes in the table, the cell's list %u", n, S->k, S->q, limdd_node_table_count(),
+                (unsigned)cell->nnode);
+    ca11_add();
+    free(C);
+    return 0;
+}
+
+/*
+ * CA5's fresh session (design 7.1): each state record of a cell built alone in a node table of its own, which then
+ * holds the nodes the state reaches and nothing else, so that a node interned before the skip test shows: the
+ * table's count is the sum of the record's stored counts. The node table is made anew by a quit and an init of the
+ * same spec on the session's workers, as t0counters does.
+ */
+static int
+cafx_fresh_session(const lgs_session_t *S)
+{
+    cafx_ctx_t *X = (cafx_ctx_t *)S->ctx;
+    const lgm3_cell_t *cell = &lgm3_cell[X->ci];
+    const uint32_t N = UINT32_C(1) << S->n;
+    for (uint32_t ri = cell->state; ri < (uint32_t)cell->state + cell->nstate; ri++) {
+        const lgm3_state_t *rec = &lgm3_state[ri];
+        t0_session_again(S);
+        EVBDD_WGT w[LGO_MAX_DIM];
+        for (uint32_t y = 0; y < N; y++) w[y] = ca_weight(lgm3_a[rec->amps + y]);
+        (void)ca_direct(S, w, 0, 0, NULL);
+        size_t want = 0;
+        for (uint32_t i = 0; i < S->n; i++) want += rec->stored[i];
+        X->fresh.cases++;
+        if (limdd_node_table_count() != want)
+            ca_fail(&X->fresh, "cell (%u, %u, %u), state %u alone in a fresh table: %zu nodes, the state reaches %zu", S->n, S->k, S->q, ri,
+                    limdd_node_table_count(), want);
+    }
+    return 0;
+}
+
+/* Every cell of the fixtures in a session of its own, reading the records X asks for; ca7's also in fresh tables. */
+static int
+cafx_cells(cafx_ctx_t *X)
+{
+    X->root.part = X->counts.part = X->dec.part = X->dense.part = X->bd1.part = X->table.part = X->fresh.part = X->states ? "ca7" : "ca4";
+    X->mkroot.part = X->mkdec.part = X->mkstate.part = "ca4";
+    X->root.name = "lgm3_state's root edges";
+    X->counts.name = "lgm3_state's per-level counts";
+    X->dec.name = "lgm3_state's steps";
+    X->dense.name = "lgm3_state's vectors";
+    X->bd1.name = "BD1 on lgm3_state";
+    X->table.name = "the cells' node tables";
+    X->fresh.name = "a state alone in a fresh table";
+    X->mkroot.name = "lgm3_mk's root edges";
+    X->mkdec.name = "lgm3_mk's steps";
+    X->mkstate.name = "lgm3_mk's states";
+    for (uint32_t ci = 0; ci < LGM3_N_CELL; ci++) {
+        const lgm3_cell_t *cell = &lgm3_cell[ci];
+        X->ci = ci;
+        lgs_session_t S = lgs_session_of(cell->n, cell->k, cell->q, 8 % cell->q == 0 ? QISQ2_MAP : COMP_HASHMAP, cafx_session);
+        S.workers = 1;
+        S.ctx = X;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "%s: cell (n, k, q) = (%u, %u, %u)\n", X->table.part, cell->n, cell->k, cell->q);
+            return 1;
+        }
+        if (!X->states) continue;
+        S.fn = cafx_fresh_session;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "ca7: cell (n, k, q) = (%u, %u, %u), fresh tables\n", cell->n, cell->k, cell->q);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* CA7's reading of lgm3_state, with what CA2 (the steps), CA5 (equal edges, the fresh table) and CA6 (the counts) read of it. */
+static int
+ca7_fixtures(void)
+{
+    cafx_ctx_t X;
+    memset(&X, 0, sizeof(X));
+    X.states = true;
+    if (cafx_cells(&X)) return 1;
+    printf("ca7: lgm3_state, %" PRIu64 " records on %d cells, each cell's nodes made by hand first: %" PRIu64 " MakeEdge calls of the direct"
+           " build, ending in ME1 %" PRIu64 ", ME2 %" PRIu64 " and %" PRIu64 ", ME3 %" PRIu64 ", ME6 %" PRIu64 ", ME7 %" PRIu64 "\n",
+           X.nstates, LGM3_N_CELL, X.calls, X.steps[0], X.steps[1], X.steps[2], X.steps[3], X.steps[4], X.steps[5]);
+    int bad = 0;
+    bad |= ca_print(&X.root, "the root edge (amps[y0] w_q^root_j D(root_d), root), by handle on exact weights, by value on floats (thm:canon)");
+    bad |= ca_print(&X.counts, "limdd_quasi_counts = the record's stored and quasi, level by level (prop:counts, CA6)");
+    bad |= ca_print(&X.dec, "every MakeEdge call of the direct build ends in the record's step (CA2's decisions)");
+    bad |= ca_print(&X.dense, "the edge denotes the amplitudes");
+    bad |= ca_print(&X.bd1, "BD1 on the same amplitudes gives the same edge (CA5: equal states, equal edges)");
+    bad |= ca_print(&X.table, "after a cell's records the node table holds its node list and nothing else");
+    bad |= ca_print(&X.fresh, "each state alone in a fresh node table: the table holds the nodes it reaches (CA5)");
+    test_assert(X.nstates == LGM3_N_STATE);
+    test_assert(bad == 0);
+    return 0;
+}
+
+/* CA4's reading of lgm3_mk. */
+static int
+ca4_fixtures(void)
+{
+    cafx_ctx_t X;
+    memset(&X, 0, sizeof(X));
+    X.mk = true;
+    if (cafx_cells(&X)) return 1;
+    printf("ca4: lgm3_mk, %" PRIu64 " records, labels not reduced, each cell's nodes made by hand first: ending in ME1 %" PRIu64 ", ME2 %" PRIu64
+           " and %" PRIu64 ", ME3 %" PRIu64 ", ME6 %" PRIu64 ", ME7 %" PRIu64 "\n",
+           X.nmk, X.mksteps[0], X.mksteps[1], X.mksteps[2], X.mksteps[3], X.mksteps[4], X.mksteps[5]);
+    int bad = 0;
+    bad |= ca_print(&X.mkroot, "MakeEdge on labels not reduced gives the record's root edge, by handle on exact weights, by value on floats");
+    bad |= ca_print(&X.mkdec, "and ends in the record's step");
+    bad |= ca_print(&X.mkstate, "and denotes |0>|low> + |1>|high> on dense vectors");
+    bad |= ca_print(&X.table, "after a cell's records the node table holds its node list and nothing else");
+    test_assert(X.nmk == LGM3_N_MK);
+    test_assert(bad == 0);
+    return 0;
+}
+
+/* --- ca4: MakeEdge on arbitrary labels, against the direct build (CA4; thm:canon (d)) ------------------ */
+
+typedef struct {
+    ca_row_t state, direct, root, steps;
+    uint32_t ncalls;                    /* the calls of the cell's session */
+    uint64_t calls, coset_calls, steps_seen[6];
+} ca4_ctx_t;
+
+/* BD1's callback for a pool state of n - 1 qubits on the qubits 1 .. n - 1, its amplitudes kept as weights. */
+static EVBDD_WGT
+ca4_pool_fn(uint64_t y, void *ctx)
+{
+    const ca_amps_t *A = (const ca_amps_t *)ctx;
+    return A->w[lgs_rev(y >> 1, A->n - 1)];
+}
+
+/* A random label read at level 1: digits in Z_q on two sets in five, a scalar of the alphabet, nonzero. */
+static LIMDD_LIM
+ca4_label(const lgs_session_t *S, uint64_t *seed)
+{
+    lgo_group_t G;
+    ca_group(S, 1, &G);
+    uint8_t d[LGO_MAX_SETS];
+    memset(d, 0, sizeof(d));
+    for (int j = 0; j < G.M; j++) d[j] = ca_rng(seed) % 5 < 2 ? (uint8_t)(ca_rng(seed) % S->q) : 0;
+    return ca_label(S, 1, d, ca_scalar(S, seed));
+}
+
+/* The vector of the edge e read at `level` on the n - level qubits below it: its label on its target's state, lifted. */
+static int
+ca4_vector(const lgs_session_t *S, LIMDD e, uint32_t level, lgo_cx *v)
+{
+    lgo_group_t G;
+    ca_group(S, level, &G);
+    memset(v, 0, G.N * sizeof(lgo_cx));
+    if (limdd_edge_is_zero(e)) return 0;
+    const LIMDD_TARG t = limdd_target(e);
+    const uint32_t lt = t == LIMDD_TERMINAL ? S->n : limdd_node_var(t);
+    lgo_cx tv[LGO_MAX_DIM], up[LGO_MAX_DIM];
+    ca_node_state(S, t, tv);
+    lgo_lift(tv, (int)(S->n - lt), (int)(lt - level), up);
+    lgo_lim_t A;
+    if (ca_oracle(S, limdd_label(e), level, &A)) return 1;
+    lgo_apply(&G, &A, up, v);
+    return 0;
+}
+
+/*
+ * One cell: a pool of edges read at level 1, built by BD1 from random amplitudes over AL6, half of them sparse so
+ * that their targets have stores, dead nodes among them; then MakeEdge at var 0 on two edges of the pool with
+ * random labels times their own (not reduced), the same edge twice, or a zero edge. Each call: the edge denotes
+ * |0>|low> + |1>|high> on dense vectors; it is, by handle, the edge BD1 builds from the same amplitudes, read from
+ * the two inputs by limdd_eval (thm:canon (d)), so that an L* that leaves the state and the root's coset right but
+ * is not the least is seen (me5a_lowonly, me5a_first_cell); where the group is small, its root label is the least
+ * of its coset by brute force (def:snf). The steps ME2, ME3, ME6 and ME8 all occur, on labels not reduced.
+ */
+static int
+ca4_session(const lgs_session_t *S)
+{
+    ca4_ctx_t *X = (ca4_ctx_t *)S->ctx;
+    const uint32_t n = S->n, Nc = UINT32_C(1) << (n - 1), N = 2 * Nc;
+    uint64_t seed = S->seed;
+#define CA4_POOL 12
+    LIMDD pool[CA4_POOL];
+    for (int i = 0; i < CA4_POOL;) {
+        EVBDD_WGT w[LGO_MAX_DIM];
+        bool any = false;
+        for (uint32_t y = 0; y < Nc; y++) {
+            static const ca_value_t one = { 1, 1, 0, 1, 0, 1, 0, 1 }, minus = { -1, 1, 0, 1, 0, 1, 0, 1 }, im = { 0, 1, 0, 1, 1, 1, 0, 1 };
+            if (i % 2 == 0) {
+                w[y] = ca_value(&ca_alphabet[ca_rng(&seed) % CA_NALPHA]);
+                if (ca_rng(&seed) % 6 == 0) w[y] = EVBDD_ZERO;
+            } else {
+                const uint64_t r = ca_rng(&seed) % 6;
+                w[y] = r < 3 ? EVBDD_ZERO : ca_value(r == 3 ? &one : r == 4 ? &minus : &im);
+            }
+            any = any || w[y] != EVBDD_ZERO;
+        }
+        if (!any) continue;
+        ca_amps_t A = { w, n };
+        pool[i++] = RUN(glimdd_from_amps_task, 1, UINT64_C(0), ca4_pool_fn, &A);
+    }
+    lgo_group_t G0;
+    ca_group(S, 0, &G0);
+    const bool coset = G0.size <= (UINT64_C(1) << 14);
+    for (uint32_t it = 0; it < X->ncalls; it++) {
+        const LIMDD pa = pool[ca_rng(&seed) % CA4_POOL], pb = pool[ca_rng(&seed) % CA4_POOL];
+        const LIMDD a = limdd_bundle(limdd_group->mul(ca4_label(S, &seed), limdd_label(pa)), limdd_target(pa));
+        const uint64_t r = ca_rng(&seed) % 100;
+        LIMDD low = a, high = r < 15 ? a : limdd_bundle(limdd_group->mul(ca4_label(S, &seed), limdd_label(pb)), limdd_target(pb));
+        if (r >= 15 && r < 23) low = limdd_zero_edge();
+        else if (r >= 23 && r < 31) high = limdd_zero_edge();
+        int step = -1;
+        const LIMDD got = ca_makeedge(0, low, high, &step);
+        X->calls++;
+        X->steps_seen[step]++;
+        lgo_cx v0[LGO_MAX_DIM], v1[LGO_MAX_DIM], want[LGO_MAX_DIM], v[LGO_MAX_DIM];
+        if (ca4_vector(S, low, 1, v0) || ca4_vector(S, high, 1, v1) || ca4_vector(S, got, 0, v)) return 1;
+        memcpy(want, v0, Nc * sizeof(lgo_cx));
+        memcpy(want + Nc, v1, Nc * sizeof(lgo_cx));
+        X->state.cases++;
+        if (!lgo_vequal(v, want, N, 1e-9 * fmax(1.0, lgo_vnorm(want, N))))
+            ca_fail(&X->state, "(%u, %u, %u) call %u: the edge does not denote |0>|low> + |1>|high>", n, S->k, S->q, it);
+        /* The direct build of the same amplitudes, read from the inputs by limdd_eval: bit j of a basis word is qubit j. */
+        EVBDD_WGT direct[LGO_MAX_DIM];
+        for (uint32_t y = 0; y < N; y++) {
+            const uint64_t ylib = lgs_rev(y, n);
+            bool bits[64 * LIMDD_PAULI_WORDS];
+            for (uint32_t j = 0; j < n; j++) bits[j] = (ylib >> j) & 1u;
+            const LIMDD in = (y & Nc) != 0 ? high : low;
+            bits[0] = false;
+            direct[y] = limdd_edge_is_zero(in) ? EVBDD_ZERO : limdd_eval(in, bits, n);
+        }
+        X->direct.cases++;
+        if (ca_bd1(S, direct) != got) ca_fail(&X->direct, "(%u, %u, %u) call %u, %s: not the edge BD1 builds from the same amplitudes", n, S->k, S->q, it, ca_step_name[step]);
+        if (coset && !limdd_edge_is_zero(got)) {
+            const LIMDD_TARG t = limdd_target(got);
+            const uint32_t lt = t == LIMDD_TERMINAL ? n : limdd_node_var(t);
+            lgo_cx tv[LGO_MAX_DIM], up[LGO_MAX_DIM];
+            ca_node_state(S, t, tv);
+            lgo_lift(tv, (int)(n - lt), (int)lt, up);
+            lgo_set_t St, cos;
+            lgo_set_init(&St, &G0);
+            lgo_set_init(&cos, &G0);
+            lgo_stab(&G0, up, &St);
+            lgo_lim_t R;
+            if (ca_oracle(S, limdd_label(got), 0, &R)) return 1;
+            lgo_coset(&R, &St, &cos);
+            const lgo_lim_t mn = lgo_set_min(&cos);
+            X->coset_calls++;
+            X->root.cases++;
+            if (!lgo_lim_eq(&G0, &R, &mn) && ca_fail(&X->root, "(%u, %u, %u) call %u: the root label is not the least of its coset", n, S->k, S->q, it))
+                ca1_show(&G0, &R, &R, &mn);
+            lgo_set_free(&St);
+            lgo_set_free(&cos);
+        }
+    }
+    ca11_add();
+    return 0;
+}
+
+/* The cells of CA4's pool, all on exact weights: n = 3, and n >= 4 at k = 1 (design 7.1), with the calls of each. */
+static const struct {
+    uint32_t n, k, q, calls;
+} ca4_cells[] = { { 3, 0, 2, 300 }, { 3, 1, 2, 300 }, { 3, 1, 4, 300 }, { 3, 0, 8, 300 }, { 4, 1, 2, 400 }, { 4, 1, 4, 400 }, { 5, 1, 2, 300 } };
+
+static int
+ca4(void)
+{
+    if (ca4_fixtures()) return 1;
+    ca4_ctx_t X;
+    memset(&X, 0, sizeof(X));
+    X.state.part = X.direct.part = X.root.part = X.steps.part = "ca4";
+    X.state.name = "the state";
+    X.direct.name = "the direct build";
+    X.root.name = "the root label";
+    X.steps.name = "the steps";
+    const bool full = ca_full_scale();
+    for (size_t i = 0; i < sizeof(ca4_cells) / sizeof(ca4_cells[0]); i++) {
+        lgs_session_t S = lgs_session_of(ca4_cells[i].n, ca4_cells[i].k, ca4_cells[i].q, QISQ2_MAP, ca4_session);
+        S.ctx = &X;
+        X.ncalls = full ? 4 * ca4_cells[i].calls : ca4_cells[i].calls;
+        S.seed = UINT64_C(0xca4) * 1000 + i;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "ca4: cell (n, k, q) = (%u, %u, %u)\n", ca4_cells[i].n, ca4_cells[i].k, ca4_cells[i].q);
+            return 1;
+        }
+    }
+    printf("ca4: %" PRIu64 " MakeEdge calls on a pool of targets with dead nodes, labels not reduced, at the %s scale, ending in ME1 %" PRIu64
+           ", ME2 %" PRIu64 " and %" PRIu64 ", ME3 %" PRIu64 ", ME6 %" PRIu64 ", ME7 %" PRIu64 "; %" PRIu64 " roots against the brute-force coset\n",
+           X.calls, full ? "full" : "default", X.steps_seen[0], X.steps_seen[1], X.steps_seen[2], X.steps_seen[3], X.steps_seen[4],
+           X.steps_seen[5], X.coset_calls);
+    X.steps.cases = 4;
+    if (X.steps_seen[1] + X.steps_seen[2] == 0 || X.steps_seen[3] == 0 || X.steps_seen[4] == 0 || X.steps_seen[5] == 0)
+        ca_fail(&X.steps, "not every one of ME2, ME3, ME6 and ME8 occurred");
+    int bad = 0;
+    bad |= ca_print(&X.state, "the edge denotes |0>|low> + |1>|high> on dense vectors");
+    bad |= ca_print(&X.direct, "it is, by handle, the edge BD1 builds from the same amplitudes (thm:canon (d))");
+    bad |= ca_print(&X.root, "its root label is the least of its coset, where the group is small (def:snf)");
+    bad |= ca_print(&X.steps, "ME2, ME3, ME6 and ME8 each occur on labels not reduced");
+    test_assert(bad == 0);
+    return 0;
+}
+
+/* --- ca2, ca5, ca6, ca7: states through MakeEdge against the oracle ------------------------------- */
+
+/*
+ * The rows of CA2, CA5, CA6 and CA7 on states given by their amplitudes, in one checker whose rows a part
+ * switches on. Each state is built by the direct build (MakeEdge per prefix, each call's step read) and by BD1:
+ *   dense      the edge denotes the amplitudes, and BD1 gives the same edge (equal states, equal edges);
+ *   counts     limdd_quasi_counts = lgo_level_counts, level by level (prop:counts, CA6);
+ *   skip       every call of the direct build skips its level (ME3 or ME6) iff the state of its prefix is
+ *              skippable by lgo_skippable (lem:skipcond, lem:orbit, cor:stateprop), and by lgo_skippable_brute
+ *              where its group is small (CA2); a skip by ME6 is L* = I exactly, so a skippable node whose L*
+ *              missed I by an index would end in ME7 and fail here (lem:classI);
+ *   stored     every node the edge reaches denotes a state that is not skippable, and none has two equal edges
+ *              (thm:canon (b), CA5);
+ *   orbit      over the states of a session, two have one root target iff lgo_equiv says they are equivalent
+ *              (thm:canon (c), CA5), checked against one state per target, so that a pair is compared through
+ *              the representatives; another support, or moduli that are not proportional, rule a pair out first,
+ *              as a diagonal label keeps the support and scales every modulus by one |lambda|;
+ *   rebuild    each state times a random diagonal label h, built again: the same target, and h^-1 times its
+ *              root label, brought to its skip normal form on that target, is the state's own edge (CA5);
+ *   lift       |+> (x) u for the states u on n - 1 qubits: its edge skips level 0 and lands on the target of
+ *              u's edge read at level 1, and the lifts join the orbit row (lem:liftequiv, cor:levels; CA5).
+ */
+#define CAST_HASH (UINT32_C(1) << 16)       /* buckets of the orbit row's two chained tables */
+
+typedef struct {
+    ca_row_t dense, counts, skip, brute, stored, orbit, rebuild, lift;
+    bool counts_on, skip_on, stored_on, orbit_on, rebuild_on, lift_on;
+    uint64_t states, calls, skips, brute_calls, nodes, classes, equiv_calls, rebuilds, lifts;
+    /*
+     * The session's representatives for the orbit row, one per root target: vector, target and support, in two
+     * chained tables, by target and by support (a diagonal label keeps the support, so equivalent states share it).
+     */
+    lgo_cx (*v)[LGO_MAX_DIM];
+    LIMDD_TARG *t;
+    uint32_t *support;
+    int32_t *next_t, *next_s, *head_t, *head_s;
+    uint32_t nv, cap;
+} cast_ctx_t;
+
+static bool
+cast_zero(const lgo_cx *v, uint32_t N)
+{
+    return lgo_vnorm(v, N) <= 1e-12;
+}
+
+/* Whether |a| and |b| are proportional, entry by entry: a diagonal label scales every modulus by one |lambda|. */
+static bool
+cast_moduli(const lgo_cx *a, const lgo_cx *b, uint32_t N)
+{
+    const double na = lgo_vnorm(a, N), nb = lgo_vnorm(b, N);
+    for (uint32_t y = 0; y < N; y++)
+        if (fabs(lgo_cabs(a[y]) / na - lgo_cabs(b[y]) / nb) > 1e-9) return false;
+    return true;
+}
+
+/* The support of v, as a mask of the basis states, and the bucket of a key. */
+static uint32_t
+cast_support(const lgo_cx *v, uint32_t N)
+{
+    const double tol = 1e-12 * lgo_vnorm(v, N);
+    uint32_t m = 0;
+    for (uint32_t y = 0; y < N; y++)
+        if (lgo_cabs(v[y]) > tol) m |= UINT32_C(1) << y;
+    return m;
+}
+
+static uint32_t
+cast_bucket(uint64_t key)
+{
+    return (uint32_t)(lgs_mix(key) & (CAST_HASH - 1));
+}
+
+/* A new session: no representative. */
+static void
+cast_orbit_reset(cast_ctx_t *X)
+{
+    X->nv = 0;
+    if (X->head_t == NULL) {
+        X->head_t = (int32_t *)malloc(CAST_HASH * sizeof(int32_t));
+        X->head_s = (int32_t *)malloc(CAST_HASH * sizeof(int32_t));
+        if (X->head_t == NULL || X->head_s == NULL) {
+            fprintf(stderr, "cast_orbit: out of memory\n");
+            exit(1);
+        }
+    }
+    memset(X->head_t, 0xff, CAST_HASH * sizeof(int32_t));
+    memset(X->head_s, 0xff, CAST_HASH * sizeof(int32_t));
+}
+
+static void
+cast_orbit_free(cast_ctx_t *X)
+{
+    free(X->v);
+    free(X->t);
+    free(X->support);
+    free(X->next_t);
+    free(X->next_s);
+    free(X->head_t);
+    free(X->head_s);
+    X->v = NULL;
+    X->t = NULL;
+    X->support = NULL;
+    X->next_t = X->next_s = X->head_t = X->head_s = NULL;
+    X->nv = X->cap = 0;
+}
+
+/*
+ * The orbit row: the state v with root target t. The representative of t, if t has one, must be equivalent to v
+ * (so has v's support); a representative of another target with v's support and proportional moduli must not be.
+ * As every state that joins a target is equivalent to its representative, that compares every pair.
+ */
+static void
+cast_orbit(const lgs_session_t *S, cast_ctx_t *X, const lgo_group_t *G, const lgo_cx *v, LIMDD_TARG t, const char *what)
+{
+    const uint32_t N = G->N, sup = cast_support(v, N);
+    bool joined = false;
+    for (int32_t c = X->head_t[cast_bucket(t)]; c >= 0; c = X->next_t[c]) {
+        if (X->t[c] != t) continue;
+        joined = true;
+        X->equiv_calls++;
+        X->orbit.cases++;
+        if (X->support[c] != sup || !cast_moduli(X->v[c], v, N) || !lgo_equiv(G, X->v[c], v, NULL))
+            ca_fail(&X->orbit, "(%u, %u, %u) %s: the target of an earlier state, which is not equivalent to it", S->n, S->k, S->q, what);
+    }
+    for (int32_t c = X->head_s[cast_bucket(sup)]; c >= 0; c = X->next_s[c]) {
+        if (X->support[c] != sup || X->t[c] == t || !cast_moduli(X->v[c], v, N)) continue;
+        X->equiv_calls++;
+        X->orbit.cases++;
+        if (lgo_equiv(G, X->v[c], v, NULL))
+            ca_fail(&X->orbit, "(%u, %u, %u) %s: equivalent to an earlier state, and another target", S->n, S->k, S->q, what);
+    }
+    if (joined) return;
+    if (X->nv == X->cap) {
+        X->cap = X->cap == 0 ? 64 : 2 * X->cap;
+        X->v = (lgo_cx(*)[LGO_MAX_DIM])realloc(X->v, X->cap * sizeof(*X->v));
+        X->t = (LIMDD_TARG *)realloc(X->t, X->cap * sizeof(LIMDD_TARG));
+        X->support = (uint32_t *)realloc(X->support, X->cap * sizeof(uint32_t));
+        X->next_t = (int32_t *)realloc(X->next_t, X->cap * sizeof(int32_t));
+        X->next_s = (int32_t *)realloc(X->next_s, X->cap * sizeof(int32_t));
+        if (X->v == NULL || X->t == NULL || X->support == NULL || X->next_t == NULL || X->next_s == NULL) {
+            fprintf(stderr, "cast_orbit: out of memory\n");
+            exit(1);
+        }
+    }
+    const uint32_t c = X->nv++;
+    memcpy(X->v[c], v, N * sizeof(lgo_cx));
+    X->t[c] = t;
+    X->support[c] = sup;
+    X->next_t[c] = X->head_t[cast_bucket(t)];
+    X->head_t[cast_bucket(t)] = (int32_t)c;
+    X->next_s[c] = X->head_s[cast_bucket(sup)];
+    X->head_s[cast_bucket(sup)] = (int32_t)c;
+    X->classes++;
+}
+
+/* Whether lgo_skippable_brute's group (G modulo phase, every digit) is small enough to walk for each call. */
+static bool
+cast_brute_ok(const lgo_group_t *G)
+{
+    return G->enumerable && G->size <= 4096;
+}
+
+/* One state, its weights w and doubles v in the oracle's order, through the rows switched on; the edge to *out. */
+static int
+cast_state(const lgs_session_t *S, cast_ctx_t *X, const EVBDD_WGT *w, const lgo_cx *v, const char *what, LIMDD *out)
+{
+    const uint32_t n = S->n, N = UINT32_C(1) << n;
+    uint8_t dec[LGO_MAX_DIM];
+    memset(dec, 0xff, sizeof(dec));
+    const LIMDD e = ca_direct(S, w, 0, 0, dec);
+    *out = e;
+    X->states++;
+    X->dense.cases += 2;
+    if (!ca_denotes(S, e, v)) ca_fail(&X->dense, "(%u, %u, %u) %s: the edge denotes another vector", n, S->k, S->q, what);
+    if (ca_bd1(S, w) != e) ca_fail(&X->dense, "(%u, %u, %u) %s: BD1 builds another edge than the direct build", n, S->k, S->q, what);
+    if (X->counts_on && !cast_zero(v, N)) {
+        int quasi_o[LGO_MAX_QUBITS], stored_o[LGO_MAX_QUBITS];
+        lgo_level_counts((int)n, (int)S->k, (int)S->q, false, v, quasi_o, stored_o);
+        size_t stored[LGO_MAX_QUBITS] = { 0 }, quasi[LGO_MAX_QUBITS] = { 0 };
+        (void)limdd_quasi_counts(e, stored, quasi, n);
+        X->counts.cases++;
+        for (uint32_t i = 0; i < n; i++) {
+            if (stored[i] != (size_t)stored_o[i] || quasi[i] != (size_t)quasi_o[i]) {
+                ca_fail(&X->counts, "(%u, %u, %u) %s: level %u has %zu stored and %zu quasi, the oracle %d and %d", n, S->k, S->q, what, i, stored[i],
+                        quasi[i], stored_o[i], quasi_o[i]);
+                break;
+            }
+        }
+    }
+    if (X->skip_on) {
+        for (uint32_t i = 0; i < n; i++) {
+            const uint32_t m = n - i, Nr = UINT32_C(1) << m;
+            lgo_group_t G;
+            lgo_group_init(&G, (int)m, (int)S->k, (int)S->q, false);
+            for (uint32_t y = 0; y < (UINT32_C(1) << i); y++) {
+                const uint8_t st = dec[(UINT32_C(1) << i) - 1 + y];
+                const lgo_cx *s = v + (size_t)y * Nr;
+                test_assert(st < 6);
+                if (st == LGM3_ME_ZERO) {
+                    test_assert(cast_zero(s, Nr));
+                    continue;
+                }
+                const bool sk = st == LGM3_ME_EQUAL || st == LGM3_ME_SKIP, want = lgo_skippable(&G, s);
+                X->calls++;
+                X->skips += sk;
+                X->skip.cases++;
+                if (sk != want)
+                    ca_fail(&X->skip, "(%u, %u, %u) %s: the call at level %u, prefix %u, ends in %s, and its state is %sskippable", n, S->k, S->q, what, i, y,
+                            ca_step_name[st], want ? "" : "not ");
+                if (cast_brute_ok(&G)) {
+                    /* The call's decision against the definition as well; with the row above, lgo_skippable agrees with it. */
+                    const bool brute = lgo_skippable_brute(&G, s);
+                    X->brute_calls++;
+                    X->brute.cases++;
+                    if (sk != brute)
+                        ca_fail(&X->brute, "(%u, %u, %u) %s: the call at level %u, prefix %u, ends in %s, and by lgo_skippable_brute its state is %sskippable"
+                                " (lgo_skippable: %s)", n, S->k, S->q, what, i, y, ca_step_name[st], brute ? "" : "not ", want ? "skippable" : "not skippable");
+                }
+            }
+        }
+    }
+    if (X->stored_on) {
+        ca_nodes_t L;
+        memset(&L, 0, sizeof(L));
+        if (ca_nodes_walk(&L, e)) return 1;
+        for (size_t i = 0; i < L.n; i++) {
+            const LIMDD_TARG t = L.t[i];
+            const uint32_t var = limdd_node_var(t);
+            lgo_group_t G;
+            lgo_group_init(&G, (int)(n - var), (int)S->k, (int)S->q, false);
+            lgo_cx vt[LGO_MAX_DIM];
+            ca_node_state(S, t, vt);
+            X->nodes++;
+            X->stored.cases++;
+            if (lgo_skippable(&G, vt)) ca_fail(&X->stored, "(%u, %u, %u) %s: a node at var %u denotes a skippable state", n, S->k, S->q, what, var);
+            if (limdd_node_low(t) == limdd_node_high(t)) ca_fail(&X->stored, "(%u, %u, %u) %s: a node at var %u has two equal edges", n, S->k, S->q, what, var);
+        }
+        free(L.t);
+    }
+    if (X->orbit_on && !limdd_edge_is_zero(e)) {
+        lgo_group_t G;
+        ca_group(S, 0, &G);
+        cast_orbit(S, X, &G, v, limdd_target(e), what);
+    }
+    return 0;
+}
+
+/*
+ * CA5's rebuild: the state times h = lambda D(d), lambda of the alphabet and d random digits on every set of
+ * G(n, k, q), as weights through the session's own products: the same target, the vector h v, and h^-1 times the
+ * new root label in its skip normal form on that target is the state's edge.
+ */
+static int
+cast_rebuild(const lgs_session_t *S, cast_ctx_t *X, const EVBDD_WGT *w, const lgo_cx *v, LIMDD e, uint64_t *seed, const char *what)
+{
+    if (limdd_edge_is_zero(e)) return 0;
+    const uint32_t n = S->n, N = UINT32_C(1) << n;
+    lgo_group_t G;
+    ca_group(S, 0, &G);
+    uint8_t d[LGO_MAX_SETS];
+    memset(d, 0, sizeof(d));
+    for (int j = 0; j < G.M; j++) d[j] = (uint8_t)(ca_rng(seed) % S->q);
+    const EVBDD_WGT lambda = ca_value(&ca_alphabet[ca_rng(seed) % CA_NALPHA]);
+    const complex_t lc = weight_as_complex(lambda);
+    const lgo_lim_t ho = lgo_lim_make(&G, 0, d, lgo_c((double)lc.r, (double)lc.i));
+    lgo_cx hv[LGO_MAX_DIM];
+    lgo_apply(&G, &ho, v, hv);
+    EVBDD_WGT hw[LGO_MAX_DIM];
+    for (uint32_t y = 0; y < N; y++) hw[y] = wgt_mul(lambda, wgt_mul(glimdd_phase(lgo_fd(&G, d, y) % S->q), w[y]));
+    const LIMDD e2 = ca_bd1(S, hw);
+    X->rebuilds++;
+    X->rebuild.cases += 3;
+    if (limdd_edge_is_zero(e2) || limdd_target(e2) != limdd_target(e)) {
+        ca_fail(&X->rebuild, "(%u, %u, %u) %s: h times the state lands on another target", n, S->k, S->q, what);
+        return 0;
+    }
+    if (!ca_denotes(S, e2, hv)) ca_fail(&X->rebuild, "(%u, %u, %u) %s: the rebuild does not denote h times the state", n, S->k, S->q, what);
+    const LIMDD_LIM H = ca_label(S, 0, d, lambda);
+    const LIMDD_LIM back = limdd_group->mul(limdd_group->inverse(H), limdd_label(e2));
+    if (glimdd_edge_canonical(0, limdd_bundle(back, limdd_target(e))) != e)
+        ca_fail(&X->rebuild, "(%u, %u, %u) %s: h^-1 times the rebuild's root, in its skip normal form, is not the state's edge", n, S->k, S->q, what);
+    return 0;
+}
+
+/* BD1's callback on a corpus state of n - 1 qubits on the qubits 1 .. n - 1: qubit 0, bit 0 of y, is left out. */
+static EVBDD_WGT
+cast_lift_fn(uint64_t y, void *ctx)
+{
+    const lgc_state_t *s = (const lgc_state_t *)((const void *const *)ctx)[0];
+    const uint32_t n = *(const uint32_t *)((const void *const *)ctx)[1];
+    const uint64_t yo = lgs_rev(y >> 1, n - 1);
+    return ca_q8_weight(s->exact, s->a[yo], s->z[yo]);
+}
+
+/* CA5's lift row on a corpus state u of n - 1 qubits: |+> (x) u built at level 0, against u's edge read at level 1. */
+static int
+cast_lift(const lgs_session_t *S, cast_ctx_t *X, const lgc_state_t *u, const char *what)
+{
+    const uint32_t n = S->n, N = UINT32_C(1) << n;
+    const void *ctx[2] = { u, &S->n };
+    const LIMDD lifted = RUN(glimdd_from_amps_task, 0, UINT64_C(0), cast_lift_fn, (void *)ctx);
+    const LIMDD at1 = RUN(glimdd_from_amps_task, 1, UINT64_C(0), cast_lift_fn, (void *)ctx);
+    lgo_cx v[LGO_MAX_DIM];
+    for (uint32_t y = 0; y < N; y++) v[y] = u->z[y & (N / 2 - 1)];
+    X->lifts++;
+    X->lift.cases += 2;
+    if (limdd_edge_is_zero(lifted) || limdd_edge_is_zero(at1) || limdd_target(lifted) != limdd_target(at1) || limdd_level(limdd_target(lifted)) == 0) {
+        ca_fail(&X->lift, "(%u, %u, %u) %s: |+> (x) u does not skip level 0 onto the target of u read at level 1", n, S->k, S->q, what);
+        return 0;
+    }
+    if (!ca_denotes(S, lifted, v)) ca_fail(&X->lift, "(%u, %u, %u) %s: the lift denotes another vector", n, S->k, S->q, what);
+    if (X->orbit_on) {
+        lgo_group_t G;
+        ca_group(S, 0, &G);
+        cast_orbit(S, X, &G, v, limdd_target(lifted), what);
+    }
+    return 0;
+}
+
+/* The corpus of the session's n (and of n - 1 for the lifts), each state the session's backend can take, through the rows. */
+static int
+cast_corpus_session(const lgs_session_t *S)
+{
+    cast_ctx_t *X = (cast_ctx_t *)S->ctx;
+    cast_orbit_reset(X);
+    const bool exact = S->backend == QISQ2_MAP;
+    lgc_state_t *C = (lgc_state_t *)calloc(LGC_MAX_STATES, sizeof(lgc_state_t));
+    test_assert(C != NULL);
+    const size_t nc = lgc_corpus(S->n, S->seed, C);
+    uint64_t seed = S->seed ^ UINT64_C(0x5ca1ab1e);
+    for (size_t i = 0; i < nc; i++) {
+        if (exact && !C[i].exact) continue;
+        EVBDD_WGT w[LGO_MAX_DIM];
+        ca_corpus_weights(S, &C[i], w);
+        char what[64];
+        snprintf(what, sizeof(what), "corpus state %zu (%s)", i, C[i].family);
+        LIMDD e;
+        if (cast_state(S, X, w, C[i].z, what, &e)) return 1;
+        if (ca_bd1_corpus(S, &C[i]) != e) ca_fail(&X->dense, "(%u, %u, %u) %s: BD1 with lookups at the leaves builds another edge", S->n, S->k, S->q, what);
+        if (X->rebuild_on && cast_rebuild(S, X, w, C[i].z, e, &seed, what)) return 1;
+    }
+    if (X->lift_on && S->n >= 3) {
+        const size_t nl = lgc_corpus(S->n - 1, S->seed + 1, C);
+        for (size_t i = 0; i < nl; i++) {
+            if (exact && !C[i].exact) continue;
+            char what[64];
+            snprintf(what, sizeof(what), "lift of corpus state %zu (%s)", i, C[i].family);
+            if (cast_lift(S, X, &C[i], what)) return 1;
+        }
+    }
+    free(C);
+    ca11_add();
+    return 0;
+}
+
+/*
+ * The cells the corpus runs on in CA2, CA5 and CA6: cells of the grid where the oracle's groups are small enough
+ * for every state of the corpus; exact weights where q divides 8, floats at q = 3.
+ */
+typedef struct {
+    uint32_t n, k, q;
+} cast_cell_t;
+
+static const cast_cell_t cast_cells[] = {
+    { 2, 0, 2 }, { 2, 1, 2 }, { 2, 0, 4 }, { 2, 1, 8 }, { 2, 0, 3 }, { 3, 0, 1 }, { 3, 0, 2 }, { 3, 1, 2 }, { 3, 2, 2 },
+    { 3, 0, 4 }, { 3, 1, 4 }, { 3, 0, 8 }, { 3, 1, 8 }, { 3, 0, 3 }, { 3, 1, 3 }, { 4, 0, 2 }, { 4, 1, 2 }, { 4, 0, 4 },
+};
+
+#define CAST_NCELL (sizeof(cast_cells) / sizeof(cast_cells[0]))
+
+static void
+cast_names(cast_ctx_t *X, const char *part)
+{
+    X->dense.part = X->counts.part = X->skip.part = X->brute.part = X->stored.part = X->orbit.part = X->rebuild.part = X->lift.part = part;
+    X->dense.name = "the vector, and BD1";
+    X->counts.name = "the per-level counts";
+    X->skip.name = "the skip decisions";
+    X->brute.name = "the skip decisions against lgo_skippable_brute";
+    X->stored.name = "the stored nodes";
+    X->orbit.name = "the orbit partition";
+    X->rebuild.name = "the rebuild of h phi";
+    X->lift.name = "the lifts";
+}
+
+/* The corpus on every cell of cast_cells, in sessions on GLIMDD_TEST_WORKERS workers, through X's rows. */
+static int
+cast_corpus(cast_ctx_t *X, const char *part)
+{
+    cast_names(X, part);
+    for (uint32_t i = 0; i < CAST_NCELL; i++) {
+        const cast_cell_t *c = &cast_cells[i];
+        lgs_session_t S = lgs_session_of(c->n, c->k, c->q, 8 % c->q == 0 ? QISQ2_MAP : COMP_HASHMAP, cast_corpus_session);
+        S.ctx = X;
+        S.seed = UINT64_C(20261111000) + i;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "%s: cell (n, k, q) = (%u, %u, %u)\n", part, c->n, c->k, c->q);
+            return 1;
+        }
+    }
+    cast_orbit_free(X);
+    return 0;
+}
+
+/*
+ * CA2's literals. exa:entangled: in G(1, 2), w = |01> + |10> + |11> on qubits 1 and 2, the node |0>w + |1> CZ w is
+ * skippable though entangled: MakeEdge skips level 0, onto w's node, with the deposit ctl_0(Z_1 Z_2) Z_0, the root
+ * label R[0]^1 R[0,1]^1 R[0,2]^1 (design 1.7). S|+>w (cor:orbit0): (|0> + i|1>) (x) w with w = |1> on qubit 1, at
+ * k = 0, is skippable at q = 4, a skip onto w's node with R_4 on qubit 0, and not at q = 2, where i is no power of
+ * w_q: there a node at level 0.
+ */
+static int
+ca2_literal_session(const lgs_session_t *S)
+{
+    ca_row_t *R = (ca_row_t *)S->ctx;
+    const LIMDD one = limdd_one_edge(), zero = limdd_zero_edge();
+    R->cases++;
+    int step = -1;
+    if (S->k == 1) {
+        /* w on qubits 1, 2: |01> + |10> + |11> = |0>|1> + |1>|+>. */
+        const LIMDD_TARG z = limdd_makenode_flags(2, zero, one, glimdd_tflags(2, zero, one));
+        const LIMDD w = ca_makeedge(1, limdd_bundle(LIMDD_LIM_IDENTITY, z), one, &step);
+        test_assert(step == LGM3_ME_NODE && limdd_label(w) == LIMDD_LIM_IDENTITY);
+        /* CZ_12 read at level 1, order (15) on qubits 1, 2: {1, 2}, {1}, {2}. */
+        static const uint8_t cz[3] = { 1, 0, 0 };
+        const LIMDD e = ca_makeedge(0, w, limdd_bundle(ca_label(S, 1, cz, EVBDD_ONE), limdd_target(w)), &step);
+        /* At level 0 on three qubits: {0, 1}, {0, 2}, {1, 2}, {0}, {1}, {2}. */
+        static const uint8_t dep[6] = { 1, 1, 0, 1, 0, 0 };
+        const LIMDD_LIM want = ca_label(S, 0, dep, EVBDD_ONE);
+        if (step != LGM3_ME_SKIP || limdd_target(e) != limdd_target(w) || limdd_label(e) != want)
+            ca_fail(R, "exa:entangled: MakeEdge ends in %s, %s, with %s root label", step >= 0 ? ca_step_name[step] : "no step",
+                    limdd_target(e) == limdd_target(w) ? "on w's node" : "not on w's node", limdd_label(e) == want ? "the deposit's" : "another");
+        return 0;
+    }
+    const LIMDD_TARG t1 = limdd_makenode_flags(1, zero, one, glimdd_tflags(1, zero, one));
+    const LIMDD high = limdd_bundle(glimdd_lim_scalar(qisq2_lookup(0, 1, 0, 1, 1, 1, 0, 1)), t1);
+    const LIMDD e = ca_makeedge(0, limdd_bundle(LIMDD_LIM_IDENTITY, t1), high, &step);
+    if (S->q == 4) {
+        /* R_4 on qubit 0 read at level 0 on two qubits: {0}, {1}. */
+        static const uint8_t r4[2] = { 1, 0 };
+        if (step != LGM3_ME_SKIP || limdd_target(e) != t1 || limdd_label(e) != ca_label(S, 0, r4, EVBDD_ONE))
+            ca_fail(R, "S|+>w at q = 4: MakeEdge ends in %s, not a skip onto w's node with the label R_4 on qubit 0",
+                    step >= 0 ? ca_step_name[step] : "no step");
+    } else if (step != LGM3_ME_NODE || limdd_level(limdd_target(e)) != 0) {
+        ca_fail(R, "S|+>w at q = 2: MakeEdge ends in %s, not in a node at level 0", step >= 0 ? ca_step_name[step] : "no step");
+    }
+    return 0;
+}
+
+/*
+ * CA2 whole (design 7.1): its reading of lgm3_r4 is ca2_r4's (step T4), and part ca2 runs both. Here: the skip decision of
+ * every MakeEdge call of the corpus's direct builds against lgo_skippable and, where its group is small, against
+ * lgo_skippable_brute; a skip by ME6 is L* = I exactly (lem:classI); U is checked on dense vectors through each
+ * edge's vector (prop:deposit); and exa:entangled and S|+>w, literal.
+ */
+static int
+ca2_makeedge(void)
+{
+    cast_ctx_t X;
+    memset(&X, 0, sizeof(X));
+    X.skip_on = true;
+    if (cast_corpus(&X, "ca2")) return 1;
+    ca_row_t lit = { "ca2", "the literals", 0, 0 };
+    lgs_session_t S = lgs_session_of(3, 1, 2, QISQ2_MAP, ca2_literal_session);
+    S.ctx = &lit;
+    if (lgs_session_run(&S)) return 1;
+    for (uint32_t q = 2; q <= 4; q += 2) {
+        S = lgs_session_of(2, 0, q, QISQ2_MAP, ca2_literal_session);
+        S.ctx = &lit;
+        if (lgs_session_run(&S)) return 1;
+    }
+    printf("ca2: the corpus on %u cells, %" PRIu64 " states by the direct build and BD1, %" PRIu64 " MakeEdge calls on a nonzero state, %" PRIu64
+           " of them skips; %" PRIu64 " also against lgo_skippable_brute\n",
+           (unsigned)CAST_NCELL, X.states, X.calls, X.skips, X.brute_calls);
+    int bad = 0;
+    bad |= ca_print(&X.dense, "each edge denotes its state (U on dense vectors, prop:deposit), and BD1 gives the direct build's edge");
+    bad |= ca_print(&X.skip, "a call skips its level (ME3 or ME6, the latter L* = I exactly) iff its state is skippable (lgo_skippable)");
+    bad |= ca_print(&X.brute, "a call skips iff lgo_skippable_brute says its state is skippable, on those states");
+    bad |= ca_print(&lit, "exa:entangled: a skip onto w's node, root R[0]^1 R[0,1]^1 R[0,2]^1; S|+>w skipped at q = 4, a node at q = 2");
+    test_assert(X.skips > 0 && X.calls > X.skips && X.brute_calls > 0);
+    test_assert(bad == 0);
+    return 0;
+}
+
+/*
+ * CA5: the corpus, the lifts of the corpus of one qubit less, and each state times a random diagonal label, in one
+ * session per cell: equal states give equal edges (BD1 and the direct build), one target iff equivalent, the
+ * rebuild of h phi, lem:liftequiv through the lifts, and no stored node skippable or with two equal edges. Its
+ * fresh-table row is in ca7, on the fixtures' states.
+ */
+static int
+ca5(void)
+{
+    cast_ctx_t X;
+    memset(&X, 0, sizeof(X));
+    X.stored_on = X.orbit_on = X.rebuild_on = X.lift_on = true;
+    if (cast_corpus(&X, "ca5")) return 1;
+    printf("ca5: the corpus on %u cells: %" PRIu64 " states, %" PRIu64 " lifts, %" PRIu64 " rebuilds of h phi; %" PRIu64 " targets in all,"
+           " %" PRIu64 " pairs through lgo_equiv; %" PRIu64 " stored nodes\n",
+           (unsigned)CAST_NCELL, X.states, X.lifts, X.rebuilds, X.classes, X.equiv_calls, X.nodes);
+    int bad = 0;
+    bad |= ca_print(&X.dense, "each edge denotes its state, and BD1 gives the direct build's edge (equal states, equal edges)");
+    bad |= ca_print(&X.orbit, "two states have one root target iff lgo_equiv (thm:canon (c))");
+    bad |= ca_print(&X.rebuild, "h phi lands on phi's target, and h^-1 times its root reduces to phi's edge");
+    bad |= ca_print(&X.lift, "|+> (x) u skips level 0 onto u's target read at level 1 (lem:liftequiv)");
+    bad |= ca_print(&X.stored, "no stored node skippable, none with two equal edges (thm:canon (b))");
+    test_assert(X.rebuilds > 0 && X.lifts > 0 && X.nodes > 0 && X.equiv_calls > 0);
+    test_assert(bad == 0);
+    return 0;
+}
+
+/* CA6: limdd_quasi_counts = lgo_level_counts on the corpus; lgm3_state's counts are in ca7. */
+static int
+ca6(void)
+{
+    cast_ctx_t X;
+    memset(&X, 0, sizeof(X));
+    X.counts_on = true;
+    if (cast_corpus(&X, "ca6")) return 1;
+    printf("ca6: the corpus on %u cells, %" PRIu64 " states\n", (unsigned)CAST_NCELL, X.states);
+    int bad = 0;
+    bad |= ca_print(&X.dense, "each edge denotes its state, and BD1 gives the direct build's edge");
+    bad |= ca_print(&X.counts, "stored and quasi of limdd_quasi_counts = lgo_level_counts, level by level (prop:counts)");
+    test_assert(bad == 0);
+    return 0;
+}
+
+/* --- ca7: exhaustive alphabets (design 7.1, 7.3) ------------------------------------------------------ */
+
+/*
+ * Every nonzero vector of an alphabet on the cell's n qubits in one session, through every row of the checker:
+ * AL12 at n = 1, AL6 at n = 2 and {0, 1} at n = 3 at the default scale; {0, 1, -1} at n = 3 and {0, 1} at n = 4 with
+ * GLIMDD_TEST_SCALE=full. At q = 3, {0, 1, w_3, w_3^2, 2, i} at n = 1 and {0, 1, w_3} at n = 2 and 3. On Boolean
+ * states the orbit row has nothing to compare, as their orbits are singletons (cor:bool).
+ */
+static int
+ca7_session(const lgs_session_t *S)
+{
+    cast_ctx_t *X = (cast_ctx_t *)S->ctx;
+    cast_orbit_reset(X);
+    lgc_letter_t L[12];
+    const int na = lgc_alphabet((int)S->seed, L);
+    const uint32_t n = S->n, N = UINT32_C(1) << n;
+    uint64_t total = 1;
+    for (uint32_t y = 0; y < N; y++) total *= (uint64_t)na;
+    EVBDD_WGT lw[12];
+    for (int a = 0; a < na; a++) lw[a] = ca_q8_weight(L[a].exact, L[a].x, L[a].z);
+    for (uint64_t code = 1; code < total; code++) {
+        EVBDD_WGT w[LGO_MAX_DIM];
+        lgo_cx v[LGO_MAX_DIM];
+        uint64_t c = code;
+        for (uint32_t y = 0; y < N; y++, c /= (uint64_t)na) {
+            w[y] = lw[c % (uint64_t)na];
+            v[y] = L[c % (uint64_t)na].z;
+        }
+        char what[64];
+        snprintf(what, sizeof(what), "vector %" PRIu64 " of the alphabet", code);
+        LIMDD e;
+        if (cast_state(S, X, w, v, what, &e)) return 1;
+    }
+    ca11_add();
+    return 0;
+}
+
+static int
+ca7(void)
+{
+    cast_ctx_t X;
+    memset(&X, 0, sizeof(X));
+    X.counts_on = X.skip_on = X.stored_on = X.orbit_on = true;
+    cast_names(&X, "ca7");
+    const bool full = ca_full_scale();
+    uint64_t sessions = 0;
+    for (uint32_t ci = 0; ci < LGM3_N_CELL; ci++) {
+        const lgm3_cell_t *cell = &lgm3_cell[ci];
+        const bool q3 = cell->q == 3;
+        int which;
+        if (cell->n == 1) which = q3 ? LGC_AL_Q3A : LGC_AL12;
+        else if (cell->n == 2) which = q3 ? LGC_AL_Q3B : LGC_AL6;
+        else if (cell->n == 3) which = q3 ? LGC_AL_Q3B : full ? LGC_AL3 : LGC_AL2;
+        else if (full) which = LGC_AL2;
+        else continue;
+        lgs_session_t S = lgs_session_of(cell->n, cell->k, cell->q, 8 % cell->q == 0 ? QISQ2_MAP : COMP_HASHMAP, ca7_session);
+        /* n = 4 Boolean makes 65534 nodes in one table (design 7.1, CA7). */
+        if (cell->n == 4) S.node_t = (size_t)1 << 18;
+        S.seed = (uint64_t)which;
+        S.ctx = &X;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "ca7: cell (n, k, q) = (%u, %u, %u)\n", cell->n, cell->k, cell->q);
+            return 1;
+        }
+        sessions++;
+    }
+    cast_orbit_free(&X);
+    printf("ca7: exhaustive at the %s scale, %" PRIu64 " cells: %" PRIu64 " states, %" PRIu64 " MakeEdge calls on a nonzero state (%" PRIu64
+           " skips), %" PRIu64 " stored nodes, %" PRIu64 " targets, %" PRIu64 " pairs through lgo_equiv\n",
+           full ? "full" : "default", sessions, X.states, X.calls, X.skips, X.nodes, X.classes, X.equiv_calls);
+    int bad = 0;
+    bad |= ca_print(&X.dense, "each edge denotes its vector, and BD1 gives the direct build's edge");
+    bad |= ca_print(&X.counts, "limdd_quasi_counts = lgo_level_counts (CA6)");
+    bad |= ca_print(&X.skip, "a call skips iff its state is skippable (CA2)");
+    bad |= ca_print(&X.brute, "a call skips iff lgo_skippable_brute says its state is skippable");
+    bad |= ca_print(&X.stored, "no stored node skippable or with two equal edges (CA5)");
+    bad |= ca_print(&X.orbit, "one target iff equivalent (CA5)");
+    test_assert(bad == 0);
+    return 0;
+}
+
+/* --- ca9's rows of step T5: floats through MakeEdge (design 3.5, 3.6) ----------------------------------- */
+
+/*
+ * The noise test of design 3.5, under low normalisation, each base state in a session of its own, so in a weight
+ * table of its own: a noisy rebuild reaches the target of the noise-free state, and the same per-level counts. The
+ * unit arm: amplitudes in <w_q> and 0, under relative noise up to 2e-11, which the snap to 1 of the clean decides.
+ * The modulus-2 arm: amplitudes also 2 w_q^j, under noise of the phase alone, which the clean of residues decides.
+ * Half the bases have every second amplitude the one before times a power of w_q, so that the last level skips.
+ */
+typedef struct {
+    ca_row_t arm[2];
+    uint64_t rebuilds[2];
+    uint32_t base;                      /* the base of the session, the seed's */
+    bool mod2;
+} ca9n_ctx_t;
+
+typedef struct {
+    const lgo_cx *a;
+    uint32_t n;
+} ca9n_amps_t;
+
+static EVBDD_WGT
+ca9n_fn(uint64_t y, void *ctx)
+{
+    const ca9n_amps_t *A = (const ca9n_amps_t *)ctx;
+    const lgo_cx a = A->a[lgs_rev(y, A->n)];
+    return lgo_cabs(a) < 1e-12 ? EVBDD_ZERO : complex_lookup(a.re, a.im);
+}
+
+static double
+ca9n_unit(uint64_t *seed)
+{
+    return (double)(ca_rng(seed) >> 11) / 9007199254740992.0;
+}
+
+static int
+ca9n_session(const lgs_session_t *S)
+{
+    ca9n_ctx_t *X = (ca9n_ctx_t *)S->ctx;
+    const uint32_t n = S->n, N = UINT32_C(1) << n, q = S->q;
+    uint64_t seed = S->seed;
+    lgo_cx al[40];
+    int na = 0;
+    for (uint32_t j = 0; j < q; j++) al[na++] = lgo_omega((long)q, (long)j);
+    al[na++] = lgo_c(0.0, 0.0);
+    if (X->mod2)
+        for (uint32_t j = 0; j < q; j++) al[na++] = lgo_cscale(lgo_omega((long)q, (long)j), 2.0);
+    lgo_cx base[LGO_MAX_DIM], noisy[LGO_MAX_DIM];
+    for (uint32_t y = 0; y < N; y++) base[y] = al[ca_rng(&seed) % (uint64_t)na];
+    const bool pairs = (ca_rng(&seed) & 1) != 0;
+    const lgo_cx z = lgo_omega((long)q, (long)(ca_rng(&seed) % q));
+    if (pairs)
+        for (uint32_t y = 0; y < N; y += 2) base[y + 1] = lgo_cmul(z, base[y]);
+    if (lgo_vnorm(base, N) == 0.0) {
+        base[0] = lgo_c(1.0, 0.0);
+        if (pairs) base[1] = z;
+    }
+    ca9n_amps_t A0 = { base, n };
+    const LIMDD e0 = glimdd_from_amps(ca9n_fn, &A0);
+    size_t s0[LGO_MAX_QUBITS] = { 0 }, q0[LGO_MAX_QUBITS] = { 0 };
+    (void)limdd_quasi_counts(e0, s0, q0, n);
+    const double m = 2e-11;
+    for (int rep = 0; rep < 3; rep++) {
+        for (uint32_t y = 0; y < N; y++) {
+            const double er = (ca_rng(&seed) & 1 ? m : -m) * ca9n_unit(&seed), ei = (ca_rng(&seed) & 1 ? m : -m) * ca9n_unit(&seed);
+            if (lgo_cabs(base[y]) == 0.0) noisy[y] = base[y];
+            else if (X->mod2) noisy[y] = lgo_cmul(base[y], lgo_c(cos(ei), sin(ei)));
+            else noisy[y] = lgo_cmul(base[y], lgo_c(1.0 + er, ei));
+        }
+        ca9n_amps_t A1 = { noisy, n };
+        const LIMDD e1 = glimdd_from_amps(ca9n_fn, &A1);
+        size_t s1[LGO_MAX_QUBITS] = { 0 }, q1[LGO_MAX_QUBITS] = { 0 };
+        (void)limdd_quasi_counts(e1, s1, q1, n);
+        const int arm = X->mod2 ? 1 : 0;
+        X->rebuilds[arm]++;
+        X->arm[arm].cases++;
+        bool same = !limdd_edge_is_zero(e1) && limdd_target(e1) == limdd_target(e0);
+        for (uint32_t i = 0; i < n; i++) same = same && s1[i] == s0[i] && q1[i] == q0[i];
+        if (!same) ca_fail(&X->arm[arm], "(%u, %u, %u) base %u, rebuild %d: another target or other counts than the noise-free state", n, S->k, q, X->base, rep);
+    }
+    return 0;
+}
+
+/*
+ * Caches tiny and large (design 1.5): the states of a cell built in a session with Sylvan's operation cache at
+ * 2^20 entries and in one with 2^CA9_TINY_CACHE, sized apart from Sylvan's node table (limdd_gen_session.h's
+ * cache), so small that an entry is evicted by the next one put: on exact weights equal digests (design 6.5), on
+ * floats equal counts, as a result is a function of its key and a lossy cache only loses entries. The states:
+ * the corpus, and random states over the q-th roots of unity and 0, half of them with a skippable top qubit,
+ * whose MakeEdge calls meet one high label over one low child with other high children, and the same label and
+ * stores at another level; a key that leaves such an input out meets another call's entry in the large cache,
+ * and in the tiny one it is gone.
+ */
+#define CA9_TINY_CACHE 1
+#define CA9C_RANDOM 64
+#define CA9C_STATES (LGC_MAX_STATES + CA9C_RANDOM)
+
+typedef struct {
+    ca_row_t cache;
+    uint64_t digest[CA9C_STATES];
+    size_t counts[CA9C_STATES][LGO_MAX_QUBITS];
+    bool second;
+    uint64_t states;
+} ca9c_ctx_t;
+
+/* State i of a cell, its edge e, in the first run kept and in the second compared. */
+static void
+ca9c_state(const lgs_session_t *S, ca9c_ctx_t *X, size_t i, LIMDD e, const char *what)
+{
+    const bool exact = S->backend == QISQ2_MAP;
+    size_t st[LGO_MAX_QUBITS] = { 0 }, qu[LGO_MAX_QUBITS] = { 0 };
+    (void)limdd_quasi_counts(e, st, qu, S->n);
+    const uint64_t dg = exact ? lgs_digest(e) : 0;
+    if (!X->second) {
+        X->digest[i] = dg;
+        memcpy(X->counts[i], st, sizeof(st));
+        return;
+    }
+    X->states++;
+    X->cache.cases++;
+    if (dg != X->digest[i] || memcmp(st, X->counts[i], sizeof(st)) != 0)
+        ca_fail(&X->cache, "(%u, %u, %u) state %zu (%s): another %s with Sylvan's cache at 2^%d than at 2^20", S->n, S->k, S->q, i, what,
+                exact ? "digest" : "count", CA9_TINY_CACHE);
+}
+
+static int
+ca9c_session(const lgs_session_t *S)
+{
+    ca9c_ctx_t *X = (ca9c_ctx_t *)S->ctx;
+    const bool exact = S->backend == QISQ2_MAP;
+    lgc_state_t *C = (lgc_state_t *)calloc(LGC_MAX_STATES, sizeof(lgc_state_t));
+    test_assert(C != NULL);
+    const size_t nc = lgc_corpus(S->n, S->seed, C);
+    for (size_t i = 0; i < nc; i++) {
+        if (exact && !C[i].exact) continue;
+        ca9c_state(S, X, i, ca_bd1_corpus(S, &C[i]), C[i].family);
+    }
+    free(C);
+    const uint32_t N = UINT32_C(1) << S->n, q = S->q;
+    uint64_t seed = S->seed ^ UINT64_C(0xca9cca9cca9c);
+    for (uint32_t r = 0; r < CA9C_RANDOM; r++) {
+        EVBDD_WGT w[LGO_MAX_DIM];
+        for (uint32_t y = 0; y < N; y++) {
+            const uint32_t a = (uint32_t)(ca_rng(&seed) % (q + 1));
+            w[y] = a == q ? EVBDD_ZERO : glimdd_phase(a);
+        }
+        if (r % 2 == 1) {
+            /* Qubit 0 is the top bit of the oracle's order: the second half is w_q^z times the first. */
+            const EVBDD_WGT z = glimdd_phase((uint32_t)(ca_rng(&seed) % q));
+            for (uint32_t y = 0; y < N / 2; y++) w[N / 2 + y] = w[y] == EVBDD_ZERO ? EVBDD_ZERO : wgt_mul(z, w[y]);
+        }
+        ca9c_state(S, X, LGC_MAX_STATES + r, ca_bd1(S, w), r % 2 == 1 ? "random, skippable top qubit" : "random");
+    }
+    return 0;
+}
+
+/* The weight table's size, a smoke test (design 3.6): one state of floats at weight tables of 2^14 and 2^20. */
+typedef struct {
+    size_t counts[2][LGO_MAX_QUBITS];
+    int run;
+} ca9w_ctx_t;
+
+static int
+ca9w_session(const lgs_session_t *S)
+{
+    ca9w_ctx_t *X = (ca9w_ctx_t *)S->ctx;
+    lgc_state_t *C = (lgc_state_t *)calloc(LGC_MAX_STATES, sizeof(lgc_state_t));
+    test_assert(C != NULL);
+    const size_t nc = lgc_corpus(S->n, S->seed, C);
+    size_t pick = 0;
+    for (size_t i = 0; i < nc; i++)
+        if (strcmp(C[i].family, "clifford+t") == 0) pick = i;
+    const LIMDD e = ca_bd1_corpus(S, &C[pick]);
+    size_t qu[LGO_MAX_QUBITS] = { 0 };
+    (void)limdd_quasi_counts(e, X->counts[X->run], qu, S->n);
+    free(C);
+    return 0;
+}
+
+static int
+ca9_makeedge(void)
+{
+    const bool full = ca_full_scale();
+    /* The noise arms. */
+    static const cast_cell_t ncells[] = { { 2, 0, 2 }, { 3, 0, 2 }, { 3, 0, 4 }, { 3, 1, 2 }, { 3, 0, 3 }, { 3, 1, 4 }, { 3, 0, 8 }, { 2, 0, 8 }, { 4, 0, 8 }, { 4, 1, 4 } };
+    ca9n_ctx_t N;
+    memset(&N, 0, sizeof(N));
+    N.arm[0].part = N.arm[1].part = "ca9";
+    N.arm[0].name = "the unit arm";
+    N.arm[1].name = "the modulus-2 arm";
+    const uint32_t bases = full ? 40 : 20;
+    uint64_t sessions = 0;
+    for (int arm = 0; arm < 2; arm++) {
+        N.mod2 = arm == 1;
+        for (size_t c = 0; c < sizeof(ncells) / sizeof(ncells[0]); c++) {
+            for (uint32_t b = 0; b < bases; b++) {
+                lgs_session_t S = lgs_session_of(ncells[c].n, ncells[c].k, ncells[c].q, COMP_HASHMAP, ca9n_session);
+                S.ctx = &N;
+                S.seed = UINT64_C(0x9e3779b9) * (1000 * (uint64_t)arm + 100 * c + b + 1);
+                N.base = b;
+                if (lgs_session_run(&S)) return 1;
+                sessions++;
+            }
+        }
+    }
+    /* q = 3 end to end: the corpus at k = 1 and 2 through the checker's rows, on floats. */
+    cast_ctx_t Q;
+    memset(&Q, 0, sizeof(Q));
+    Q.counts_on = Q.skip_on = Q.stored_on = Q.orbit_on = true;
+    cast_names(&Q, "ca9");
+    static const cast_cell_t q3cells[] = { { 3, 1, 3 }, { 3, 2, 3 } };
+    for (size_t c = 0; c < 2; c++) {
+        lgs_session_t S = lgs_session_of(q3cells[c].n, q3cells[c].k, 3, COMP_HASHMAP, cast_corpus_session);
+        S.ctx = &Q;
+        S.seed = UINT64_C(3000) + c;
+        if (lgs_session_run(&S)) return 1;
+    }
+    cast_orbit_free(&Q);
+    /* Caches tiny and large. */
+    ca9c_ctx_t K;
+    memset(&K, 0, sizeof(K));
+    K.cache.part = "ca9";
+    K.cache.name = "caches tiny and large";
+    static const cast_cell_t ccells[] = { { 4, 1, 4 }, { 3, 1, 8 }, { 4, 1, 2 }, { 3, 1, 3 } };
+    for (size_t c = 0; c < sizeof(ccells) / sizeof(ccells[0]); c++) {
+        for (int run = 0; run < 2; run++) {
+            lgs_session_t S = lgs_session_of(ccells[c].n, ccells[c].k, ccells[c].q, 8 % ccells[c].q == 0 ? QISQ2_MAP : COMP_HASHMAP, ca9c_session);
+            S.ctx = &K;
+            S.seed = UINT64_C(9000) + c;
+            if (run == 0) S.sylvan = (size_t)1 << 20;
+            else S.cache = (size_t)1 << CA9_TINY_CACHE;
+            K.second = run == 1;
+            if (lgs_session_run(&S)) return 1;
+        }
+    }
+    /* The weight table's size, a smoke test. */
+    ca9w_ctx_t W;
+    memset(&W, 0, sizeof(W));
+    for (int run = 0; run < 2; run++) {
+        lgs_session_t S = lgs_session_of(4, 1, 4, COMP_HASHMAP, ca9w_session);
+        S.ctx = &W;
+        S.seed = UINT64_C(9900);
+        S.wgt = S.wgt_max = (size_t)1 << (run == 0 ? 14 : 20);
+        W.run = run;
+        if (lgs_session_run(&S)) return 1;
+    }
+    const bool wsame = memcmp(W.counts[0], W.counts[1], sizeof(W.counts[0])) == 0;
+    printf("ca9: the noise test at the %s scale, %" PRIu64 " sessions, a base each: %" PRIu64 " noisy rebuilds on the unit arm, %" PRIu64 " on the modulus-2 arm\n",
+           full ? "full" : "default", sessions, N.rebuilds[0], N.rebuilds[1]);
+    int bad = 0;
+    bad |= ca_print(&N.arm[0], "relative noise up to 2e-11 on amplitudes in <w_q> and 0 reaches the noise-free target and counts (the snap to 1)");
+    bad |= ca_print(&N.arm[1], "phase noise up to 2e-11 on amplitudes also 2 w_q^j reaches them (the clean of residues)");
+    printf("ca9: q = 3 end to end, the corpus at (3, 1, 3) and (3, 2, 3), %" PRIu64 " states\n", Q.states);
+    bad |= ca_print(&Q.dense, "q = 3: each edge denotes its state, and BD1 gives the direct build's edge");
+    bad |= ca_print(&Q.counts, "q = 3: limdd_quasi_counts = lgo_level_counts");
+    bad |= ca_print(&Q.skip, "q = 3: a call skips iff its state is skippable");
+    bad |= ca_print(&Q.stored, "q = 3: no stored node skippable");
+    bad |= ca_print(&Q.orbit, "q = 3: one target iff equivalent");
+    printf("ca9: caches: %" PRIu64 " states, of the corpus and random, at (4, 1, 4), (3, 1, 8), (4, 1, 2) and (3, 1, 3), Sylvan's operation"
+           " cache at 2^20 entries and at 2^%d, apart from its node table\n",
+           K.states, CA9_TINY_CACHE);
+    bad |= ca_print(&K.cache, "equal digests on exact weights, equal counts on floats, with the large cache and the tiny one");
+    printf("ca9: smoke, no gate item: a Clifford+T state at (4, 1, 4) on floats has %s per-level counts at weight tables of 2^14 and 2^20\n",
+           wsame ? "the same" : "OTHER");
+    test_assert(N.rebuilds[0] > 0 && N.rebuilds[1] > 0 && K.states > 0);
+    test_assert(bad == 0);
+    return 0;
+}
+
+/* --- ca11: step coverage (design 7.5) --------------------------------------------------------------------- */
+
+/*
+ * CA11: on the default grid, the fixtures' cells with their states and MakeEdge records and the corpus on the
+ * cells of cast_cells, every counter of glimdd_stats_t is nonzero, summed over the sessions (each read before its
+ * quit, between operations): every step of MakeEdge, R4, SN and the stores is reached by the gate's inputs, so a
+ * step's cost check that reads 0 there is no check, and a step that never runs is seen.
+ */
+static int
+ca11(void)
+{
+    memset(&ca11_sum, 0, sizeof(ca11_sum));
+    ca11_sessions = 0;
+    cafx_ctx_t F;
+    memset(&F, 0, sizeof(F));
+    F.states = F.mk = true;
+    if (cafx_cells(&F)) return 1;
+    cast_ctx_t X;
+    memset(&X, 0, sizeof(X));
+    if (cast_corpus(&X, "ca11")) return 1;
+    int zero = 0;
+    printf("ca11: %u sessions, the counters summed:", ca11_sessions);
+#define CA11_PRINT(f)                                                                                                     \
+    printf(" %s %" PRIu64, #f, ca11_sum.f);                                                                              \
+    zero += ca11_sum.f == 0;
+    GLIMDD_STATS_FIELDS(CA11_PRINT)
+#undef CA11_PRINT
+    printf("\n");
+    if (zero != 0) {
+        fprintf(stderr, "ca11: %d of the %d counters read 0 on the default grid\n", zero, (int)GLIMDD_STATS_COUNT);
+        return 1;
+    }
+    printf("ca11: all %d counters of glimdd_stats_t nonzero on the default grid\n", (int)GLIMDD_STATS_COUNT);
+    return 0;
+}
+
+/* --- ca14: no static written on the canonical form's path (design 6.2, 7.1; D90) ---------------------- */
+
+/*
+ * CA14 without its RD rows, which join at step T6 (design 7.1): "no shared counter, no memo, no other mutable
+ * global" (6.2), seen in the memory itself, as M2's part "statics" sees it for the stores (D90). Every writable
+ * segment of the image that holds the library (here the test program, which links it, with Sylvan's, Lace's and
+ * this program's statics) is copied after a warm-up, and the warm-up's operations repeat on its inputs, on the
+ * session's one worker: MakeEdge on the corpus's direct builds, BD1 on the same amplitudes (M3's own tasks, whose
+ * marks under ThreadSanitizer live in their frames), glimdd_edge_canonical on each root edge, R4 through
+ * glimdd_min_coset_diag in both modes on each node's high label and on each root label, and glimdd_stab_at at every
+ * level above each node. Every lookup is then a hit, so no cell or node is made (the tables' counts stay), and no
+ * word of the segments may differ: a difference names its address and the symbol before it. Only on macOS, where
+ * the test walks its image's segments (mach-o); elsewhere NOT RUN. The heap is not read: a block that a static
+ * points to is no segment of the image, and a counter there is what the ThreadSanitizer runs at 8 workers see.
+ */
+#if defined(__APPLE__)
+#define CA14_RANGES 16
+
+typedef struct {
+    const volatile uint64_t *at[CA14_RANGES];
+    size_t words[CA14_RANGES];
+    unsigned n;
+    size_t total;
+    intptr_t slide;
+} ca14_image_t;
+
+/* The writable segments of the image that holds fn. */
+static int
+ca14_find(const void *fn, ca14_image_t *W)
+{
+    memset(W, 0, sizeof(*W));
+    Dl_info info;
+    test_assert(dladdr(fn, &info) != 0 && info.dli_fbase != NULL);
+    const struct mach_header_64 *mh = (const struct mach_header_64 *)info.dli_fbase;
+    test_assert(mh->magic == MH_MAGIC_64);
+    bool found = false;
+    for (uint32_t i = 0; i < _dyld_image_count() && !found; i++) {
+        if ((const void *)_dyld_get_image_header(i) == (const void *)mh) {
+            W->slide = _dyld_get_image_vmaddr_slide(i);
+            found = true;
+        }
+    }
+    test_assert(found);
+    const uint8_t *lc = (const uint8_t *)(mh + 1);
+    for (uint32_t c = 0; c < mh->ncmds; c++) {
+        const struct load_command *L = (const struct load_command *)(const void *)lc;
+        if (L->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *sg = (const struct segment_command_64 *)(const void *)lc;
+            if ((sg->initprot & VM_PROT_WRITE) != 0 && sg->vmsize >= 8) {
+                test_assert(W->n < CA14_RANGES);
+                W->at[W->n] = (const volatile uint64_t *)(uintptr_t)(sg->vmaddr + (uint64_t)W->slide);
+                W->words[W->n] = (size_t)(sg->vmsize / 8);
+                W->total += W->words[W->n];
+                W->n++;
+            }
+        }
+        lc += L->cmdsize;
+    }
+    test_assert(W->n > 0);
+    return 0;
+}
+
+/* The copy and the comparison read every word as it is, sanitizers' redzones and other threads' data included. */
+#if defined(__clang__)
+#define CA14_RAW __attribute__((no_sanitize("address", "thread", "undefined")))
+#else
+#define CA14_RAW
+#endif
+
+static CA14_RAW void
+ca14_copy(const ca14_image_t *W, uint64_t *to)
+{
+    size_t o = 0;
+    for (unsigned r = 0; r < W->n; r++)
+        for (size_t k = 0; k < W->words[r]; k++) to[o++] = W->at[r][k];
+}
+
+/* The first word that differs from the copy, or NULL. */
+static CA14_RAW const volatile uint64_t *
+ca14_changed(const ca14_image_t *W, const uint64_t *was, uint64_t *before, uint64_t *now)
+{
+    size_t o = 0;
+    for (unsigned r = 0; r < W->n; r++) {
+        for (size_t k = 0; k < W->words[r]; k++, o++) {
+            const uint64_t v = W->at[r][k];
+            if (v != was[o]) {
+                *before = was[o];
+                *now = v;
+                return &W->at[r][k];
+            }
+        }
+    }
+    return NULL;
+}
+
+/* The operations, on the states' weights: returns a sum of what they return, equal in the warm-up and the burst. */
+static uint64_t
+ca14_ops(const lgs_session_t *S, EVBDD_WGT (*w)[LGO_MAX_DIM], size_t nw)
+{
+    uint64_t sum = 0;
+    for (size_t i = 0; i < nw; i++) {
+        const LIMDD e = ca_direct(S, w[i], 0, 0, NULL);
+        sum += e + 19 * ca_bd1(S, w[i]);
+        if (limdd_edge_is_zero(e)) continue;
+        sum += 3 * glimdd_edge_canonical(0, e);
+        const uint64_t h0 = glimdd_stab_at(0, limdd_target(e));
+        sum += 5 * h0 + 7 * glimdd_min_coset_diag(0, limdd_label(e), GLIMDD_STAB_TRIVIAL, h0, LIMDD_COSET_EDGE, NULL);
+        ca_nodes_t L;
+        memset(&L, 0, sizeof(L));
+        (void)ca_nodes_walk(&L, e);
+        for (size_t j = 0; j < L.n; j++) {
+            const LIMDD_TARG t = L.t[j];
+            const uint32_t var = limdd_node_var(t);
+            for (uint32_t l = 0; l <= var; l++) sum += 11 * glimdd_stab_at(l, t);
+            const LIMDD lo = limdd_node_low(t), hi = limdd_node_high(t);
+            if (limdd_edge_is_zero(lo) || limdd_edge_is_zero(hi)) continue;
+            LIMDD_LIM U = LIMDD_LIM_ZERO;
+            const LIMDD_LIM Ls = glimdd_min_coset_diag(var, limdd_label(hi), glimdd_stab_at(var + 1, limdd_target(lo)),
+                                                       glimdd_stab_at(var + 1, limdd_target(hi)), LIMDD_COSET_NODE, &U);
+            sum += 13 * Ls + 17 * U;
+        }
+        free(L.t);
+    }
+    return sum;
+}
+
+static int
+ca14_session(const lgs_session_t *S)
+{
+    const bool exact = S->backend == QISQ2_MAP;
+    lgc_state_t *C = (lgc_state_t *)calloc(LGC_MAX_STATES, sizeof(lgc_state_t));
+    EVBDD_WGT(*w)[LGO_MAX_DIM] = (EVBDD_WGT(*)[LGO_MAX_DIM])calloc(LGC_MAX_STATES, sizeof(*w));
+    test_assert(C != NULL && w != NULL);
+    const size_t nc = lgc_corpus(S->n, S->seed, C);
+    size_t nw = 0;
+    for (size_t i = 0; i < nc; i++)
+        if (!exact || C[i].exact) ca_corpus_weights(S, &C[i], w[nw++]);
+    /* Once, as a warm-up. */
+    const uint64_t first = ca14_ops(S, w, nw);
+    ca14_image_t W;
+    if (ca14_find((const void *)glimdd_makeedge, &W)) return 1;
+    uint64_t *was = (uint64_t *)calloc(W.total, sizeof(uint64_t));
+    test_assert(was != NULL);
+    size_t b0, l0, c0, b1, l1, c1;
+    glimdd_table_counts(&b0, &l0, &c0);
+    const size_t n0 = limdd_node_table_count();
+    ca14_copy(&W, was);
+    const uint64_t again = ca14_ops(S, w, nw);
+    uint64_t before = 0, now = 0;
+    const volatile uint64_t *at = ca14_changed(&W, was, &before, &now);
+    glimdd_table_counts(&b1, &l1, &c1);
+    const size_t n1 = limdd_node_table_count();
+    if (at != NULL) {
+        Dl_info info;
+        const bool named = dladdr((const void *)(uintptr_t)at, &info) != 0 && info.dli_sname != NULL;
+        fprintf(stderr, "ca14: MakeEdge, BD1, R4, SN and ST3 on their warm-up's inputs wrote static storage at %p, image address 0x%" PRIx64
+                        " (%s%s), 0x%016" PRIx64 " where it held 0x%016" PRIx64 "\n",
+                (const void *)(uintptr_t)at, (uint64_t)((uintptr_t)at - (uintptr_t)W.slide), named ? "after " : "", named ? info.dli_sname : "no symbol",
+                now, before);
+        return 1;
+    }
+    test_assert(again == first);
+    if (b1 != b0 || l1 != l0 || c1 != c0 || n1 != n0) {
+        fprintf(stderr, "ca14: the burst made cells or nodes: body %zu -> %zu, LIM %zu -> %zu, stab %zu -> %zu, nodes %zu -> %zu\n", b0, b1, l0, l1, c0,
+                c1, n0, n1);
+        return 1;
+    }
+    printf("ca14: (%u, %u, %u) on %s: %zu states of the corpus through MakeEdge, BD1, SN, R4 both modes and ST3 again on one worker: every lookup a"
+           " hit, and no word of the image's %zu writable ones changed\n",
+           S->n, S->k, S->q, exact ? "exact weights" : "floats", nw, W.total);
+    free(was);
+    free(w);
+    free(C);
+    return 0;
+}
+#endif
+
+static int
+ca14(void)
+{
+#if defined(__APPLE__)
+    static const cast_cell_t cells[] = { { 4, 1, 4 }, { 3, 1, 3 }, { 4, 0, 2 } };
+    for (size_t i = 0; i < sizeof(cells) / sizeof(cells[0]); i++) {
+        lgs_session_t S = lgs_session_of(cells[i].n, cells[i].k, cells[i].q, 8 % cells[i].q == 0 ? QISQ2_MAP : COMP_HASHMAP, ca14_session);
+        S.workers = 1;
+        S.seed = UINT64_C(14000) + i;
+        if (lgs_session_run(&S)) return 1;
+    }
+#else
+    printf("ca14: the image's writable segments NOT RUN on this system (macOS only)\n");
+#endif
+    return 0;
+}
+
+/* --- ca13: the refusal of SN (CA13's row of step T4; D112) ----------------------------------------- */
+
+#if defined(__SANITIZE_ADDRESS__)
+#define CA_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define CA_ASAN 1
+#endif
+#endif
+
+#ifdef CA_ASAN
+/*
+ * A child that stops leaves its session behind, held through its threads; LeakSanitizer may not find those
+ * threads in a forked child and call it a leak, so the child leaves before LeakSanitizer looks, whose own
+ * atexit handler runs after this one: under ASan an exit() of a child reads as status 1.
+ */
+static void
+ca_child_leave(void)
+{
+    _exit(1);
+}
+#endif
+
+/* A child's edge: 0 the zero edge, 1 the edge (I, t), whose label has no digit (SN0's case), 2 the edge (Z_1, t); t is |1> on qubit 1. */
+typedef struct {
+    bool x;
+    int edge;
+} ca13_case_t;
+
+static int
+ca13_session(const lgs_session_t *S)
+{
+    const ca13_case_t *c = (const ca13_case_t *)S->ctx;
+    const LIMDD one = limdd_one_edge(), zero = limdd_zero_edge();
+    const LIMDD_TARG t = limdd_makenode_flags(1, zero, one, S->x ? 0 : glimdd_tflags(1, zero, one));
+    static const uint8_t z1[2] = { 0, 1 };          /* at level 0 on two qubits, k = 0: {0}, then {1} */
+    const LIMDD e = c->edge == 0 ? zero : limdd_bundle(c->edge == 1 ? LIMDD_LIM_IDENTITY : ca_label(S, 0, z1, EVBDD_ONE), t);
+    const LIMDD r = glimdd_edge_canonical(0, e);
+    /* Only without X does the call come back: the zero edge, the edge itself, and -I on t, as Z_1 |+>|1> = -|+>|1>. */
+    test_assert(!S->x);
+    if (c->edge == 0) test_assert(limdd_edge_is_zero(r));
+    else if (c->edge == 1) test_assert(r == e);
+    else test_assert(limdd_target(r) == t && limdd_label(r) == glimdd_lim_scalar(EVBDD_MIN_ONE));
+    return 0;
+}
+
+static void
+ca13_child(const void *arg)
+{
+#ifdef CA_ASAN
+    if (atexit(ca_child_leave) != 0) _exit(2);
+#endif
+    ca13_case_t c = *(const ca13_case_t *)arg;
+    lgs_session_t S = lgs_session_of(2, 0, 2, QISQ2_MAP, ca13_session);
+    S.x = c.x;
+    S.workers = 1;
+    S.ctx = &c;
+    if (lgs_session_run(&S) != 0) _exit(2);
+}
+
+/* CA13's children of step T5: which one runs, set before the fork, which copies it. */
+enum {
+    CA13_ME_ZERO,
+    CA13_ME_PAIR,
+    CA13_BD1,
+    CA13_BD1_WIDE,
+    CA13_Q3,
+    CA13_FULL_NODE,
+    CA13_FULL_BODY,
+    CA13_FULL_LIM,
+    CA13_FULL_STAB,
+    CA13_FULL_WEIGHT,
+    CA13_RELEVEL
+};
+
+typedef struct {
+    int kind;
+    bool x;
+    uint32_t n;                 /* CA13_BD1_WIDE: the session's qubits */
+} ca13t5_case_t;
+
+/* How far a fill got, in memory shared with the parent, which reads it when the child has stopped. */
+static volatile uint64_t *ca13_shared;
+
+/* At the child's exit, in Debug, the stab lookups its thread made: glimdd_lookup stops the run on the thread that looked up. */
+#ifndef NDEBUG
+static void
+ca13_at_exit(void)
+{
+    ca13_shared[3] = glimdd_stab_count_lookups();
+    ca13_shared[4] = 1;
+}
+#endif
+
+/* The amplitudes of a fill: random, from a seed, by kind. */
+typedef struct {
+    int kind;
+    uint64_t seed;
+    uint32_t n;
+} ca13_fill_t;
+
+static EVBDD_WGT
+ca13_fill_fn(uint64_t y, void *ctx)
+{
+    const ca13_fill_t *F = (const ca13_fill_t *)ctx;
+    uint64_t r = F->seed ^ (y * UINT64_C(0x9E3779B97F4A7C15));
+    const uint64_t a = ca_rng(&r), b = ca_rng(&r);
+    switch (F->kind) {
+    case CA13_FULL_NODE:
+        /* A random Boolean function: every label I. */
+        return (a & 1) ? EVBDD_ONE : EVBDD_ZERO;
+    case CA13_FULL_BODY: {
+        /* D(d)|+> at k = 1, q = 8: w_8^f(y) for random digits on every set of at most two qubits, from the seed. */
+        uint64_t s = F->seed;
+        uint32_t f = 0;
+        for (uint32_t i = 0; i < F->n; i++) {
+            for (uint32_t j = i; j < F->n; j++) {
+                const uint32_t d = (uint32_t)(ca_rng(&s) % 8);
+                if (((y >> i) & 1) && ((y >> j) & 1)) f += d;
+            }
+        }
+        return glimdd_phase(f % 8);
+    }
+    case CA13_FULL_LIM:
+    case CA13_FULL_WEIGHT:
+        /*
+         * Random integers 1 to 1000: once these are in the table, the ratios MakeEdge takes of them are new weights,
+         * and at q = 1 new labels, one or two at almost every node.
+         */
+        return qisq2_lookup((long)(1 + a % 1000), 1, 0, 1, 0, 1, 0, 1);
+    default:
+        /* CA13_FULL_STAB: sparse, with random phases: stores on the nodes, and top digits that read them. */
+        return a % 4 != 0 ? EVBDD_ZERO : glimdd_phase((uint32_t)(b % 4));
+    }
+}
+
+/* Basis states on the 7 bottom qubits of 62: 1 where those qubits read the pattern of the seed. */
+static EVBDD_WGT
+ca13_basis_fn(uint64_t y, void *ctx)
+{
+    const ca13_fill_t *F = (const ca13_fill_t *)ctx;
+    return (y >> 55) == F->seed ? EVBDD_ONE : EVBDD_ZERO;
+}
+
+/*
+ * BD1 on a session of more than 62 qubits (design 5, D124): its first leaf ends the child, so that a build that
+ * does not stop shows there, at once, and not after 2^n leaves.
+ */
+static EVBDD_WGT
+ca13_leaf_fn(uint64_t y, void *ctx)
+{
+    (void)ctx;
+    fprintf(stderr, "ca13: BD1 reached a leaf, y = %" PRIu64 "\n", y);
+    _exit(3);
+}
+
+static int
+ca13t5_session(const lgs_session_t *S)
+{
+    const ca13t5_case_t *c = (const ca13t5_case_t *)S->ctx;
+    const LIMDD one = limdd_one_edge(), zero = limdd_zero_edge();
+    switch (c->kind) {
+    case CA13_ME_ZERO:
+        /* ME1 would return the zero edge at once: the refusal comes first. */
+        test_assert(limdd_edge_is_zero(glimdd_makeedge(0, zero, zero)));
+        break;
+    case CA13_ME_PAIR:
+        test_assert(glimdd_makeedge(0, one, one) == one);
+        break;
+    case CA13_BD1: {
+        ca13_fill_t F = { CA13_FULL_STAB, 7, S->n };
+        (void)glimdd_from_amps(ca13_fill_fn, &F);
+        break;
+    }
+    case CA13_BD1_WIDE:
+        (void)glimdd_from_amps(ca13_leaf_fn, NULL);
+        fprintf(stderr, "ca13: BD1 came back on %u qubits\n", S->n);
+        break;
+    case CA13_RELEVEL: {
+        /* The stores first, 128 dead chains on the 7 bottom qubits; then only lifts, each a root cell: relevel's lookup meets the full table. */
+        LIMDD_TARG t[128];
+        for (uint64_t p = 0; p < 128; p++) {
+            ca13_fill_t F = { 0, p, S->n };
+            const LIMDD e = RUN(glimdd_from_amps_task, 55, UINT64_C(0), ca13_basis_fn, &F);
+            t[p] = limdd_target(e);
+            test_assert(limdd_level(t[p]) == 55);
+            (void)glimdd_node_stab(t[p]);
+        }
+        size_t body, lim, stab;
+        glimdd_table_counts(&body, &lim, &stab);
+        ca13_shared[5] = stab;
+        ca13_shared[1] = 1;
+#ifndef NDEBUG
+        if (atexit(ca13_at_exit) != 0) _exit(2);
+#endif
+        for (uint64_t p = 0; p < 128; p++) {
+            for (uint32_t l = 55; l-- > 0;) {
+#ifndef NDEBUG
+                ca13_shared[2] = glimdd_stab_count_lookups();
+#endif
+                (void)glimdd_stab_at(l, t[p]);
+                ca13_shared[0]++;
+            }
+        }
+        fprintf(stderr, "the lifts went on to the end\n");
+        break;
+    }
+    default: {
+        /* A full table: states built by BD1 until a table of 4096 buckets stops the run. */
+        ca13_fill_t F = { c->kind, 1, S->n };
+        for (uint64_t i = 0; i < 100000; i++) {
+            F.seed = UINT64_C(0x13) * 1000003 + i;
+            (void)glimdd_from_amps(ca13_fill_fn, &F);
+            ca13_shared[0] = i + 1;
+        }
+        fprintf(stderr, "the table did not fill\n");
+        break;
+    }
+    }
+    return 0;
+}
+
+static void
+ca13t5_child(const void *arg)
+{
+#ifdef CA_ASAN
+    if (atexit(ca_child_leave) != 0) _exit(2);
+#endif
+    const ca13t5_case_t *c = (const ca13t5_case_t *)arg;
+    lgs_session_t S = lgs_session_of(4, 0, 2, QISQ2_MAP, ca13t5_session);
+    switch (c->kind) {
+    case CA13_BD1: S = lgs_session_of(6, 0, 4, QISQ2_MAP, ca13t5_session); break;
+    case CA13_BD1_WIDE: S = lgs_session_of(c->n, 0, 2, QISQ2_MAP, ca13t5_session); break;
+    case CA13_Q3: S = lgs_session_of(2, 0, 3, QISQ2_MAP, NULL); break;
+    case CA13_FULL_NODE:
+        S = lgs_session_of(12, 0, 2, QISQ2_MAP, ca13t5_session);
+        S.node_t = 4096;
+        break;
+    case CA13_FULL_BODY:
+        S = lgs_session_of(8, 1, 8, QISQ2_MAP, ca13t5_session);
+        S.body_t = 4096;
+        S.lim_t = S.node_t = (size_t)1 << 16;
+        break;
+    case CA13_FULL_LIM:
+        S = lgs_session_of(8, 0, 1, QISQ2_MAP, ca13t5_session);
+        S.lim_t = 4096;
+        S.node_t = (size_t)1 << 16;
+        break;
+    case CA13_FULL_STAB:
+        S = lgs_session_of(10, 0, 4, QISQ2_MAP, ca13t5_session);
+        S.stab_t = 4096;
+        S.lim_t = S.node_t = S.body_t = (size_t)1 << 16;
+        break;
+    case CA13_FULL_WEIGHT:
+        S = lgs_session_of(8, 0, 1, QISQ2_MAP, ca13t5_session);
+        S.wgt = S.wgt_max = 4096;
+        S.lim_t = S.node_t = (size_t)1 << 16;
+        break;
+    case CA13_RELEVEL:
+        S = lgs_session_of(62, 0, 8, QISQ2_MAP, ca13t5_session);
+        S.stab_t = 4096;
+        break;
+    default: break;
+    }
+    S.x = c->x;
+    S.workers = 1;
+    S.ctx = (void *)c;
+    if (lgs_session_run(&S) != 0) _exit(2);
+}
+
+/*
+ * CA13 (design 0.4, 7.1; D112). Step T4's row: in a session with X, glimdd_edge_canonical stops the run with exit
+ * status 1 and the message of glimdd_refuse_x, on the zero edge and on a label without digits too, where SN0 or
+ * the zero test that follow the refusal would return at once; without X the same calls come back, and the child
+ * exits 0 saying nothing. Step T5's rows: glimdd_makeedge (on two zero edges, which ME1 would answer, and on two
+ * equal edges) and BD1 likewise; BD1 on a session of 63 and of 64 qubits stops the run with its message before any
+ * leaf, and on 62 it goes on to its first leaf, where the callback ends the child (design 5's "n at most 62", D124);
+ * a session of q = 3 on exact weights stops at its init; and in children of one
+ * worker, a table of 4096 buckets filled through MakeEdge stops the run with its message: the node table (M1's),
+ * the body, LIM and stab tables (M2's "sylvan: glimdd <name> table is full", matched to there) and the weight table.
+ * Last the stab table filled by root cells alone, so that the lookup that meets it is relevel's: at n = 62, k = 0,
+ * q = 8, the stores of the 128 basis states on the 7 bottom qubits first, then only their lifts, level by level;
+ * in Debug the child's stab lookups are read at its exit, from where the last lift began. All forked from main
+ * with Lace stopped.
+ */
+static int
+ca13(void)
+{
+    static const char *const what[3] = { "the zero edge", "a label without digits", "a label with a digit" };
+    const char *const text = "glimdd: glimdd_edge_canonical: the bit-flip family comes with milestone M4";
+    uint32_t children = 0;
+    for (int edge = 0; edge < 3; edge++) {
+        char name[128];
+        ca13_case_t c = { true, edge };
+        snprintf(name, sizeof(name), "ca13: glimdd_edge_canonical on %s with X", what[edge]);
+        if (ca9_fork(ca13_child, &c, 1, text, name)) return 1;
+        c.x = false;
+        snprintf(name, sizeof(name), "ca13: glimdd_edge_canonical on %s without X", what[edge]);
+        if (ca9_fork(ca13_child, &c, 0, "", name)) return 1;
+        if (ca9_child_said[0] != '\0') {
+            fprintf(stderr, "%s: the child exited 0 but said:\n%s\n", name, ca9_child_said);
+            return 1;
+        }
+        children += 2;
+    }
+    printf("ca13: %u children: glimdd_edge_canonical, on the zero edge, a label without digits and one with a digit, exits 1 with"
+           " the message of the bit-flip family in a session with X, and comes back, exit 0 and silent, without it\n",
+           children);
+
+    ca13_shared = (volatile uint64_t *)mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
+    test_assert(ca13_shared != (volatile uint64_t *)MAP_FAILED);
+    /* The refusals of step T5. */
+    static const struct {
+        int kind;
+        const char *what, *text;
+    } refusal[3] = {
+        { CA13_ME_ZERO, "glimdd_makeedge on two zero edges", "glimdd: glimdd_makeedge: the bit-flip family comes with milestone M4" },
+        { CA13_ME_PAIR, "glimdd_makeedge on two equal edges", "glimdd: glimdd_makeedge: the bit-flip family comes with milestone M4" },
+        { CA13_BD1, "glimdd_from_amps", "glimdd: glimdd_from_amps: the bit-flip family comes with milestone M4" },
+    };
+    for (int i = 0; i < 3; i++) {
+        char name[128];
+        ca13t5_case_t c = { refusal[i].kind, true, 0 };
+        snprintf(name, sizeof(name), "ca13: %s with X", refusal[i].what);
+        if (ca9_fork(ca13t5_child, &c, 1, refusal[i].text, name)) return 1;
+        c.x = false;
+        snprintf(name, sizeof(name), "ca13: %s without X", refusal[i].what);
+        if (ca9_fork(ca13t5_child, &c, 0, "", name)) return 1;
+        if (ca9_child_said[0] != '\0') {
+            fprintf(stderr, "%s: the child exited 0 but said:\n%s\n", name, ca9_child_said);
+            return 1;
+        }
+    }
+    /* BD1 past 62 qubits (design 5, D124): at 63 and 64 it stops the run before any leaf, at 62 it goes on to its first leaf. */
+    for (uint32_t n = 62; n <= 64; n++) {
+        char name[128], text[128];
+        ca13t5_case_t c = { CA13_BD1_WIDE, false, n };
+        snprintf(name, sizeof(name), "ca13: glimdd_from_amps on %u qubits", n);
+        if (n == 62) snprintf(text, sizeof(text), "ca13: BD1 reached a leaf, y = 0");
+        else snprintf(text, sizeof(text), "glimdd: glimdd_from_amps: %u qubits, more than the 62 a basis word holds", n);
+        if (ca9_fork(ca13t5_child, &c, n == 62 ? 3 : 1, text, name)) return 1;
+        if (n > 62 && strstr(ca9_child_said, "reached a leaf") != NULL) {
+            fprintf(stderr, "%s: BD1 reached a leaf before it stopped:\n%s\n", name, ca9_child_said);
+            return 1;
+        }
+    }
+    ca13t5_case_t q3 = { CA13_Q3, false, 0 };
+    if (ca9_fork(ca13t5_child, &q3, 1, "sylvan: glimdd on qisq2 weights takes a q that divides 8, not q = 3", "ca13: q = 3 on exact weights"))
+        return 1;
+    /* The five full tables. */
+    static const struct {
+        int kind;
+        const char *what, *text;
+    } full[5] = {
+        { CA13_FULL_NODE, "the node table", "sylvan: LIMDD node table is full" },
+        { CA13_FULL_BODY, "the body table", "sylvan: glimdd body table is full" },
+        { CA13_FULL_LIM, "the LIM table", "sylvan: glimdd LIM table is full" },
+        { CA13_FULL_STAB, "the stab table", "sylvan: glimdd stab table is full" },
+        { CA13_FULL_WEIGHT, "the weight table", "Amplitude table full!" },
+    };
+    uint64_t states[5];
+    for (int i = 0; i < 5; i++) {
+        char name[128];
+        ca13t5_case_t c = { full[i].kind, false, 0 };
+        ca13_shared[0] = 0;
+        snprintf(name, sizeof(name), "ca13: %s filled through MakeEdge", full[i].what);
+        if (ca9_fork(ca13t5_child, &c, 1, full[i].text, name)) return 1;
+        states[i] = ca13_shared[0];
+    }
+    /* The stab table filled by relevel's root cells. */
+    for (int j = 0; j < 6; j++) ca13_shared[j] = 0;
+    ca13t5_case_t rl = { CA13_RELEVEL, false, 0 };
+    if (ca9_fork(ca13t5_child, &rl, 1, "sylvan: glimdd stab table is full", "ca13: the stab table filled by relevel")) return 1;
+    test_assert(ca13_shared[1] == 1 && ca13_shared[0] > 0 && ca13_shared[0] < 128 * 55);
+#ifndef NDEBUG
+    if (ca13_shared[4] != 1 || ca13_shared[3] - ca13_shared[2] != 1) {
+        fprintf(stderr, "ca13: the relevel fill stopped at stab lookup %" PRIu64 " of the last lift (exit handler %s), not its one relevel's\n",
+                ca13_shared[3] - ca13_shared[2], ca13_shared[4] == 1 ? "ran" : "did not run");
+        return 1;
+    }
+    const char *const at = ", at the one lookup of the last lift's relevel by the counter";
+#else
+    const char *const at = " (at which lookup, the counter says in Debug)";
+#endif
+    printf("ca13: 10 children of step T5: glimdd_makeedge (two zero edges, two equal edges) and glimdd_from_amps exit 1 with the message of the"
+           " bit-flip family with X, and come back without it; glimdd_from_amps stops on 63 and 64 qubits before any leaf and reaches its first"
+           " leaf on 62; q = 3 on exact weights stops at init\n");
+    printf("ca13: tables of 4096 buckets filled through MakeEdge, each stopped with its message: the node table after %" PRIu64 " states, the body"
+           " table after %" PRIu64 ", the LIM table after %" PRIu64 ", the stab table after %" PRIu64 ", the weight table after %" PRIu64 "\n",
+           states[0], states[1], states[2], states[3], states[4]);
+    printf("ca13: the stab table filled by root cells alone: %" PRIu64 " stab cells of 128 stores, then %" PRIu64 " lifts, stopped at relevel's"
+           " lookup%s\n",
+           ca13_shared[5], ca13_shared[0], at);
+    test_assert(munmap((void *)ca13_shared, 4096) == 0);
+    ca13_shared = NULL;
+    return 0;
+}
+
 int
 main(void)
 {
     if (lgs_main_init("test_limdd_gen_canon")) return 1;
-    printf("test_limdd_gen_canon: the parts of step T3, CA9's sector and clean rows, and step T0's parts\n");
-    /* First: ca9 forks its rows on the absolute rule before this process makes a weight table. */
+    printf("test_limdd_gen_canon: the parts of steps T3 to T5, CA1 to CA7, CA9, CA11, CA13 and CA14 but for their rows of steps T6"
+           " and T7, and step T0's parts\n");
+    /* First: ca9 forks its rows on the absolute rule before this process makes a weight table (D118). */
     if (lgs_part("ca9") && ca9()) return 1;
+    /* CA9's rows through MakeEdge, also alone as part ca9t5. */
+    if ((lgs_part("ca9") || lgs_part("ca9t5")) && ca9_makeedge()) return 1;
+    if (lgs_part("ca1") && ca1()) return 1;
+    if (lgs_part("ca2") && (ca2_r4() || ca2_makeedge())) return 1;
+    if (lgs_part("ca3") && ca3()) return 1;
+    if (lgs_part("ca4") && ca4()) return 1;
+    if (lgs_part("ca5") && ca5()) return 1;
+    if (lgs_part("ca6") && ca6()) return 1;
+    if (lgs_part("ca7") && (ca7_fixtures() || ca7())) return 1;
+    if (lgs_part("ca11") && ca11()) return 1;
+    if (lgs_part("ca13") && ca13()) return 1;
+    if (lgs_part("ca14") && ca14()) return 1;
     if (lgs_part("t0counters") && t0_counters()) return 1;
     if (lgs_part("t0lines") && t0_lines()) return 1;
     if (lgs_part("t0floats") && t0_floats()) return 1;

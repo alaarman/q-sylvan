@@ -56,10 +56,14 @@ typedef struct {
 
 /**
  * BD1: the canonical edge, read at level, of the amplitudes fn(y, ctx) of the basis states whose
- * qubits above level are those of y; one task per subtree, at most 62 qubits. Called through
- * glimdd_from_amps, a RUN of the task at level 0, as qsylvan_limdd_ops.h exposes its operations.
- * (No semicolon after a task's declaration: the macro ends in a function's, and -Wpedantic reports
- * an extra one.)
+ * qubits above level are those of y; one task per subtree, every node through glimdd_makeedge, at
+ * most 62 qubits (more stops the run). fn is called at the leaves, from any worker, and returns a
+ * weight of the session's table, EVBDD_ZERO for 0; a weight is looked up there and not before, so
+ * that no index is held across a collection. Refuses a session with X. Under ThreadSanitizer each
+ * spawn marks its hand-offs both ways, so a ctx the caller filled before the call needs no mark of
+ * its own. Called through glimdd_from_amps, a RUN of the task at level 0, as qsylvan_limdd_ops.h
+ * exposes its operations. (No semicolon after a task's declaration: the macro ends in a function's,
+ * and -Wpedantic reports an extra one.)
  */
 TASK_DECL_4(LIMDD, glimdd_from_amps_task, uint32_t, uint64_t, glimdd_amp_fn_t, void *)
 #define glimdd_from_amps(fn, ctx) RUN(glimdd_from_amps_task, 0, UINT64_C(0), fn, ctx)
