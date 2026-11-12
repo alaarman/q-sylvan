@@ -21,7 +21,7 @@
  * ORBITS. The theory note's Prop. 11.1 (prop:counts) says what the counts of
  * a canonical fully reduced diagram are: quasi(i) is the number of orbits of
  * the nonzero residuals at level i under the label group, and stored(i) the
- * number of those orbits that are not skippable. limdd_gen_oracle.h counts
+ * number of non-skippable orbits among them. limdd_gen_oracle.h counts
  * them by brute force from the dense vector, for the group (k,q,X) = (0,2,X),
  * whose LIMs are the Pauli LIMs (note cor:known (a)). The Pauli LIMDD must
  * give the same numbers, on random diagrams of up to five qubits under exact

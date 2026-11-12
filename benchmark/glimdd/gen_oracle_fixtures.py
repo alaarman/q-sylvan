@@ -3,7 +3,7 @@
 gen_oracle_fixtures.py: fixtures for test/test_limdd_gen_oracle.c.
 
 test/limdd_gen_oracle.h (C) and glimdd_ref.py (Python, the M0 brute-force
-reference of the theory note glimdd-fully-reduced.tex) are two brute forces
+reference script of the note glimdd-fully-reduced.tex) are two brute forces
 written independently: the C side multiplies exact monomial exponent tables
 and enumerates the group with an odometer, the Python side multiplies float
 matrices with numpy. This script runs glimdd_ref.py on small cases and writes
@@ -16,7 +16,7 @@ numpy, which on the development machine only python3.11 has:
 
     python3.11 benchmark/glimdd/gen_oracle_fixtures.py [--ref PATH] [--out PATH] [--seed S]
 
-Conventions are glimdd_ref.py's and the note's: qubit 0 is the top qubit and
+Conventions are glimdd_ref.py's and the note's: the top qubit is qubit 0 and
 the most significant bit of a basis index and of an X-part; the sets of a
 group are in the paper's order (15); a LIM is mu D(d) X^x.
 
@@ -259,7 +259,7 @@ def sec_stab(R, O, rng):
 
 
 def sec_tbits(R, O, rng):
-    O.comment("tbits: Def. 9.8 from Stab_LIM; first the Lemma 9.2 example v0 = |0>+2|1>, v1 = |0>")
+    O.comment("tbits: Def. 9.8 from Stab_LIM; first Lemma 9.2's node, children |0>+2|1> and |0>")
     np = R.np
     for q in (2, 4):
         Gc = R.Grp.get(1, 1, q, False)
@@ -325,11 +325,11 @@ def sec_class(R, O, rng):
     np = R.np
     # Example 1.6(a) (exa:omega2q): G(1,2,X), the class is closed under w_4 = w_2q
     Gc = R.Grp.get(2, 1, 2, True)
-    v0 = np.kron([1, 1], [1, 0]).astype(complex)
-    v1 = np.kron([1, 1j], [0, 1]).astype(complex)
+    v0 = np.array([1.0, 0.0, 1.0, 0.0], dtype=complex)
+    v1 = np.array([0.0, 1.0, 0.0, 1.0j])
     class_record(R, O, "omega2q_a", Gc, v0, v1, Gc.lim(1.0), False, False)
-    # Example 1.6(c): G(0,q,X), w = |0>+2|1>, L1 = w_4q X: the full class is closed
-    # under w_2q, the untwisted part only under w_q
+    # Example 1.6(c): L1 = w_4q X on a one-qubit w with stabiliser {I}: the two
+    # cosets together are closed under w_2q, the untwisted one under w_q alone
     for q in (1, 2, 3, 4, 8):
         Gc = R.Grp.get(1, 0, q, True)
         w = np.array([1, 2], complex)
@@ -370,12 +370,12 @@ def sec_issue1(R, O, rng):
     v = np.array([0, 1], complex)
     rows.append(("a", G, v, v, G.lim(-1.0), G.lim(1.0, [1]), False, True))
     G = R.Grp.get(1, 0, 2, True)
-    v = np.array([1, 1j], complex)
+    v = np.array([1.0, 1.0j])
     rows.append(("b", G, v, v, G.lim(c, [1], 0), G.lim(-1j * c, [0], 1), True, True))
     G = R.Grp.get(1, 0, 1, True)
     rows.append(("c", G, np.array([1, 1], complex), np.array([1, -1], complex), G.lim(c), G.lim(-c), False, False))
     G = R.Grp.get(2, 1, 2, False)
-    v = np.array([0, 1, 1, 1], complex)
+    v = np.array([0j, 1, 1, 1])
     rows.append(("d", G, v, v, G.lim(1.0), G.lim(-1.0, [1, 1, 1]), False, True))
     rows.append(("d'", G, v, v, G.lim(1.0), G.lim(1.0, [1, 0, 0]), False, False))
     for tag, Gc, v0, v1, La, Lb, twisted, same_vec in rows:

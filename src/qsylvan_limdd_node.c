@@ -98,6 +98,7 @@ l2_node_factor(LIMDD_TARG p, bool pauli)
 {
     const LIMDD_LIM h = limdd_label(limdd_node_high(p));
     if (limdd_lim_is_zero(h)) return 1.0;
+    if (!pauli && limdd_edge_is_zero(limdd_node_low(p))) return 1.0;   /* a zero low edge: one branch, of norm 1 */
     const complex_t b = weight_as_complex(pauli ? limdd_lim_weight(h) : limdd_group->weight(h));
     /* hypot twice rather than sqrt(1 + re^2 + im^2): no squares to overflow
      * for a huge |b|, and for a tiny one the factor rounds to exactly 1,

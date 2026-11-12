@@ -21,7 +21,7 @@
  * The later tests will believe the oracle over the library, so the oracle has
  * to be right, and the library cannot say whether it is. It is checked
  * instead against a second brute force written independently: glimdd_ref.py,
- * the reference script of the theory note glimdd-fully-reduced.tex, which
+ * the script that checks the note glimdd-fully-reduced.tex by brute force and
  * multiplies float matrices with numpy where the oracle multiplies exact
  * exponent tables and enumerates with an odometer. Its results are stored in
  * limdd_gen_oracle_fixtures.txt (written by
@@ -557,9 +557,9 @@ rnd_group(lgo_group_t *G, int mmin, int mmax, int kmax, int qmax)
 }
 
 /**
- * Lemma lem:conj, which the oracle does not use:
- * X^r D(d) X^r = w_q^Phi D(Psi), Psi(d,r)_c = (-1)^{|c & r|} sum over the
- * sets a with c <= a <= c | r of d_a, Phi(d,r) = sum over the sets a <= r.
+ * Lemma lem:conj, which the oracle does not use: conjugating D(d) by X^r
+ * gives w_q^Phi D(Psi), with Psi(d,r)_c = (-1)^{|c & r|} times the sum of the
+ * d_a over the sets a with c <= a <= c | r, and Phi(d,r) = sum of d_a, a <= r.
  */
 static int
 test_conjugation(void)
@@ -624,7 +624,7 @@ test_arithmetic(void)
             test_assert(lgo_lim_eq(&G, &k, &a));
         }
 
-        /* Lemma 1.8: mu = lambda0 w_P^p, arg lambda0 in [0, 2 pi / P). */
+        /* Lemma 1.8: mu = lambda0 w_P^p with 0 <= arg lambda0 < 2 pi / P. */
         lgo_cx l0;
         int p;
         lgo_scalar_split(&G, a.mu, &l0, &p);
@@ -762,7 +762,7 @@ main(int argc, char **argv)
     }
     if (test_fixtures(argv[1])) return 1;
     if (test_conjugation()) return 1;
-    printf("X^r D(d) X^r = w^Phi D(Psi) (lem:conj):     ok\n");
+    printf("conjugation by X^r (lem:conj):            ok\n");
     if (test_arithmetic()) return 1;
     printf("group laws, action, keys, scalar split:   ok\n");
     if (test_enumeration()) return 1;

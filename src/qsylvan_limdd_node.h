@@ -406,8 +406,9 @@ bool limdd_get_l2(void);
 extern bool limdd_l2_on;
 
 /**
- * 1/sqrt(1 + |b|^2), b the scalar of node `p`'s high label (0 for a zero high
- * edge): the factor by which L2 normalisation scales both of `p`'s children.
+ * 1/sqrt(1 + |b|^2), b the scalar of node `p`'s high label: the factor by which
+ * L2 normalisation scales both of `p`'s children. It is 1 when the high edge is
+ * zero, and, in the non-Pauli groups, when the low edge is (one branch, norm 1).
  */
 double limdd_l2_node_factor(LIMDD_TARG p);
 
