@@ -22,7 +22,7 @@
  *
  * Milestone M3 lands them in steps (design 8): T5 the build from amplitudes, T7 the others, T8 the
  * test hook. Until a step lands, its functions stop the run with a message that names the step
- * (design 0.3).
+ * (design 0.3); as of T7 that is the test hook alone.
  */
 
 #ifndef QSYLVAN_GLIMDD_BUILD_H
@@ -70,19 +70,35 @@ TASK_DECL_4(LIMDD, glimdd_from_amps_task, uint32_t, uint64_t, glimdd_amp_fn_t, v
 
 /**
  * BD2: the tower of the state sum_y r^|y| w_p^f(y) |y>, f the phase polynomial of the nterms
- * terms, p dividing q (the paper's Theorem 4; r = 2 is its biased state).
+ * terms, p dividing q (the paper's Theorem 4; r = 2 is its biased state), read at level 0. A term
+ * of more than k + 2 qubits, or a p that does not divide q, stops the run with a message, exit 1,
+ * before anything is built. Refuses a session with X. On the calling worker, no Lace call.
  */
 LIMDD glimdd_tower(const glimdd_term_t *terms, size_t nterms, uint32_t p, EVBDD_WGT r);
 
-/** BD3: the IQP state of the terms before its last H layer: one label on the terminal edge. */
+/**
+ * BD3: the IQP state of the terms before its last H layer, D(d) |+>^n with |+> = |0> + |1>: one
+ * label on the terminal edge, read at level 0, and no node. A term of more than k + 1 qubits, or a
+ * p that does not divide q, stops the run as BD2's do. Refuses a session with X.
+ */
 LIMDD glimdd_iqp_edge(const glimdd_term_t *terms, size_t nterms, uint32_t p);
 
-/** BD4: the Boolean state of the Sylvan BDD f, every label I (the note's cor:bool). */
+/**
+ * BD4: the Boolean state sum_y f(y) |y> of the Sylvan BDD f, its variable j qubit j, read at level
+ * 0; every label I under low normalisation (the note's cor:bool). Refuses a session with X. On the
+ * calling worker, no Lace call. It does more than read f's nodes: it sizes its memo by
+ * sylvan_nodecount(f), which sets a mark bit in the first word of every node of f and clears it
+ * again. So while it runs no other worker may touch those nodes at all: no other glimdd_from_bdd,
+ * sylvan_nodecount or BDD operation on a BDD that shares a node with f, and no sylvan_makenode of
+ * one of f's nodes, as Sylvan's table compares that word whole. A call that breaks this can count
+ * too few nodes and then look for a free slot of a full memo for ever: it hangs, with no message.
+ */
 LIMDD glimdd_from_bdd(BDD f);
 
 /**
- * BD5: writes the terms of the QFT's phase polynomial on 2 npairs qubits, the pairs in the order
- * pairs names, into out, and returns how many.
+ * BD5: writes the terms of the QFT's phase polynomial on 2 npairs qubits, for glimdd_tower at
+ * p = q = 2^npairs, the pairs in the order pairs names (a permutation of 0 .. npairs - 1), into
+ * out, which has room for npairs^2 terms, and returns how many.
  */
 size_t glimdd_qft_terms(uint32_t npairs, const uint32_t *pairs, glimdd_term_t *out);
 

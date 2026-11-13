@@ -20,8 +20,8 @@
  * an EVBDD for the differential at q = 1. Test code only, independent of the library's canonical form:
  * what they compute comes from the definitions, on dense vectors and on the BDD's own words.
  *
- * Step T0 made this header; the steps whose parts need an oracle add it here. As of step T5 it holds
- * the corpus of design 7.3:
+ * Step T0 made this header; the steps whose parts need an oracle add it here. As of step T7 it holds
+ * the corpus of design 7.3, and the per-level counts of the plain OBDD and of the EVBDD:
  *
  * - EXACT VALUES. lgq8_t is an element of Q(zeta_8), (c0 + c1 w + c2 w^2 + c3 w^3) / 2^e with w = w_8 =
  *   exp(i pi / 4) and integers c: a value of the corpus that lies in Q(zeta_8), which Q-Sylvan's exact
@@ -40,6 +40,10 @@
  *   weights the exact ones.
  * - THE ALPHABETS of design 7.3 for the exhaustive rows (CA7): AL12 at n = 1, AL6 at n = 2, {0, 1, -1}
  *   at n = 3, {0, 1} at n = 4, and at q = 3, {0, 1, w_3, w_3^2, 2, i} and {0, 1, w_3}.
+ * - COUNTS OF OTHER DIAGRAMS (lgw_counts, step T7): stored(i) and quasi(i) of the note's sec:counts on a
+ *   diagram read through a callback, from the definitions; the plain OBDD of a Sylvan BDD, a word with its
+ *   complement bit being one function (TH6, cor:bool), and the EVBDD (DI1, cor:known (b)) in a file that
+ *   includes sylvan_evbdd_int.h.
  */
 
 #ifndef LIMDD_GEN_ORACLE_M3_H
@@ -47,7 +51,10 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
+
+#include <sylvan.h>
 
 #include "limdd_gen_oracle.h"
 
@@ -512,5 +519,172 @@ lgc_corpus(uint32_t n, uint64_t seed, lgc_state_t *out)
             for (uint32_t y = 0; y < N; y++) out[i].z[y] = lgq8_cx(out[i].a[y]);
     return count;
 }
+
+/* --- Per-level counts of the plain OBDD and of the EVBDD (step T7: TH6, DI1) ---------------------------- */
+
+/*
+ * A diagram as lgw_counts reads it: each edge is a key, 0 for an edge to nothing (a zero edge, the BDD's false),
+ * and one key per target. The reader gives a key's level, n for the leaf, and for a node the keys of its two
+ * child edges. The counts are those of the note's sec:counts: stored(i) the nodes at level i, and quasi(i) the
+ * distinct targets of the edges read at level i, which is each node at its own level, and each target once at
+ * every level between the highest one an edge reaches it from and its own. A target's highest level is 0 for the
+ * root's and one below its highest parent otherwise, so it needs no order of the walk: the counts come from the
+ * definitions, not from limdd_quasi_counts.
+ */
+typedef uint32_t (*lgw_read_fn)(uint64_t key, void *ctx, uint64_t *lo, uint64_t *hi);
+
+typedef struct {
+    uint64_t *key;
+    uint32_t *lev, *top;
+    size_t mask, fill;
+} lgw_map_t;
+
+static inline size_t
+lgw_find(const lgw_map_t *M, uint64_t key)
+{
+    size_t i = (size_t)((key * UINT64_C(0x9E3779B97F4A7C15)) >> 11) & M->mask;
+    while (M->key[i] != 0 && M->key[i] != key) i = (i + 1) & M->mask;
+    return i;
+}
+
+static inline void
+lgw_alloc(lgw_map_t *M, size_t size)
+{
+    M->key = (uint64_t *)calloc(size, sizeof(uint64_t));
+    M->lev = (uint32_t *)calloc(size, sizeof(uint32_t));
+    M->top = (uint32_t *)calloc(size, sizeof(uint32_t));
+    LGO_REQUIRE(M->key != NULL && M->lev != NULL && M->top != NULL, "lgw_counts: out of memory");
+    M->mask = size - 1;
+    M->fill = 0;
+}
+
+static inline void
+lgw_free(lgw_map_t *M)
+{
+    free(M->key);
+    free(M->lev);
+    free(M->top);
+}
+
+/* Puts key with its level and top if it is new; whether it was. */
+static inline bool
+lgw_put(lgw_map_t *M, uint64_t key, uint32_t lev, uint32_t top)
+{
+    if (2 * (M->fill + 1) > M->mask + 1) {
+        lgw_map_t G;
+        lgw_alloc(&G, 2 * (M->mask + 1));
+        for (size_t i = 0; i <= M->mask; i++)
+            if (M->key[i] != 0) {
+                const size_t j = lgw_find(&G, M->key[i]);
+                G.key[j] = M->key[i];
+                G.lev[j] = M->lev[i];
+                G.top[j] = M->top[i];
+                G.fill++;
+            }
+        lgw_free(M);
+        *M = G;
+    }
+    const size_t i = lgw_find(M, key);
+    if (M->key[i] == key) return false;
+    M->key[i] = key;
+    M->lev[i] = lev;
+    M->top[i] = top;
+    M->fill++;
+    return true;
+}
+
+/*
+ * The counts of the diagram of root on n qubits, read at level 0, into stored and quasi (n entries each); returns
+ * the targets met, the leaf included.
+ */
+static inline size_t
+lgw_counts(uint64_t root, uint32_t n, lgw_read_fn rd, void *ctx, size_t *stored, size_t *quasi)
+{
+    memset(stored, 0, n * sizeof(size_t));
+    memset(quasi, 0, n * sizeof(size_t));
+    if (root == 0) return 0;
+    lgw_map_t M;
+    lgw_alloc(&M, 64);
+    /* Every target, with its level, by a walk with a stack of its own; then each target's highest level. */
+    size_t cap = 64, sp = 0;
+    uint64_t *stack = (uint64_t *)malloc(cap * sizeof(uint64_t));
+    LGO_REQUIRE(stack != NULL, "lgw_counts: out of memory");
+    uint64_t lo = 0, hi = 0;
+    (void)lgw_put(&M, root, rd(root, ctx, &lo, &hi), 0);
+    stack[sp++] = root;
+    while (sp > 0) {
+        const uint64_t key = stack[--sp];
+        const uint32_t lev = rd(key, ctx, &lo, &hi);
+        if (lev >= n) continue;
+        const uint64_t kids[2] = { lo, hi };
+        for (int c = 0; c < 2; c++) {
+            if (kids[c] == 0) continue;
+            uint64_t l2, h2;
+            const uint32_t kl = rd(kids[c], ctx, &l2, &h2);
+            LGO_REQUIRE(kl > lev && kl <= n, "lgw_counts: a child at level %u under a node at %u", kl, lev);
+            if (lgw_put(&M, kids[c], kl, lev + 1)) {
+                if (sp == cap) {
+                    cap *= 2;
+                    stack = (uint64_t *)realloc(stack, cap * sizeof(uint64_t));
+                    LGO_REQUIRE(stack != NULL, "lgw_counts: out of memory");
+                }
+                stack[sp++] = kids[c];
+            } else {
+                const size_t i = lgw_find(&M, kids[c]);
+                if (lev + 1 < M.top[i]) M.top[i] = lev + 1;
+            }
+        }
+    }
+    free(stack);
+    for (size_t i = 0; i <= M.mask; i++) {
+        if (M.key[i] == 0) continue;
+        if (M.lev[i] < n) {
+            stored[M.lev[i]]++;
+            quasi[M.lev[i]]++;
+        }
+        for (uint32_t l = M.top[i]; l < M.lev[i] && l < n; l++) quasi[l]++;
+    }
+    const size_t met = M.fill;
+    lgw_free(&M);
+    return met;
+}
+
+/*
+ * The plain OBDD of a Sylvan BDD, as the note's cor:bool counts it: a word is a function, its complement bit kept,
+ * so f and not f are two targets where Sylvan's complement edges share one node; false is the edge to nothing and
+ * true the leaf. ctx is the uint32_t n.
+ */
+static inline uint32_t
+lgw_bdd_read(uint64_t key, void *ctx, uint64_t *lo, uint64_t *hi)
+{
+    if (key == sylvan_true) return *(const uint32_t *)ctx;
+    *lo = sylvan_low(key);
+    *hi = sylvan_high(key);
+    return sylvan_var(key);
+}
+
+#ifdef SYLVAN_EVBDD_INT_H
+/*
+ * The EVBDD, for a file that has included sylvan_evbdd_int.h: an edge's key is its target, or 0 if its weight is
+ * zero, and the leaf is EVBDD_TERMINAL. ctx is the uint32_t n.
+ */
+static inline uint64_t
+lgw_evbdd_key(EVBDD e)
+{
+    return EVBDD_WEIGHT(e) == EVBDD_ZERO ? 0 : EVBDD_TARGET(e);
+}
+
+static inline uint32_t
+lgw_evbdd_read(uint64_t key, void *ctx, uint64_t *lo, uint64_t *hi)
+{
+    if (key == EVBDD_TERMINAL) return *(const uint32_t *)ctx;
+    const evbddnode_t node = EVBDD_GETNODE(key);
+    EVBDD l, h;
+    evbddnode_getchilderen(node, &l, &h);
+    *lo = lgw_evbdd_key(l);
+    *hi = lgw_evbdd_key(h);
+    return evbddnode_getvar(node);
+}
+#endif
 
 #endif // LIMDD_GEN_ORACLE_M3_H

@@ -21,9 +21,9 @@
  *
  * The parts are design_m3.md 7.1's SB1 to SB8, of steps T1 (SB4, SB8's trivially_trivial), T2 (the
  * stores), T4 (SB6's R4 row, SB8's min_coset) and T5 (SB1 and SB5 on the corpus, SB6's Boolean and
- * lower-digit rows), on nodes built by hand from the fixtures' node lists and on the corpus of design 7.3
- * built by BD1, and CA13's rows on the refusals of ST1 and ST3 (T2). SB6's tower row comes at step T7
- * (design 8). Each cell of the fixtures (lgm3_cell) runs in a session
+ * lower-digit rows) and T7 (SB6's tower row), on nodes built by hand from the fixtures' node lists and on
+ * the corpus of design 7.3 built by BD1, and CA13's rows on the refusals of ST1 and ST3 (T2). Each cell of
+ * the fixtures (lgm3_cell) runs in a session
  * of its own, on exact weights where q divides 8 and on floats at q = 3, its nodes (lgm3_node) made in
  * list order with limdd_makenode_flags and the flag word of glimdd_tflags, each with the state its
  * record denotes, computed apart on dense vectors (the high label applied by the oracle).
@@ -66,7 +66,11 @@
  *        and in Debug reads and looks up no stab cell in its window; one with a top digit runs MC3 once.
  *        The Boolean row (T5): Boolean states built by BD1 compute no store, by table counts and counters;
  *        the lower-digit row (T5): MakeEdge with b' = Z_1 at k = 1 over a target with a store counts
- *        me5_nostore once and reads no store for R4.
+ *        me5_nostore once and reads no store for R4. The tower row (T7): towers of random hyperedges of up
+ *        to k + 2 qubits, one of k + 2 among them, by glimdd_tower at (n, k, q) = (8, 1, 4), (8, 0, 8),
+ *        (7, 2, 2) and (6, 1, 3): a state of full support, so every node has KT_0, no store is computed (no
+ *        stab counter moves, no node's slot is written), R4 never reduces (r4_reduce stays), SN never
+ *        reaches SN3, no stab cell is made, and in Debug no stab cell is read or looked up in the window.
  *   sb7  lem:edgestab: every node read at its level and at each level above, as many as the fixtures'
  *        records give; each row of the store fixes A lift_S t for random labels A.
  *   sb8  the entries of limdd_group on every node of every cell and on the lifts of sb4 made by hand:
@@ -2139,6 +2143,78 @@ sb6_lower_session(const lgs_session_t *S)
     return 0;
 }
 
+/*
+ * SB6's tower row (step T7, design 7.5): a tower has full support, so ME5 finds KT_0 on both children of every
+ * node and SN1 on every root (ST3 answers 1 from the flag, lem:tlift): no store is computed, R4 never reduces
+ * (MC2), SN never runs SN3, and no stab cell is read or made. Random hyperedges of 1 to k + 2 qubits, and one of
+ * k + 2 on the qubits 0 to k + 1, so that the tower has a node; the window is the glimdd_tower call, on this
+ * worker, which makes no Lace call.
+ */
+static uint64_t sb6_tower_nodes, sb6_towers;
+
+static int
+sb6_tower_session(const lgs_session_t *S)
+{
+    const uint32_t n = S->n, k = S->k, q = S->q;
+    uint64_t rng = UINT64_C(0x7377) * 1000 + n * 100 + k * 10 + q;
+    for (int rep = 0; rep < 4; rep++) {
+        glimdd_term_t t[64];
+        size_t nt = 0;
+        const uint32_t count = 1 + (uint32_t)lgc_below(&rng, 2 * n);
+        for (uint32_t c = 0; c <= count && nt < 64; c++) {
+            glimdd_term_t *u = &t[nt++];
+            memset(u, 0, sizeof(*u));
+            /* The first term: the qubits 0 to k + 1; the others random, sorted by the choice of qubits in order. */
+            const uint32_t size = c == 0 ? k + 2 : 1 + (uint32_t)lgc_below(&rng, k + 2);
+            for (uint32_t j = 0; j < n && u->r < size; j++)
+                if (c == 0 || lgc_below(&rng, n - j) < size - u->r) u->q[u->r++] = (uint8_t)j;
+            u->m = 1 + (uint32_t)lgc_below(&rng, q > 2 ? q - 1 : 1);
+        }
+        glimdd_stats_t s0, s1;
+        size_t b0, l0, c0, b1, l1, c1;
+        glimdd_stats_read(&s0);
+        glimdd_table_counts(&b0, &l0, &c0);
+#ifndef NDEBUG
+        glimdd_stab_count_reset();
+#endif
+        const LIMDD e = glimdd_tower(t, nt, q, EVBDD_ONE);
+#ifndef NDEBUG
+        const uint64_t lookups = glimdd_stab_count_lookups(), reads = glimdd_stab_count_reads();
+        if (lookups != 0 || reads != 0) {
+            fprintf(stderr, "sb6: a tower at (n, k, q) = (%u, %u, %u): %" PRIu64 " stab lookups and %" PRIu64 " stab reads, not 0 and 0\n", n, k, q,
+                    lookups, reads);
+            return 1;
+        }
+#endif
+        glimdd_stats_read(&s1);
+        glimdd_table_counts(&b1, &l1, &c1);
+        const sb6_steps_t d = sb6_steps(&s0, &s1);
+        char when[96];
+        snprintf(when, sizeof(when), "a tower at (n, k, q) = (%u, %u, %u)", n, k, q);
+        if (sb6_expect(&d, 0, 0, 0, 0, 0, when)) return 1;
+        if (s1.r4_reduce != s0.r4_reduce || s1.snf_full != s0.snf_full || c1 != c0 || s1.makeedge - s0.makeedge != n) {
+            fprintf(stderr, "sb6: %s: r4_reduce %" PRIu64 ", snf_full %" PRIu64 ", stab cells %zu, makeedge %" PRIu64 "; wanted 0, 0, 0, %u\n", when,
+                    s1.r4_reduce - s0.r4_reduce, s1.snf_full - s0.snf_full, c1 - c0, s1.makeedge - s0.makeedge, n);
+            return 1;
+        }
+        /* Every node it reaches has KT_0, and its slot was not written. */
+        sb_nodes_t L = { NULL, 0, 0 };
+        if (sb_nodes_walk(&L, e)) return 1;
+        for (size_t i = 0; i < L.n; i++) {
+            if (!glimdd_tbit(L.t[i], 0) || limdd_node_stab_raw(L.t[i]) != 0) {
+                fprintf(stderr, "sb6: %s: a node without KT_0, or with its store's slot written\n", when);
+                free(L.t);
+                return 1;
+            }
+        }
+        test_assert(L.n > 0);
+        sb6_tower_nodes += L.n;
+        sb6_towers++;
+        free(L.t);
+    }
+    return 0;
+}
+
 static int
 sb6(void)
 {
@@ -2164,6 +2240,12 @@ sb6(void)
     }
     S = lgs_session_of(4, 1, 4, QISQ2_MAP, sb6_lower_session);
     if (lgs_session_run(&S)) return 1;
+    sb6_tower_nodes = sb6_towers = 0;
+    static const uint32_t tower_nkq[4][3] = { { 8, 1, 4 }, { 8, 0, 8 }, { 7, 2, 2 }, { 6, 1, 3 } };
+    for (int i = 0; i < 4; i++) {
+        S = lgs_session_of(tower_nkq[i][0], tower_nkq[i][1], tower_nkq[i][2], tower_nkq[i][2] == 3 ? COMP_HASHMAP : QISQ2_MAP, sb6_tower_session);
+        if (lgs_session_run(&S)) return 1;
+    }
 #ifndef NDEBUG
     const char *const window = "; in Debug, M2's counters of this worker: one stab lookup and one stab read per level at k = 0,"
                                " one lookup and nL + 2 reads at k = 1";
@@ -2183,6 +2265,9 @@ sb6(void)
            " early outs of ME5a and SN0 taken; MakeEdge on b' = Z_1 at k = 1 over a target with a store: me5_nostore + 1, a skip, no"
            " reduction and no stab cell\n",
            sb6_bool_states);
+    printf("sb6: %" PRIu64 " towers at (n, k, q) = (8, 1, 4), (8, 0, 8), (7, 2, 2), (6, 1, 3), %" PRIu64 " nodes, each with KT_0: no store computed,"
+           " no reduction in R4, no SN3, no stab cell made%s\n",
+           sb6_towers, sb6_tower_nodes, window[0] != '\0' ? "; in Debug none read or looked up" : "");
     return 0;
 }
 
