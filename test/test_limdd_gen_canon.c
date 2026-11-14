@@ -20,8 +20,8 @@
  * brute force, dense vectors and the fixtures of benchmark/glimdd/gen_m3_fixtures.py
  * (limdd_gen_m3_fixtures.h).
  *
- * The parts of design_m3.md 7.1 are CA1 to CA14. They join from step T3 to step T7 (design 8); as of
- * step T7 this test holds CA1 to CA11, CA13 and CA14, CA13's rows of the builders (T7) among them: R4 at a
+ * The parts of design_m3.md 7.1 are CA1 to CA14. They joined from step T3 to step T8 (design 8); this test
+ * holds all fourteen, CA13's rows of the builders (T7) and CA12 (T8) among them: R4 at a
  * node and the root edge on nodes made by hand (T4), MakeEdge (design 1.1, 1.2) on states, on records of
  * the fixtures and on arbitrary labels, and BD1 (design 5); the reading of a diagram, RD1 to RD6, and L2
  * (design 4, T6):
@@ -79,6 +79,13 @@
  *               noise-free target.
  *   ca11        on the default grid (the fixtures' states and records, the corpus), every counter of
  *               glimdd_stats_t nonzero.
+ *   ca12        the race (T8): sessions at 1, 2 and 8 workers, on the corpus at (5, 1, 4) exact and (5, 1, 3) on
+ *               floats and on sparse states of 8 qubits at (8, 1, 2) exact: every worker a leaf of a TOGETHER task,
+ *               all started before any builds (asserted), each building every state by BD1 from a place of
+ *               its own in the list, then each reading
+ *               RD1, RD3 and RD4 on the edges the next leaf built (D145); and in fresh sessions the leaves of a
+ *               SPAWN tree of 8, whose overlap is printed. Equal edges in every leaf (on floats equal per-level
+ *               counts), and the digests (on floats the counts) and the values read those of the 1-worker run.
  *   ca13        forked children: glimdd_edge_canonical (T4), glimdd_makeedge and BD1 (T5),
  *               glimdd_prob_qubit_one (T6), and glimdd_tower, glimdd_iqp_edge and glimdd_from_bdd (T7) refuse a
  *               session with X, on inputs that would otherwise return at once, and come back without it; a
@@ -126,6 +133,7 @@
  * thm:canon, rem:makeedge (CA4, CA5); lem:liftequiv, cor:levels (CA5); prop:counts (CA6). CA9's rows check
  * the scalar part of lem:normal (i) as rem:scalar-impl (2) and (3) describe it. CA8 reads M2's lem:split
  * (and lem:conj through limdd_eval) in the cofactors, and CA10 the norm remark of def:skip-semantics.
+ * rem:order (CA12): without X no decision reads a node index, so a build is the same at any worker count.
  *
  * The parts of step T0, the plumbing of what the steps after it count and compare (design 8, T0's
  * row). They stay, as the patch of design 7.4 that makes the counter blocks with a plain malloc must
@@ -154,13 +162,14 @@
  * GLIMDD_TEST_WORKERS (1 to 8) is the Lace workers of the parts that name no count (ca9 but for its
  * children, ca1, ca2, ca3, ca4's pool, ca5, ca6, ca7's alphabets, ca8, ca10, t0floats, t0digest's first session; the
  * readings of lgm3_state and lgm3_mk, which read each call's step from one worker's counters, and the
- * children of ca13 and ca14 run one), and GLIMDD_TEST_PARTS runs the parts it names (design 7's
- * conventions). ca9 comes first in main, as its child on the absolute rule must be forked before the
- * process makes a weight table (D118); the parts of steps T4 to T6 follow it.
+ * children of ca13 and ca14 run one; ca12 names its own counts), and GLIMDD_TEST_PARTS runs the parts it
+ * names (design 7's conventions). ca9 comes first in main, as its child on the absolute rule must be forked
+ * before the process makes a weight table (D118); the parts of steps T4 to T6 follow it, and ca12 after ca14.
  */
 
 #include <inttypes.h>
 #include <math.h>
+#include <sched.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdatomic.h>
@@ -5380,11 +5389,336 @@ ca13(void)
     return 0;
 }
 
+/* --- ca12 (step T8) ------------------------------------------------------------------------------- */
+
+/*
+ * The race of design 7.1 (D89 (a), D99, D145): every worker builds the same states at once, as a leaf of a TOGETHER
+ * task that waits, with no time bound, until every leaf has started, so that all of them overlap by construction;
+ * then, after all have built, each leaf reads RD1, RD3 and RD4 on the edges the next leaf built. And again in a
+ * fresh session as the leaves of a SPAWN tree, whose overlap is Lace's to choose and only printed. Within a run the
+ * leaves' edges must be equal (on exact weights by handle, on floats by their per-level counts); across runs at 1, 2
+ * and 8 workers the digests (exact) or the counts (floats), and the values read, must be the 1-worker run's. Every
+ * session has the tables of limdd_gen_session.h, 2^14 buckets, 2048 x 8 (D92).
+ */
+#define CA12_MAX_STATES 40
+#define CA12_LEAVES 8
+#define CA12_MAX_N 8
+
+typedef struct {
+    const char *what;
+    uint32_t n, k, q;
+    int backend;
+    bool sparse;
+} ca12_cell_t;
+
+static const ca12_cell_t ca12_cells[] = {
+    { "the corpus", 5, 1, 4, QISQ2_MAP, false },
+    { "sparse states", 8, 1, 2, QISQ2_MAP, true },
+    { "the corpus", 5, 1, 3, COMP_HASHMAP, false },
+};
+
+/* A state as BD1's callback reads it: one of the corpus, or a sparse one on AL6, a letter drawn per basis state from a seed. */
+typedef struct {
+    const lgc_state_t *s;
+    uint32_t n;
+    uint64_t seed;
+    const lgc_letter_t *al;
+} ca12_src_t;
+
+static EVBDD_WGT
+ca12_amp_fn(uint64_t y, void *ctx)
+{
+    const ca12_src_t *c = (const ca12_src_t *)ctx;
+    if (c->s != NULL) {
+        const uint64_t yo = lgs_rev(y, c->n);
+        return ca_q8_weight(c->s->exact, c->s->a[yo], c->s->z[yo]);
+    }
+    const uint64_t h = lgs_mix(c->seed ^ lgs_mix(y + 1));
+    if (h % 8 != 0) return EVBDD_ZERO;
+    const lgc_letter_t *l = &c->al[1 + (h >> 16) % 5];
+    return ca_q8_weight(l->exact, l->x, l->z);
+}
+
+typedef struct {
+    const ca12_cell_t *cell;
+    ca12_src_t src[CA12_MAX_STATES];
+    lgc_state_t *corpus;
+    lgc_letter_t al[12];
+    size_t ns;
+    bool tree, have_ref;
+    /* the 1-worker run's: each state's digest (exact) or counts (floats), and what RD1, RD3 and RD4 read on it */
+    uint64_t ref[CA12_MAX_STATES], ref_cof[CA12_MAX_STATES];
+    double ref_norm[CA12_MAX_STATES], ref_prob[CA12_MAX_STATES][CA12_MAX_N];
+    uint32_t overlap;
+} ca12_run_t;
+
+/* What one leaf writes, its edges and its reads, on lines of its own, so that no two leaves write one line. */
+typedef struct SYLVAN_ALIGN(SYLVAN_SHARING_PAD) {
+    LIMDD e[CA12_MAX_STATES];
+    uint64_t cof[CA12_MAX_STATES];
+    double norm[CA12_MAX_STATES], prob[CA12_MAX_STATES][CA12_MAX_N];
+} ca12_leaf_t;
+
+/* The counts of leaves started, built and finished, and the most at work at once, on a line of their own. */
+typedef struct SYLVAN_ALIGN(SYLVAN_SHARING_PAD) {
+    _Atomic(uint32_t) started, built, finished, overlap;
+} ca12_counts_t;
+
+/* What the leaves share: the run, which they only read, the counts, and each leaf's results. */
+static struct {
+    const lgs_session_t *S;
+    const ca12_run_t *R;
+    ca12_counts_t c;
+    ca12_leaf_t leaf[CA12_LEAVES];
+} ca12_sh;
+
+static lgs_mark_t ca12_go, ca12_built[CA12_LEAVES], ca12_done[CA12_LEAVES];
+
+/* How many leaves are at work now, started and not finished, into the most seen; sequentially consistent, as the assert rests on it. */
+static void
+ca12_sample(void)
+{
+    const uint32_t running = atomic_load(&ca12_sh.c.started) - atomic_load(&ca12_sh.c.finished);
+    uint32_t seen = atomic_load(&ca12_sh.c.overlap);
+    while (running > seen && !atomic_compare_exchange_weak(&ca12_sh.c.overlap, &seen, running)) {
+    }
+}
+
+/* A state of the run by BD1, its weights looked up at the leaves. */
+static LIMDD
+ca12_build(const ca12_run_t *R, size_t i)
+{
+    return glimdd_from_amps(ca12_amp_fn, (void *)&R->src[i]);
+}
+
+/* What a run compares of an edge: its digest on exact weights (design 6.5), its per-level counts on floats. */
+static uint64_t
+ca12_value(const lgs_session_t *S, LIMDD e)
+{
+    if (S->backend == QISQ2_MAP) return lgs_digest(e);
+    size_t st[CA12_MAX_N], qu[CA12_MAX_N];
+    (void)limdd_quasi_counts(e, st, qu, S->n);
+    uint64_t h = UINT64_C(0x434f554e5453);
+    for (uint32_t j = 0; j < S->n; j++) h = lgs_hash(lgs_hash(h, st[j]), qu[j]);
+    return h;
+}
+
+/* RD1, RD3 and RD4 on e read at level 0: its cofactors at var 0, by what a run compares of them, its squared norm, each qubit's probability. */
+static void
+ca12_read(const lgs_session_t *S, LIMDD e, uint64_t *cof, double *norm, double *prob)
+{
+    LIMDD lo, hi;
+    glimdd_cofactors(e, 0, &lo, &hi);
+    *cof = lgs_hash(ca12_value(S, lo), ca12_value(S, hi));
+    *norm = glimdd_norm_squared(e);
+    for (uint32_t j = 0; j < S->n; j++) prob[j] = glimdd_prob_qubit_one(e, j);
+}
+
+/*
+ * A leaf's builds, each state once, from a place of its own in the list and on around it: leaf l of the TOGETHER task
+ * starts at state 5 l, of the tree at 5 l + 3, so that the 1-worker TOGETHER run, the reference, builds in the list's
+ * order and every other run first meets the states in another order, as the model's ORDER check builds them (6.5).
+ */
+static void
+ca12_builds(unsigned leaf)
+{
+    const size_t ns = ca12_sh.R->ns, start = (5 * (size_t)leaf + (ca12_sh.R->tree ? 3 : 0)) % ns;
+    for (size_t j = 0; j < ns; j++) {
+        const size_t i = (start + j) % ns;
+        ca12_sh.leaf[leaf].e[i] = ca12_build(ca12_sh.R, i);
+        if (j % 4 == 3) ca12_sample();
+    }
+}
+
+/* A leaf of the TOGETHER task: all leaves started before any builds, all built before any reads. */
+VOID_TASK_1(ca12_together_task, int, unused)
+{
+    (void)unused;
+    lgs_mark_take(&ca12_go);
+    const unsigned me = (unsigned)LACE_WORKER_ID, W = lace_workers();
+    atomic_fetch_add(&ca12_sh.c.started, 1);
+    while (atomic_load(&ca12_sh.c.started) < W) sched_yield();
+    ca12_sample();
+    ca12_builds(me);
+    lgs_mark_give(&ca12_built[me]);
+    atomic_fetch_add(&ca12_sh.c.built, 1);
+    while (atomic_load(&ca12_sh.c.built) < W) sched_yield();
+    /* D145: RD on the edges another worker built, after the builds, all leaves at once. */
+    const unsigned other = (me + 1) % W;
+    lgs_mark_take(&ca12_built[other]);
+    ca12_leaf_t *const mine = &ca12_sh.leaf[me];
+    for (size_t i = 0; i < ca12_sh.R->ns; i++) ca12_read(ca12_sh.S, ca12_sh.leaf[other].e[i], &mine->cof[i], &mine->norm[i], mine->prob[i]);
+    atomic_fetch_add(&ca12_sh.c.finished, 1);
+    lgs_mark_give(&ca12_done[me]);
+}
+
+/* The SPAWN tree: 2^height leaves, each building every state. */
+TASK_2(int, ca12_tree, uint32_t, height, uint32_t, leaf)
+{
+    if (height == 0) {
+        lgs_mark_take(&ca12_go);
+        atomic_fetch_add(&ca12_sh.c.started, 1);
+        ca12_sample();
+        ca12_builds(leaf);
+        atomic_fetch_add(&ca12_sh.c.finished, 1);
+        lgs_mark_give(&ca12_done[leaf]);
+        return 0;
+    }
+    SPAWN(ca12_tree, height - 1, 2 * leaf + 1);
+    const int a = CALL(ca12_tree, height - 1, 2 * leaf);
+    const int b = SYNC(ca12_tree);
+    return a | b;
+}
+
+/* Whether two doubles a run reads agree: equal on exact weights, within 1e-9 relative on floats. */
+static bool
+ca12_close(const lgs_session_t *S, double a, double b)
+{
+    if (S->backend == QISQ2_MAP) return a == b;
+    return fabs(a - b) <= 1e-9 * fmax(1.0, fabs(b));
+}
+
+static int
+ca12_session(const lgs_session_t *S)
+{
+    LACE_VARS;
+    ca12_run_t *R = (ca12_run_t *)S->ctx;
+    const ca12_cell_t *cc = R->cell;
+    const unsigned W = S->workers;
+    test_assert(lace_workers() == W && S->n <= CA12_MAX_N);
+    memset(ca12_sh.leaf, 0, sizeof(ca12_sh.leaf));
+    ca12_sh.S = S;
+    ca12_sh.R = R;
+    atomic_store(&ca12_sh.c.started, 0);
+    atomic_store(&ca12_sh.c.built, 0);
+    atomic_store(&ca12_sh.c.finished, 0);
+    atomic_store(&ca12_sh.c.overlap, 0);
+    lgs_mark_give(&ca12_go);
+    unsigned leaves;
+    if (!R->tree) {
+        TOGETHER(ca12_together_task, 0);
+        leaves = W;
+    } else {
+        test_assert(CALL(ca12_tree, 3, 0) == 0);
+        leaves = CA12_LEAVES;
+    }
+    for (unsigned l = 0; l < leaves; l++) lgs_mark_take(&ca12_done[l]);
+    test_assert(atomic_load(&ca12_sh.c.finished) == leaves);
+    R->overlap = atomic_load(&ca12_sh.c.overlap);
+    /* The TOGETHER task's leaves all waited for each other: all were at work at once. */
+    if (!R->tree && R->overlap != W) {
+        fprintf(stderr, "ca12 %s (%u,%u,%u), %u worker(s): %u leaves at work at once in the TOGETHER task, not %u\n", cc->what, S->n, S->k, S->q, W,
+                R->overlap, W);
+        return 1;
+    }
+    for (size_t i = 0; i < R->ns; i++) {
+        const uint64_t v = ca12_value(S, ca12_sh.leaf[0].e[i]);
+        for (unsigned l = 1; l < leaves; l++) {
+            const bool same = S->backend == QISQ2_MAP ? ca12_sh.leaf[l].e[i] == ca12_sh.leaf[0].e[i] : ca12_value(S, ca12_sh.leaf[l].e[i]) == v;
+            if (!same) {
+                fprintf(stderr, "ca12 %s (%u,%u,%u), %u worker(s), %s: state %zu: leaf %u built another %s than leaf 0\n", cc->what, S->n, S->k, S->q,
+                        W, R->tree ? "the tree" : "the TOGETHER task", i, l, S->backend == QISQ2_MAP ? "edge" : "diagram, by its counts,");
+                return 1;
+            }
+        }
+        if (!R->have_ref) {
+            R->ref[i] = v;
+        } else if (v != R->ref[i]) {
+            fprintf(stderr, "ca12 %s (%u,%u,%u), %u worker(s), %s: state %zu has another %s than in the 1-worker run\n", cc->what, S->n, S->k, S->q, W,
+                    R->tree ? "the tree" : "the TOGETHER task", i, S->backend == QISQ2_MAP ? "digest" : "count");
+            return 1;
+        }
+    }
+    if (!R->tree) {
+        for (size_t i = 0; i < R->ns; i++) {
+            if (!R->have_ref) {
+                R->ref_cof[i] = ca12_sh.leaf[0].cof[i];
+                R->ref_norm[i] = ca12_sh.leaf[0].norm[i];
+                memcpy(R->ref_prob[i], ca12_sh.leaf[0].prob[i], sizeof(R->ref_prob[i]));
+            }
+            for (unsigned l = 0; l < leaves; l++) {
+                bool same = ca12_sh.leaf[l].cof[i] == R->ref_cof[i] && ca12_close(S, ca12_sh.leaf[l].norm[i], R->ref_norm[i]);
+                for (uint32_t j = 0; j < S->n; j++) same = same && ca12_close(S, ca12_sh.leaf[l].prob[i][j], R->ref_prob[i][j]);
+                if (!same) {
+                    fprintf(stderr, "ca12 %s (%u,%u,%u), %u worker(s): leaf %u read RD1, RD3 or RD4 of state %zu, built by leaf %u, other than the "
+                                    "1-worker run (norm %.17g, there %.17g)\n", cc->what, S->n, S->k, S->q, W, l, i, (l + 1) % leaves,
+                            ca12_sh.leaf[l].norm[i], R->ref_norm[i]);
+                    return 1;
+                }
+            }
+        }
+    }
+    R->have_ref = true;
+    return 0;
+}
+
+static int
+ca12(void)
+{
+    static const unsigned workers[] = { 1, 2, 8 };
+    for (size_t c = 0; c < sizeof(ca12_cells) / sizeof(ca12_cells[0]); c++) {
+        const ca12_cell_t *cc = &ca12_cells[c];
+        ca12_run_t *R = (ca12_run_t *)calloc(1, sizeof(ca12_run_t));
+        test_assert(R != NULL);
+        R->cell = cc;
+        (void)lgc_alphabet(LGC_AL6, R->al);
+        if (cc->sparse) {
+            R->ns = 24;
+            for (size_t i = 0; i < R->ns; i++) {
+                R->src[i].n = cc->n;
+                R->src[i].seed = UINT64_C(2026111400) + i;
+                R->src[i].al = R->al;
+            }
+        } else {
+            R->corpus = (lgc_state_t *)calloc(LGC_MAX_STATES, sizeof(lgc_state_t));
+            test_assert(R->corpus != NULL);
+            const size_t nc = lgc_corpus(cc->n, UINT64_C(2026111390) + c, R->corpus);
+            for (size_t i = 0; i < nc; i++) {
+                if (cc->backend == QISQ2_MAP && !R->corpus[i].exact) continue;
+                R->src[R->ns].s = &R->corpus[i];
+                R->src[R->ns].n = cc->n;
+                R->ns++;
+            }
+        }
+        test_assert(R->ns <= CA12_MAX_STATES);
+        for (size_t w = 0; w < 3; w++) {
+            for (int tree = 0; tree < 2; tree++) {
+                R->tree = tree != 0;
+                lgs_session_t S = lgs_session_of(cc->n, cc->k, cc->q, cc->backend, ca12_session);
+                S.workers = workers[w];
+                S.ctx = R;
+                if (lgs_session_run(&S)) {
+                    fprintf(stderr, "ca12: %s (%u,%u,%u) %s at %u worker(s), %s, failed\n", cc->what, cc->n, cc->k, cc->q,
+                            cc->backend == QISQ2_MAP ? "exact" : "floats", workers[w], tree ? "the SPAWN tree" : "the TOGETHER task");
+                    return 1;
+                }
+                const bool exact = cc->backend == QISQ2_MAP;
+                if (!tree) {
+                    printf("ca12 %s (%u,%u,%u) %s, %u worker(s), a TOGETHER task: %u leaves at work at once (asserted), each built %zu states: %s; "
+                           "then each read RD1, RD3 and RD4 on the edges another leaf built: %s\n",
+                           cc->what, cc->n, cc->k, cc->q, exact ? "exact" : "floats", workers[w], R->overlap, R->ns,
+                           exact ? "equal edges in every leaf, the digests of the 1-worker run" : "equal counts in every leaf and in the 1-worker run",
+                           exact ? "the values of the 1-worker run" : "the counts of the 1-worker run and its values within 1e-9");
+                } else {
+                    printf("ca12 %s (%u,%u,%u) %s, %u worker(s), a SPAWN tree of %u leaves, each built %zu states: %s\n", cc->what, cc->n, cc->k,
+                           cc->q, exact ? "exact" : "floats", workers[w], CA12_LEAVES, R->ns,
+                           exact ? "equal edges in every leaf, the digests of the 1-worker run" : "equal counts in every leaf and in the 1-worker run");
+                    printf("ca12 leaves at work at once in the SPAWN tree, %s (%u,%u,%u), %u worker(s): %u of %u (Lace's choice, printed, not "
+                           "asserted)\n", cc->what, cc->n, cc->k, cc->q, workers[w], R->overlap, CA12_LEAVES);
+                }
+            }
+        }
+        free(R->corpus);
+        free(R);
+    }
+    return 0;
+}
+
 int
 main(void)
 {
     if (lgs_main_init("test_limdd_gen_canon")) return 1;
-    printf("test_limdd_gen_canon: the parts of steps T3 to T7, CA1 to CA11, CA13 and CA14, and step T0's parts\n");
+    printf("test_limdd_gen_canon: the parts of steps T3 to T8, CA1 to CA14, and step T0's parts\n");
     /* First: ca9 forks its rows on the absolute rule before this process makes a weight table (D118). */
     if (lgs_part("ca9") && ca9()) return 1;
     /* CA9's rows through MakeEdge, also alone as part ca9t5. */
@@ -5401,6 +5735,7 @@ main(void)
     if (lgs_part("ca11") && ca11()) return 1;
     if (lgs_part("ca13") && ca13()) return 1;
     if (lgs_part("ca14") && ca14()) return 1;
+    if (lgs_part("ca12") && ca12()) return 1;
     if (lgs_part("t0counters") && t0_counters()) return 1;
     if (lgs_part("t0lines") && t0_lines()) return 1;
     if (lgs_part("t0floats") && t0_floats()) return 1;

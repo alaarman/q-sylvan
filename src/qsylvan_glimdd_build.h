@@ -20,9 +20,8 @@
  * their last H layer, Boolean states from a Sylvan BDD, and the terms of the QFT's phase
  * polynomial. Every node goes through MakeEdge, so what they build is canonical.
  *
- * Milestone M3 lands them in steps (design 8): T5 the build from amplitudes, T7 the others, T8 the
- * test hook. Until a step lands, its functions stop the run with a message that names the step
- * (design 0.3); as of T7 that is the test hook alone.
+ * Milestone M3 landed them in steps (design 8): T5 the build from amplitudes, T7 the others, T8 the
+ * test hook.
  */
 
 #ifndef QSYLVAN_GLIMDD_BUILD_H
@@ -104,10 +103,12 @@ size_t glimdd_qft_terms(uint32_t npairs, const uint32_t *pairs, glimdd_term_t *o
 
 /**
  * The test hook of design 6.3: BD1 calls glimdd_build_gc_hook before each of its MakeEdge calls
- * while glimdd_build_gc_every is nonzero, and the hook collects at every glimdd_build_gc_every-th
- * call. The session's init sets it to 0, and only test_limdd_gen_gc sets it otherwise, between
- * operations. BD1 reads it on its path, so its word has a line of its own, which nothing writes
- * while operations run: glimdd_build_gc_every names that word, a uint64_t lvalue.
+ * while glimdd_build_gc_every is nonzero, and the hook collects (CALL(limdd_gc)) at every
+ * glimdd_build_gc_every-th call a worker makes, each worker counting its own calls in its counter
+ * block (qsylvan_glimdd_canon.h). The session's init sets it to 0, and only test_limdd_gen_gc sets
+ * it otherwise, between operations. BD1 reads it on its path, so its word has a line of its own,
+ * which nothing writes while operations run: glimdd_build_gc_every names that word, a uint64_t
+ * lvalue.
  */
 typedef struct SYLVAN_ALIGN(SYLVAN_SHARING_PAD) {
     uint64_t every;

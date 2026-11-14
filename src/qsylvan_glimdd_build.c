@@ -15,11 +15,10 @@
  */
 
 /*
- * Direct builders of the generalised LIMDD, qsylvan_glimdd_build.h. As of step T7 of milestone M3
- * the builders have landed (design_m3.md 5): from amplitudes (BD1, step T5), the tower of a phase
- * polynomial (BD2), the IQP state before its last H layer (BD3), the Boolean state of a Sylvan BDD
- * (BD4) and the terms of the QFT's phase polynomial (BD5). The test hook stops the run until step
- * T8 lands it (design 0.3).
+ * Direct builders of the generalised LIMDD, qsylvan_glimdd_build.h, as milestone M3 landed them
+ * (design_m3.md 5): from amplitudes (BD1, step T5), the tower of a phase polynomial (BD2), the IQP
+ * state before its last H layer (BD3), the Boolean state of a Sylvan BDD (BD4) and the terms of the
+ * QFT's phase polynomial (BD5), all of step T7; and the test hook of step T8 (design 6.3).
  *
  * Its one global, the word glimdd_build_gc_every names, is written by the session's init and by
  * test_limdd_gen_gc between operations only, and read-only while operations run, on a line of its
@@ -49,14 +48,6 @@
 
 /* M3 makes cells only through M1's makenode and M2's interning routines (design 7.4). */
 #pragma GCC poison llmsset_lookup llmsset_index_to_ptr glimdd_lookup
-
-/* A function whose step of milestone M3 has not landed stops the run here (design 0.3). */
-static SYLVAN_NORETURN void
-not_landed(const char *what, const char *step)
-{
-    fprintf(stderr, "glimdd: %s: %s of milestone M3 has not landed\n", what, step);
-    exit(1);
-}
 
 glimdd_build_gc_line_t glimdd_build_gc_line = { 0 };
 
@@ -441,7 +432,19 @@ glimdd_qft_terms(uint32_t npairs, const uint32_t *pairs, glimdd_term_t *out)
 
 /* --- The test hook: step T8 ------------------------------------------------------------------------ */
 
+/*
+ * A collection point for test_limdd_gen_gc (design 6.3), which BD1 calls with its two halves on the refs while
+ * glimdd_build_gc_every is nonzero. Each worker counts its own calls in the gc_hook word of its counter block
+ * (design 6.2), which no other worker writes and glimdd_stats_read leaves out, and collects at every
+ * glimdd_build_gc_every-th of them. A collection from inside a task is a CALL of limdd_gc, which opens a frame
+ * that every worker joins (qsylvan_limdd_gc.h); what is live on any worker is on its refs at that point.
+ */
 VOID_TASK_IMPL_0(glimdd_build_gc_hook)
 {
-    not_landed("glimdd_build_gc_hook", "T8");
+    const uint64_t every = glimdd_build_gc_every;
+    if (every == 0) return;
+    glimdd_block_t *b = glimdd_tls_block != NULL ? glimdd_tls_block : glimdd_block_make();
+    b->gc_hook++;
+    if (b->gc_hook % every != 0) return;
+    CALL(limdd_gc);
 }
