@@ -1325,14 +1325,18 @@ static uint32_t gc4_resets_seen;
 /*
  * The most seconds gc4's build with collections may take (a whole TSan run of this test at 8 workers takes about 16 s): a
  * collection that lets go of a label BD1 still holds does not stop the run but leaves it decoding freed cells forever
- * (D152), and the alarm makes that a failure here instead of at ctest's time limit.
+ * (D152), and the alarm makes that a failure here instead of at ctest's time limit. A session with more workers than the
+ * CPUs Lace counts has GC4_ALARM_OVER_S: each collection's TOGETHERs then wait at Lace's barrier, which spins, for workers
+ * that have no CPU, and the build of (5,1,4) at 8 workers took 204 s under ASan on 2 CPUs (D156).
  */
 #define GC4_ALARM_S 300
+#define GC4_ALARM_OVER_S 900
 
 typedef struct {
     uint64_t seed, every;
     uint64_t states, calls, collections, size_before, size_after, fills, labels, moved;
     size_t half;
+    unsigned cpus;
 } gc4_run_t;
 
 static int
@@ -1368,7 +1372,7 @@ gc4_session(const lgs_session_t *S)
     memset(&lw, 0, sizeof(lw));
     bool remap_in_half = false;
     glimdd_build_gc_every = R->every;
-    alarm(GC4_ALARM_S);
+    alarm(S->workers > R->cpus ? GC4_ALARM_OVER_S : GC4_ALARM_S);
     for (size_t i = 0; i < ns; i++) {
         if (i == R->half) {
             gct_labels_record(P, R->half, &lw);
@@ -1434,6 +1438,7 @@ gc4(void)
     static const unsigned workers[] = { 1, 2, 8 };
     gc4_resets_seen = 0;
     uint32_t sessions = 0;
+    const unsigned cpus = lace_get_pu_count();
     for (size_t c = 0; c < sizeof(gc4_cells) / sizeof(gc4_cells[0]); c++) {
         const gct_cell_t *cc = &gc4_cells[c];
         for (size_t w = 0; w < 3; w++) {
@@ -1441,6 +1446,7 @@ gc4(void)
             memset(&R, 0, sizeof(R));
             R.seed = UINT64_C(2026111361) + c;
             R.every = 7;
+            R.cpus = cpus;
             lgs_session_t S = gct_session(cc->n, cc->k, cc->q, cc->backend, workers[w], gc4_session, &R);
             if (workers[w] == 1) {
                 /* A weight table that may grow (D86), filled past half in the build, so that a collection inside it remaps. */

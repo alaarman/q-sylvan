@@ -2609,30 +2609,47 @@ typedef struct {
     uint64_t nstates, nmk, calls, steps[6], mksteps[6];
 } cafx_ctx_t;
 
-/* The library's edge of a fixture's target r with label l: the zero edge for LGM3_ZERO. */
-static LIMDD
-cafx_edge(const ca_cell_t *C, int16_t r, LIMDD_LIM l)
+/*
+ * The library's edge of a fixture's target r with label l, in *e: the zero edge for LGM3_ZERO. 1 if r is no target of
+ * the cell (neither LGM3_LEAF nor on its node list; ca_cell_target says so), *e then the zero edge; 0 otherwise.
+ */
+static int
+cafx_edge(const ca_cell_t *C, int16_t r, LIMDD_LIM l, LIMDD *e)
 {
-    if (r == LGM3_ZERO) return limdd_zero_edge();
+    *e = limdd_zero_edge();
+    if (r == LGM3_ZERO) return 0;
     LIMDD_TARG t;
     uint32_t level;
-    (void)ca_cell_target(C, r, &t, &level);
-    return limdd_bundle(l, t);
+    if (ca_cell_target(C, r, &t, &level)) return 1;
+    *e = limdd_bundle(l, t);
+    return 0;
 }
 
-/* Whether e is the fixture's edge (l, r) read at level: by handle on exact weights, by target and value on floats. */
-static bool
-cafx_same(const lgs_session_t *S, const ca_cell_t *C, LIMDD e, int16_t r, LIMDD_LIM l, uint32_t level)
+/*
+ * Whether e is the fixture's edge (l, r) read at level, in *same: by handle on exact weights, by target and value on
+ * floats. 1 if r is no target of the cell (cafx_edge), *same then false; 0 otherwise.
+ */
+static int
+cafx_same(const lgs_session_t *S, const ca_cell_t *C, LIMDD e, int16_t r, LIMDD_LIM l, uint32_t level, bool *same)
 {
-    if (r == LGM3_ZERO) return limdd_edge_is_zero(e);
-    const LIMDD want = cafx_edge(C, r, l);
-    if (S->backend == QISQ2_MAP) return e == want;
-    if (limdd_edge_is_zero(e) || limdd_target(e) != limdd_target(want)) return false;
+    *same = false;
+    LIMDD want;
+    if (cafx_edge(C, r, l, &want)) return 1;
+    if (r == LGM3_ZERO) {
+        *same = limdd_edge_is_zero(e);
+        return 0;
+    }
+    if (S->backend == QISQ2_MAP) {
+        *same = e == want;
+        return 0;
+    }
+    if (limdd_edge_is_zero(e) || limdd_target(e) != limdd_target(want)) return 0;
     lgo_lim_t a, b;
     lgo_group_t G;
     ca_group(S, level, &G);
-    if (ca_oracle(S, limdd_label(e), level, &a) || ca_oracle(S, l, level, &b)) return false;
-    return lgo_lim_eq(&G, &a, &b);
+    if (ca_oracle(S, limdd_label(e), level, &a) || ca_oracle(S, l, level, &b)) return 0;
+    *same = lgo_lim_eq(&G, &a, &b);
+    return 0;
 }
 
 /*
@@ -2676,7 +2693,11 @@ cafx_session(const lgs_session_t *S)
         const LIMDD_LIM want = y0 < 0 ? LIMDD_LIM_ZERO
                                       : ca_label(S, 0, &lgm3_u8[rec->root_d], wgt_mul(ca_weight(lgm3_a[rec->amps + (uint32_t)y0]), glimdd_phase(rec->root_j)));
         X->root.cases++;
-        if (!cafx_same(S, C, e, rec->root, want, 0))
+        bool same;
+        if (cafx_same(S, C, e, rec->root, want, 0, &same))
+            ca_fail(&X->root, "cell (%u, %u, %u), state %u (%s): the record's root %d is not a target of the cell, which has %u nodes", n, S->k, S->q, ri,
+                    lgm3_family[rec->family], rec->root, C->nnode);
+        else if (!same)
             ca_fail(&X->root, "cell (%u, %u, %u), state %u (%s): the root edge is not the record's", n, S->k, S->q, ri, lgm3_family[rec->family]);
         /* The counts. */
         size_t stored[4] = { 0 }, quasi[4] = { 0 };
@@ -2708,9 +2729,24 @@ cafx_session(const lgs_session_t *S)
     for (uint32_t ri = cell->mk; X->mk && ri < (uint32_t)cell->mk + cell->nmk; ri++) {
         const lgm3_mk_t *rec = &lgm3_mk[ri];
         const uint32_t var = rec->var, lv = var + 1;
-        const LIMDD low = cafx_edge(C, rec->low, rec->low == LGM3_ZERO ? LIMDD_LIM_ZERO : ca_label(S, lv, &lgm3_u8[rec->low_d], ca_weight(rec->low_w)));
-        const LIMDD high =
-            cafx_edge(C, rec->high, rec->high == LGM3_ZERO ? LIMDD_LIM_ZERO : ca_label(S, lv, &lgm3_u8[rec->high_d], ca_weight(rec->high_w)));
+        LIMDD low, high;
+        const char *missing = NULL;
+        int16_t miss = 0;
+        if (cafx_edge(C, rec->low, rec->low == LGM3_ZERO ? LIMDD_LIM_ZERO : ca_label(S, lv, &lgm3_u8[rec->low_d], ca_weight(rec->low_w)), &low)) {
+            missing = "low";
+            miss = rec->low;
+        } else if (cafx_edge(C, rec->high, rec->high == LGM3_ZERO ? LIMDD_LIM_ZERO : ca_label(S, lv, &lgm3_u8[rec->high_d], ca_weight(rec->high_w)),
+                             &high)) {
+            missing = "high";
+            miss = rec->high;
+        }
+        if (missing != NULL) {
+            /* the record is not read: no MakeEdge, and nmk falls short of LGM3_N_MK */
+            X->mkroot.cases++;
+            ca_fail(&X->mkroot, "cell (%u, %u, %u), record %u at var %u: its %s %d is not a target of the cell, which has %u nodes", n, S->k, S->q, ri,
+                    var, missing, miss, C->nnode);
+            continue;
+        }
         int step = -1;
         const LIMDD e = ca_makeedge(var, low, high, &step);
         X->nmk++;
@@ -2721,7 +2757,11 @@ cafx_session(const lgs_session_t *S)
                     rec->dec < 6 ? ca_step_name[rec->dec] : "no step");
         const LIMDD_LIM want = rec->root == LGM3_ZERO ? LIMDD_LIM_ZERO : ca_label(S, var, &lgm3_u8[rec->root_d], ca_weight(rec->root_w));
         X->mkroot.cases++;
-        if (!cafx_same(S, C, e, rec->root, want, var))
+        bool same;
+        if (cafx_same(S, C, e, rec->root, want, var, &same))
+            ca_fail(&X->mkroot, "cell (%u, %u, %u), record %u at var %u: the record's root %d is not a target of the cell, which has %u nodes", n, S->k, S->q, ri,
+                    var, rec->root, C->nnode);
+        else if (!same)
             ca_fail(&X->mkroot, "cell (%u, %u, %u), record %u at var %u: the root edge is not the record's", n, S->k, S->q, ri, var);
         /* The state: |0>|low> + |1>|high> on the n - var qubits, each read at var + 1. */
         lgo_group_t Gc, Gv;
@@ -4745,10 +4785,15 @@ ca14_terms(uint32_t n, uint32_t most, uint32_t q, uint64_t *seed, glimdd_term_t 
     return nt;
 }
 
-static uint64_t
-ca14_ops(const lgs_session_t *S, EVBDD_WGT (*w)[LGO_MAX_DIM], size_t nw, const ca14_build_t *B)
+/*
+ * The operations of CA14's burst on the corpus's states, their results summed in *total. 1 if a walk over a state's nodes
+ * fails (out of memory: ca_nodes_walk's test_assert says so), *total then 0; 0 otherwise.
+ */
+static int
+ca14_ops(const lgs_session_t *S, EVBDD_WGT (*w)[LGO_MAX_DIM], size_t nw, const ca14_build_t *B, uint64_t *total)
 {
     uint64_t sum = 0;
+    *total = 0;
     /* Step T7's builders. */
     sum += 37 * glimdd_tower(B->tower, B->ntower, S->q, EVBDD_ONE) + 41 * glimdd_iqp_edge(B->iqp, B->niqp, S->q);
     /* BD5: the QFT's terms on 2 npairs qubits, the most significant bit first, and their tower where 2^npairs divides q. */
@@ -4769,7 +4814,7 @@ ca14_ops(const lgs_session_t *S, EVBDD_WGT (*w)[LGO_MAX_DIM], size_t nw, const c
         for (uint32_t j = 0; j < S->n; j++) sum += 31 * ca14_bits(glimdd_prob_qubit_one(e, j));
         ca_nodes_t L;
         memset(&L, 0, sizeof(L));
-        (void)ca_nodes_walk(&L, e);
+        if (ca_nodes_walk(&L, e)) return 1;
         for (size_t j = 0; j < L.n; j++) {
             const LIMDD_TARG t = L.t[j];
             const uint32_t var = limdd_node_var(t);
@@ -4783,7 +4828,8 @@ ca14_ops(const lgs_session_t *S, EVBDD_WGT (*w)[LGO_MAX_DIM], size_t nw, const c
         }
         free(L.t);
     }
-    return sum;
+    *total = sum;
+    return 0;
 }
 
 static int
@@ -4804,7 +4850,8 @@ ca14_session(const lgs_session_t *S)
     B->niqp = ca14_terms(S->n, S->k + 1, S->q, &seed, B->iqp);
     for (size_t i = 0; i < nw; i++) B->f[i] = ca14_support(w[i], S->n, 0, 0);
     /* Once, as a warm-up. */
-    const uint64_t first = ca14_ops(S, w, nw, B);
+    uint64_t first, again;
+    if (ca14_ops(S, w, nw, B, &first)) return 1;
     ca14_image_t W;
     if (ca14_find((const void *)glimdd_makeedge, &W)) return 1;
     uint64_t *was = (uint64_t *)calloc(W.total, sizeof(uint64_t));
@@ -4813,7 +4860,7 @@ ca14_session(const lgs_session_t *S)
     glimdd_table_counts(&b0, &l0, &c0);
     const size_t n0 = limdd_node_table_count();
     ca14_copy(&W, was);
-    const uint64_t again = ca14_ops(S, w, nw, B);
+    if (ca14_ops(S, w, nw, B, &again)) return 1;
     uint64_t before = 0, now = 0;
     const volatile uint64_t *at = ca14_changed(&W, was, &before, &now);
     glimdd_table_counts(&b1, &l1, &c1);

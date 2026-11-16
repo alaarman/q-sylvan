@@ -303,11 +303,15 @@ lgs_rev(uint64_t y, uint32_t n)
     return r;
 }
 
-/* The amplitude of e, read at level 0, at the basis state y of the oracle's order. On a worker. */
+/*
+ * The amplitude of e, read at level 0, at the basis state y of the oracle's order. On a worker. limdd_eval reads
+ * bits[j] for j < n only; the rest is zero all the same, as GCC 13 and 15 at -O2 and -O3 take the const pointer to
+ * read it all.
+ */
 static inline lgo_cx
 lgs_amp(LIMDD e, uint32_t n, uint64_t y)
 {
-    bool bits[64 * LIMDD_PAULI_WORDS];
+    bool bits[64 * LIMDD_PAULI_WORDS] = { 0 };
     const uint64_t ylib = lgs_rev(y, n);
     for (uint32_t j = 0; j < n; j++) bits[j] = (ylib >> j) & 1u;
     const complex_t c = weight_as_complex(limdd_eval(e, bits, n));
