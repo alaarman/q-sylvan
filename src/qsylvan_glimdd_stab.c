@@ -36,6 +36,7 @@
 #include "qsylvan_glimdd_scratch.h"
 #include "qsylvan_glimdd_sets.h"
 #include "qsylvan_glimdd_stab.h"
+#include "qsylvan_glimdd_xstab.h"
 
 /* M3 makes cells only through M1's makenode and M2's interning routines (design 7.4). */
 #pragma GCC poison llmsset_lookup llmsset_index_to_ptr glimdd_lookup
@@ -225,6 +226,8 @@ lift_rows(uint64_t h, uint32_t level)
 uint64_t
 glimdd_stab_lift1(uint64_t h, uint32_t level)
 {
+    /* With X a lift adds X_level, the trivial group's too: milestone M4's ST2X, with its own marks (design 0.2). */
+    if (glimdd_session.x) return glimdd_stab_lift1_x(h, level);
     /* The note's lem:tlift: a lift of the trivial group is trivial. */
     if (h == GLIMDD_STAB_TRIVIAL) return h;
     uint64_t res;
@@ -266,6 +269,8 @@ glimdd_stab_extend_diag(uint64_t s, uint32_t from, uint32_t to)
 uint64_t
 glimdd_stab_dead(uint32_t var, uint64_t s, bool low_dead)
 {
+    /* With X the store keeps the fibres of s: milestone M4's ST4X, with its own marks (design 0.2). */
+    if (glimdd_session.x) return glimdd_stab_dead_x(var, s, low_dead);
     const uint64_t key = stabext_key(var, low_dead ? STABEXT_DEAD_LOW : STABEXT_DEAD_HIGH);
     uint64_t res;
     if (cache_get3(CACHE_GLIMDD_STABEXT, s, 0, key, &res)) {

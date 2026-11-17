@@ -31,6 +31,7 @@
 #include "qsylvan_glimdd_module.h"
 #include "qsylvan_glimdd_sets.h"
 #include "qsylvan_glimdd_stab.h"
+#include "qsylvan_glimdd_xstab.h"
 #include "qsylvan_limdd_gc.h"
 
 /*
@@ -123,6 +124,8 @@ glimdd_init(size_t nqubits, size_t body_tablesize, size_t lim_tablesize, size_t 
 
     /* Milestone M3's part: no cell and no allocation, as the tables must hold IDENTITY and ZERO only. */
     glimdd_canon_session_init();
+    /* Milestone M4's part, after it: its session block, for X in the group; no cell, no allocation. */
+    glimdd_x_session_init();
 }
 
 static void
@@ -130,6 +133,8 @@ glimdd_quit(void)
 {
     /* Milestone M3's part first: every worker's counter block. */
     glimdd_canon_session_quit();
+    /* Then milestone M4's: every worker's X counter block. */
+    glimdd_x_session_quit();
     glimdd_label_quit();
     glimdd_sets_quit();
 }

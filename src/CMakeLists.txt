@@ -79,6 +79,10 @@ target_sources(qsylvan
     qsylvan_glimdd_canon.c
     qsylvan_glimdd_ops.c
     qsylvan_glimdd_build.c
+    # Milestone M4: G(k,q,X), the family with X.
+    qsylvan_glimdd_gf2.c
+    qsylvan_glimdd_xstab.c
+    qsylvan_glimdd_r4x.c
     qsylvan_bqd.c
     qsylvan_bqd_ops.c
     qsylvan_bqd_gates.c
@@ -152,6 +156,9 @@ target_sources(qsylvan
       qsylvan_glimdd_canon.h
       qsylvan_glimdd_ops.h
       qsylvan_glimdd_build.h
+      qsylvan_glimdd_gf2.h
+      qsylvan_glimdd_xstab.h
+      qsylvan_glimdd_r4x.h
       "${CMAKE_CURRENT_BINARY_DIR}/sylvan_config.h"
 )
 

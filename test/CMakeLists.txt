@@ -363,6 +363,46 @@ sylvan_test_warnings(test_limdd_gen_diff)
 
 add_test(NAME test_limdd_gen_diff COMMAND test_limdd_gen_diff)
 
+# Milestone M4 of the generalised LIMDD, G(k,q,X), the family with X (design_m4.md 7). Its stores,
+# K', R4X and trivial bits (qsylvan_glimdd_gf2.h, _xstab.h, _r4x.h), against limdd_gen_oracle_m4.h,
+# dense vectors and the fixtures of benchmark/glimdd/gen_m4_fixtures.py (limdd_gen_m4_fixtures.h).
+add_executable(test_limdd_gen_xstab)
+target_sources(test_limdd_gen_xstab PRIVATE test_limdd_gen_xstab.c)
+target_link_libraries(test_limdd_gen_xstab PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_gen_xstab PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_gen_xstab)
+
+add_test(NAME test_limdd_gen_xstab COMMAND test_limdd_gen_xstab)
+
+# Its canonical form: MakeEdge with X, the root edge and the reading of a diagram, against brute
+# force, dense vectors and the same fixtures.
+add_executable(test_limdd_gen_xcanon)
+target_sources(test_limdd_gen_xcanon PRIVATE test_limdd_gen_xcanon.c)
+target_link_libraries(test_limdd_gen_xcanon PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_gen_xcanon PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_gen_xcanon)
+
+add_test(NAME test_limdd_gen_xcanon COMMAND test_limdd_gen_xcanon)
+
+# At (k,q) = (0,2) with X, the diagram against the Pauli LIMDD of the same states; monotonicity
+# and the builders with X.
+add_executable(test_limdd_gen_xdiff)
+target_sources(test_limdd_gen_xdiff PRIVATE test_limdd_gen_xdiff.c)
+target_link_libraries(test_limdd_gen_xdiff PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_gen_xdiff PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_gen_xdiff)
+
+add_test(NAME test_limdd_gen_xdiff COMMAND test_limdd_gen_xdiff)
+
+# Collections and concurrency of the family with X.
+add_executable(test_limdd_gen_xgc)
+target_sources(test_limdd_gen_xgc PRIVATE test_limdd_gen_xgc.c)
+target_link_libraries(test_limdd_gen_xgc PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_gen_xgc PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_gen_xgc)
+
+add_test(NAME test_limdd_gen_xgc COMMAND test_limdd_gen_xgc)
+
 # ── Q-Sylvan QMDD tests ──────────────────────────────────────────────────────
 
 foreach(_qmdd_test
