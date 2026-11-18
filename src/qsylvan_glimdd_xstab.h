@@ -24,8 +24,8 @@
  *
  * Milestone M4 lands this file in steps (design 8): U0 the session block and the counters, U2 the
  * data and the lift and dead stores, U3 K' and the fibre minima, U5 NodeStab, the trivial bits and
- * the entries. A function whose step has not landed is a stub that prints which step brings it and
- * stops the run with exit status 1; no function of milestone M3 calls one before its own branch lands.
+ * the entries. Since U5 every function here is landed; milestone M3's glimdd_tflags, glimdd_node_stab,
+ * glimdd_stab_at, glimdd_stab_lift1 and glimdd_stab_dead take them with X (design 0.2).
  *
  * THE SESSION BLOCK. glimdd_xsession holds the two rings of thm:kprime: Z2 = Z_{2^alpha} and Zo = Z_o
  * for the session's q = 2^alpha o with o odd. The group's init writes it (glimdd_x_session_init, after
@@ -103,7 +103,9 @@ void glimdd_x_session_quit(void);
  *   nodestab_x    a store made by NodeStab (NX7), nodestab_x1 one with an element whose X-part has
  *                 the node's own qubit (NX6);
  *   lift_x        a lift by one level with X (ST2X); dead_x a store of a node with a zero edge (ST4X);
- *   flag_trivial_x  a node whose flags are KT_0 and rho, so whose store is trivial (TBX).
+ *   flag_trivial_x  a node whose flags are KT_0 and rho, so whose store is trivial (TBX): counted where
+ *                 those flags answer for a store, so that none is computed, in glimdd_node_stab and in
+ *                 glimdd_stab_at at the node's own level (ST1X, ST3X).
  */
 #define GLIMDD_XSTATS_FIELDS(X)                                                                    \
     X(r4x_miss) X(r4x_steps) X(r4x_half) X(r4x_oddcoset) X(r4x_em_keep) X(r4x_em_fix)            \
@@ -235,8 +237,8 @@ typedef struct {
 
 /**
  * Tests only: NX2 to NX4 on the stores s0, s1 read at var + 1 and the high label L1, whose scalar cancels.
- * It runs NX5 on the result as well, cor:kp-stab's L(v) and fibre minima, and drops them: nothing reads them
- * before NodeStab, but its solves and Debug asserts run on every call.
+ * It runs NX5 on the result as well, cor:kp-stab's L(v) and fibre minima, and drops them: NodeStab's store holds
+ * them (glimdd_node_stab_x), and here its solves and Debug asserts run on every call.
  */
 void glimdd_kprime_test(uint32_t var, uint64_t s0, uint64_t s1, LIMDD_LIM L1, glimdd_kprime_out_t *out);
 
@@ -249,19 +251,38 @@ void glimdd_kprime_data_test(uint32_t var, const glimdd_xdata_t *S0, const glimd
 
 /* --- NodeStab, trivial bits and the entries (design 2.2, 2.7, 0.3; step U5) ---------------------- */
 
-/** NX1 to NX7: the store of a node at var, s0 and s1 its children's stores at var + 1, L1 its high label. */
+/**
+ * NX1 to NX7: the store of a node at var with two live edges, s0 and s1 the stores of its targets read at
+ * var + 1, L1 its high label (not zero), same whether both edges have one target (then s0 = s1). The children
+ * must be canonical: one target, or two whose states are not equivalent (the note's thm:canon (c)); with two
+ * targets no element of the store has the node's qubit in its X-part. NX1 to NX5 give the part of the
+ * store without it (K', the parity, L(v) and the fibre minima); with one target NX6 runs R4X on L1 and on
+ * its inverse against (s0, s0), through min_coset NODE and its cache, and where the two least elements are
+ * one, adds the element whose X-part leads at var, built from the two undos. The store is interned through
+ * glimdd_xdata_intern (milestone M3's stab_store counted), and counts nodestab_x, and nodestab_x1 when it
+ * holds that element. Where a scalar that must be a power of w_2q is not one, the run stops with a message in
+ * every build. No cache of its own: milestone M3's glimdd_node_stab keeps a node's store in node_stab.
+ */
 uint64_t glimdd_node_stab_x(uint32_t var, uint64_t s0, uint64_t s1, LIMDD_LIM L1, bool same);
 
-/** TBX: the flag word of a new node with X, its bits as glimdd_tflags's. */
+/**
+ * TBX (design 2.7): the flag word of a new node with X, its bits as glimdd_tflags's: KT_i for i <= k by milestone
+ * M3's rule, and bit k + 1 rho known by the note's cor:trivX, from the children's words, whether an edge skips a
+ * level, and, where both edges have one target, the high label's top digits and X-part, read behind a guard (the
+ * label's level) in a frame of its own. With X glimdd_tflags returns this.
+ */
 uint32_t glimdd_tflags_x(uint32_t var, LIMDD low, LIMDD high);
 
-/** The entry trivially_trivial with X: KT_0 and rho of TBX. */
+/** The entry trivially_trivial with X: KT_0 and rho of TBX, false meaning not known. */
 bool glimdd_trivially_trivial_x(uint32_t var, LIMDD lo, LIMDD hi);
 
-/** The entry stab_of_node with X. */
+/**
+ * The entry stab_of_node with X: 1 where trivially_trivial says so, ST4X with a zero edge, else NodeStab with the
+ * high label and whether both edges have one target; s0 and s1 read at var + 1.
+ */
 uint64_t glimdd_stab_of_node_x(uint32_t var, LIMDD lo, LIMDD hi, uint64_t s0, uint64_t s1);
 
-/** The entry stab_extend with X: ST2X per level, from to - 1 down to from. */
+/** The entry stab_extend with X: ST2X per level, from to - 1 down to from, on every handle, 1 included. */
 uint64_t glimdd_stab_extend_x(uint64_t s, uint32_t from, uint32_t to);
 
 #ifdef __cplusplus

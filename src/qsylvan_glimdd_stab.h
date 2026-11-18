@@ -24,11 +24,12 @@
  * level, the level of the node or one above it, where it is the store of the node's state with
  * |+> on the levels between (the note's thm:lift).
  *
- * Milestone M3 landed this file in two steps (design 8): T1 the trivial bits, T2 the stores. The
- * stores are for a spec without X: glimdd_node_stab and glimdd_stab_at refuse a session with X
- * (glimdd_refuse_x of qsylvan_glimdd_canon.h, design 0.4), and the others take handles of such a
- * session. None makes a Lace call; each needs a Lace worker, as interning does, and counts its steps
- * in the caller's counter block (design 7.5).
+ * Milestone M3 landed this file in two steps (design 8): T1 the trivial bits, T2 the stores. With X
+ * in the group (milestone M4, qsylvan_glimdd_xstab.h) glimdd_tflags, glimdd_node_stab, glimdd_stab_at,
+ * glimdd_stab_lift1 and glimdd_stab_dead take M4's rules and stores (design_m4.md 0.2), and the
+ * functions named _diag, glimdd_tbit and glimdd_stab_pair stay for a spec without X. None makes a Lace
+ * call; each needs a Lace worker, as interning does, and counts its steps in the caller's counter
+ * block (design 7.5), with X also in M4's.
  */
 
 #ifndef QSYLVAN_GLIMDD_STAB_H
@@ -50,7 +51,8 @@ extern "C" {
  * bit i, for i <= k, is a known-true bit KT_i, which implies the note's T_i and is false when not
  * known; bit k + 1 is rho, 1 in this family. The caller passes it to limdd_makenode_flags; it reads
  * at most the two children's flag words, and var not at all. For a spec without X: rho = 1 holds
- * only there, and milestone M4 writes the bits of the bit-flip family.
+ * only there. With X it is milestone M4's glimdd_tflags_x (design_m4.md 2.7), whose bit k + 1 is
+ * rho known and which reads var and the high label too.
  */
 uint32_t glimdd_tflags(uint32_t var, LIMDD low, LIMDD high);
 
@@ -69,9 +71,10 @@ bool glimdd_trivially_trivial_diag(uint32_t var, LIMDD lo, LIMDD hi);
 /* --- Stores (design 2.1 to 2.4, 2.6, 2.7; step T2) ------------------------------------------ */
 
 /**
- * The store of the node t at its own level (ST1): 1 for the terminal and where KT_0 is set, which
- * then leaves node_stab alone; otherwise computed once from the children's stores read at var + 1
- * and kept in M1's node_stab, where a collection keeps it for a live node (design 2.7).
+ * The store of the node t at its own level (ST1): 1 for the terminal and where KT_0 is set, with X
+ * where KT_0 and rho are set, which then leaves node_stab alone; otherwise computed once from the
+ * children's stores read at var + 1 and kept in M1's node_stab, where a collection keeps it for a
+ * live node (design 2.7). With X the store is M4's ST1X (ST4X or NodeStab, design_m4.md 2.2).
  */
 uint64_t glimdd_node_stab(LIMDD_TARG t);
 
@@ -81,7 +84,11 @@ uint64_t glimdd_node_stab(LIMDD_TARG t);
  */
 uint64_t glimdd_stab_lift1(uint64_t h, uint32_t level);
 
-/** The store of the node t read at level, at most its own: ST2 over the levels between (ST3). */
+/**
+ * The store of the node t read at level, at most its own: ST2 over the levels between (ST3). With X
+ * M4's ST3X: ST2X over the levels between, the trivial group and the leaf's included, as each lifted
+ * level adds X there (design_m4.md 2.4).
+ */
 uint64_t glimdd_stab_at(uint32_t level, LIMDD_TARG t);
 
 /** The entry stab_extend of qsylvan_limdd_group.h: the store s read at to, lifted to from <= to. */

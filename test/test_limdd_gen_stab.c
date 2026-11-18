@@ -2365,7 +2365,10 @@ sb8_node(const lgs_session_t *S, sb8_run_t *R, uint32_t var, LIMDD low, LIMDD hi
 {
     const bool tt = limdd_group->trivially_trivial(var, low, high);
     if (S->x) {
-        test_assert(!tt && !limdd_node_stab_is_trivial(t) && limdd_node_flags(t) == 0);
+        /* Milestone M4's entry: KT_0 and rho of TBX's word, which glimdd_tflags gives with X; bit 63 is the entry's. */
+        const uint32_t w = glimdd_tflags(var, low, high);
+        const bool kr = (w & 1u) != 0 && ((w >> (S->k + 1)) & 1u) != 0;
+        test_assert(tt == kr && tt == limdd_node_stab_is_trivial(t) && limdd_node_flags(t) == 0);
         R->x_nodes++;
         return 0;
     }
@@ -2456,9 +2459,9 @@ sb8_cell(const lgs_session_t *S)
     sb8_run_t *R = (sb8_run_t *)S->ctx;
     const limdd_group_t *const g = limdd_group;
     if (S->x) {
-        /* M2's stub until milestone M4, and the three entries M3 leaves to M4 with X. */
+        /* Milestone M4's four entries with X, its trivially_trivial other than M3's rule. */
         test_assert(g->trivially_trivial != NULL && g->trivially_trivial != glimdd_trivially_trivial_diag);
-        test_assert(g->stab_of_node == NULL && g->stab_extend == NULL && g->min_coset == NULL);
+        test_assert(g->stab_of_node != NULL && g->stab_extend != NULL && g->min_coset != NULL);
     } else {
         /* M3's rule, its two store entries and min_coset (step T4). */
         test_assert(g->trivially_trivial == glimdd_trivially_trivial_diag);
@@ -2606,9 +2609,8 @@ ca13_session(const lgs_session_t *S)
         t = limdd_makenode_flags(S->n - 1, one, zero, S->x ? 0 : glimdd_tflags(S->n - 1, one, zero));
     }
     const uint64_t h = c->at ? glimdd_stab_at(0, t) : glimdd_node_stab(t);
-    /* Only without X does the call come back: the leaf's group, or the store of |0>. */
-    test_assert(!S->x);
-    test_assert((h == GLIMDD_STAB_TRIVIAL) == !c->node);
+    /* The leaf's group, or the store of |0>; with X the leaf read at level 0 is <X_0, X_1>, as ST3X lifts its 1. */
+    test_assert((h == GLIMDD_STAB_TRIVIAL) == (!c->node && !(S->x && c->at)));
     return 0;
 }
 
@@ -2624,10 +2626,9 @@ ca13_child(const void *arg)
 }
 
 /*
- * CA13's rows of step T2 (design 0.4, 7.1): in a session with X, glimdd_node_stab and glimdd_stab_at each
- * stop the run with exit status 1 and the message of glimdd_refuse_x, on the leaf too, where the flag
- * test that follows the refusal would answer 1 at once; without X the same calls come back and the
- * child exits 0 saying nothing.
+ * CA13's rows of step T2 (design 0.4, 7.1), inverted by milestone M4 (design_m4.md 8.1), which lifts the
+ * refusals of glimdd_node_stab and glimdd_stab_at: with X and without it the calls come back, on the leaf
+ * and on a node, and the child exits 0 saying nothing; a refusal left in place fails here.
  */
 static int
 ca13(void)
@@ -2636,19 +2637,18 @@ ca13(void)
     for (int at = 0; at < 2; at++) {
         for (int node = 0; node < 2; node++) {
             const char *const fn = at ? "glimdd_stab_at" : "glimdd_node_stab";
-            char text[128], what[128];
-            snprintf(text, sizeof(text), "glimdd: %s: the bit-flip family comes with milestone M4", fn);
+            char what[128];
             ca13_case_t c = { true, node != 0, at != 0 };
             snprintf(what, sizeof(what), "ca13: %s on %s with X", fn, node ? "a node" : "the leaf");
-            if (sb_fork(ca13_child, &c, 1, text, what)) return 1;
+            if (sb_fork(ca13_child, &c, 0, "", what)) return 1;
             c.x = false;
             snprintf(what, sizeof(what), "ca13: %s on %s without X", fn, node ? "a node" : "the leaf");
             if (sb_fork(ca13_child, &c, 0, "", what)) return 1;
             children += 2;
         }
     }
-    printf("ca13: %u children: glimdd_node_stab and glimdd_stab_at, on the leaf and on a node, exit 1 with the message of the"
-           " bit-flip family in a session with X, and come back, exit 0 and silent, without it\n",
+    printf("ca13: %u children: glimdd_node_stab and glimdd_stab_at, on the leaf and on a node, come back, exit 0 and silent,"
+           " in a session with X and without it\n",
            children);
     return 0;
 }

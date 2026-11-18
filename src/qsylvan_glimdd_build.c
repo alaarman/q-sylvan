@@ -18,7 +18,8 @@
  * Direct builders of the generalised LIMDD, qsylvan_glimdd_build.h, as milestone M3 landed them
  * (design_m3.md 5): from amplitudes (BD1, step T5), the tower of a phase polynomial (BD2), the IQP
  * state before its last H layer (BD3), the Boolean state of a Sylvan BDD (BD4) and the terms of the
- * QFT's phase polynomial (BD5), all of step T7; and the test hook of step T8 (design 6.3).
+ * QFT's phase polynomial (BD5), all of step T7; and the test hook of step T8 (design 6.3). BD1 takes a
+ * session with X since milestone M4's step U6 (design_m4.md 5); the others refuse one until its step U7.
  *
  * Its one global, the word glimdd_build_gc_every names, is written by the session's init and by
  * test_limdd_gen_gc between operations only, and read-only while operations run, on a line of its
@@ -145,8 +146,7 @@ TASK_4(LIMDD, bd1_build, uint32_t, level, uint64_t, y, glimdd_amp_fn_t, fn, void
 
 TASK_IMPL_4(LIMDD, glimdd_from_amps_task, uint32_t, level, uint64_t, y, glimdd_amp_fn_t, fn, void *, ctx)
 {
-    /* Design 0.4: refused first, as a state on no qubit would need no MakeEdge to refuse it. */
-    if (limdd_group->spec.x) glimdd_refuse_x("glimdd_from_amps");
+    /* With X too, since milestone M4's step U6 made MakeEdge right with X (design_m4.md 5, BD1). */
     const uint32_t n = limdd_level(LIMDD_TERMINAL);
     if (n > BD1_MAX_QUBITS) {
         fprintf(stderr, "glimdd: glimdd_from_amps: %u qubits, more than the %d a basis word holds\n", n, BD1_MAX_QUBITS);

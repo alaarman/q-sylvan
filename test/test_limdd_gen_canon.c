@@ -4948,8 +4948,7 @@ ca13_session(const lgs_session_t *S)
     static const uint8_t z1[2] = { 0, 1 };          /* at level 0 on two qubits, k = 0: {0}, then {1} */
     const LIMDD e = c->edge == 0 ? zero : limdd_bundle(c->edge == 1 ? LIMDD_LIM_IDENTITY : ca_label(S, 0, z1, EVBDD_ONE), t);
     const LIMDD r = glimdd_edge_canonical(0, e);
-    /* Only without X does the call come back: the zero edge, the edge itself, and -I on t, as Z_1 |+>|1> = -|+>|1>. */
-    test_assert(!S->x);
+    /* With X and without (milestone M4, U6): the zero edge, the edge itself, and -I on t, as Z_1 |+>|1> = -|+>|1>. */
     if (c->edge == 0) test_assert(limdd_edge_is_zero(r));
     else if (c->edge == 1) test_assert(r == e);
     else test_assert(limdd_target(r) == t && limdd_label(r) == glimdd_lim_scalar(EVBDD_MIN_ONE));
@@ -5230,11 +5229,11 @@ ca13t5_child(const void *arg)
 }
 
 /*
- * CA13 (design 0.4, 7.1; D112). Step T4's row: in a session with X, glimdd_edge_canonical stops the run with exit
- * status 1 and the message of glimdd_refuse_x, on the zero edge and on a label without digits too, where SN0 or
- * the zero test that follow the refusal would return at once; without X the same calls come back, and the child
- * exits 0 saying nothing. Step T5's rows: glimdd_makeedge (on two zero edges, which ME1 would answer, and on two
- * equal edges) and BD1 likewise; BD1 on a session of 63 and of 64 qubits stops the run with its message before any
+ * CA13 (design 0.4, 7.1; D112). Step T4's row, inverted by milestone M4's step U6 (design_m4.md 8.1), which lifts
+ * the refusal: glimdd_edge_canonical, on the zero edge, a label without digits and one with a digit, comes back in
+ * a session with X and without it, each child exiting 0 saying nothing. Step T5's rows, inverted at U6 likewise:
+ * glimdd_makeedge (on two zero edges, which ME1 answers, and on two equal edges) and BD1 come back with X and
+ * without it; BD1 on a session of 63 and of 64 qubits stops the run with its message before any
  * leaf, and on 62 it goes on to its first leaf, where the callback ends the child (design 5's "n at most 62", D124);
  * a session of q = 3 on exact weights stops at its init; and in children of one
  * worker, a table of 4096 buckets filled through MakeEdge stops the run with its message: the node table (M1's),
@@ -5253,13 +5252,16 @@ static int
 ca13(void)
 {
     static const char *const what[3] = { "the zero edge", "a label without digits", "a label with a digit" };
-    const char *const text = "glimdd: glimdd_edge_canonical: the bit-flip family comes with milestone M4";
     uint32_t children = 0;
     for (int edge = 0; edge < 3; edge++) {
         char name[128];
         ca13_case_t c = { true, edge };
         snprintf(name, sizeof(name), "ca13: glimdd_edge_canonical on %s with X", what[edge]);
-        if (ca9_fork(ca13_child, &c, 1, text, name)) return 1;
+        if (ca9_fork(ca13_child, &c, 0, "", name)) return 1;
+        if (ca9_child_said[0] != '\0') {
+            fprintf(stderr, "%s: the child exited 0 but said:\n%s\n", name, ca9_child_said);
+            return 1;
+        }
         c.x = false;
         snprintf(name, sizeof(name), "ca13: glimdd_edge_canonical on %s without X", what[edge]);
         if (ca9_fork(ca13_child, &c, 0, "", name)) return 1;
@@ -5269,26 +5271,30 @@ ca13(void)
         }
         children += 2;
     }
-    printf("ca13: %u children: glimdd_edge_canonical, on the zero edge, a label without digits and one with a digit, exits 1 with"
-           " the message of the bit-flip family in a session with X, and comes back, exit 0 and silent, without it\n",
+    printf("ca13: %u children: glimdd_edge_canonical, on the zero edge, a label without digits and one with a digit, comes back,"
+           " exit 0 and silent, in a session with X (milestone M4, U6) and without it\n",
            children);
 
     ca13_shared = (volatile uint64_t *)mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
     test_assert(ca13_shared != (volatile uint64_t *)MAP_FAILED);
-    /* The refusals of step T5. */
+    /* The rows of step T5, refusals until milestone M4's step U6, which lifts them: with X and without, exit 0 and silent. */
     static const struct {
         int kind;
-        const char *what, *text;
+        const char *what;
     } refusal[3] = {
-        { CA13_ME_ZERO, "glimdd_makeedge on two zero edges", "glimdd: glimdd_makeedge: the bit-flip family comes with milestone M4" },
-        { CA13_ME_PAIR, "glimdd_makeedge on two equal edges", "glimdd: glimdd_makeedge: the bit-flip family comes with milestone M4" },
-        { CA13_BD1, "glimdd_from_amps", "glimdd: glimdd_from_amps: the bit-flip family comes with milestone M4" },
+        { CA13_ME_ZERO, "glimdd_makeedge on two zero edges" },
+        { CA13_ME_PAIR, "glimdd_makeedge on two equal edges" },
+        { CA13_BD1, "glimdd_from_amps" },
     };
     for (int i = 0; i < 3; i++) {
         char name[128];
         ca13t5_case_t c = { refusal[i].kind, true, 0 };
         snprintf(name, sizeof(name), "ca13: %s with X", refusal[i].what);
-        if (ca9_fork(ca13t5_child, &c, 1, refusal[i].text, name)) return 1;
+        if (ca9_fork(ca13t5_child, &c, 0, "", name)) return 1;
+        if (ca9_child_said[0] != '\0') {
+            fprintf(stderr, "%s: the child exited 0 but said:\n%s\n", name, ca9_child_said);
+            return 1;
+        }
         c.x = false;
         snprintf(name, sizeof(name), "ca13: %s without X", refusal[i].what);
         if (ca9_fork(ca13t5_child, &c, 0, "", name)) return 1;
@@ -5348,8 +5354,8 @@ ca13(void)
 #else
     const char *const at = " (at which lookup, the counter says in Debug)";
 #endif
-    printf("ca13: 10 children of step T5: glimdd_makeedge (two zero edges, two equal edges) and glimdd_from_amps exit 1 with the message of the"
-           " bit-flip family with X, and come back without it; glimdd_from_amps stops on 63 and 64 qubits before any leaf and reaches its first"
+    printf("ca13: 10 children of step T5: glimdd_makeedge (two zero edges, two equal edges) and glimdd_from_amps come back, exit 0 and"
+           " silent, with X (milestone M4, U6) and without it; glimdd_from_amps stops on 63 and 64 qubits before any leaf and reaches its first"
            " leaf on 62; q = 3 on exact weights stops at init\n");
     /* The refusal of step T6: glimdd_prob_qubit_one, on the zero edge, which it would answer at once, and on the edge (I, leaf). */
     for (uint32_t edge = 0; edge < 2; edge++) {

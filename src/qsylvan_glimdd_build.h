@@ -58,7 +58,8 @@ typedef struct {
  * qubits above level are those of y; one task per subtree, every node through glimdd_makeedge, at
  * most 62 qubits (more stops the run). fn is called at the leaves, from any worker, and returns a
  * weight of the session's table, EVBDD_ZERO for 0; a weight is looked up there and not before, so
- * that no index is held across a collection. Refuses a session with X. Under ThreadSanitizer each
+ * that no index is held across a collection. Takes a session with X too (milestone M4, step U6), as
+ * MakeEdge does. Under ThreadSanitizer each
  * spawn marks its hand-offs both ways, so a ctx the caller filled before the call needs no mark of
  * its own. Called through glimdd_from_amps, a RUN of the task at level 0, as qsylvan_limdd_ops.h
  * exposes its operations. (No semicolon after a task's declaration: the macro ends in a function's,

@@ -17,7 +17,8 @@
 /*
  * R4X, qsylvan_glimdd_r4x.h, as step U4 of milestone M4 (design_m4.md 8) lands it: min_coset NODE with X in the
  * group (design 1.2, MX0 to MX9; the note's sec:r4x), its body on store data, and the chain of cor:r4x-kprime
- * without moves for the tests. The EDGE mode of the entry comes with MakeEdge at step U6 and is a stub until then.
+ * without moves for the tests. The EDGE mode of the entry came with MakeEdge at step U6: it is milestone M3's SN3,
+ * reached through glimdd_min_coset_diag (design 0.2, 1.5).
  *
  * The file keeps no state. What NODE finds for its arguments goes into Sylvan's operation cache under
  * CACHE_GLIMDD_MINCOSET, with the key milestone M3 uses for its own R4 at a node (design 1.7) and M3's marks of the
@@ -56,14 +57,6 @@
 
 /* M4 makes cells only through M1's makenode and M2's interning routines, as M3 (design_m3.md 7.4). */
 #pragma GCC poison llmsset_lookup llmsset_index_to_ptr glimdd_lookup
-
-/* The EDGE mode before step U6: says so and stops the run. */
-static SYLVAN_NORETURN void
-r4x_not_landed(const char *what)
-{
-    fprintf(stderr, "glimdd: %s: U6 of milestone M4 has not landed\n", what);
-    exit(1);
-}
 
 /*
  * A move that lem:r4x-step promises is not there: the half step without a lift that gives it, or a shift without a
@@ -548,7 +541,8 @@ LIMDD_LIM
 glimdd_min_coset_x(uint32_t var, LIMDD_LIM b, uint64_t sl, uint64_t sr, limdd_coset_mode_t mode, LIMDD_LIM *undo)
 {
     assert(glimdd_session.x);
-    if (mode == LIMDD_COSET_EDGE) r4x_not_landed("glimdd_min_coset_x in the mode EDGE");
+    /* EDGE, SN3: milestone M3's min_coset_edge, whose glimdd_coset_min reduces by the fibres (design 1.5). */
+    if (mode == LIMDD_COSET_EDGE) return glimdd_min_coset_diag(var, b, sl, sr, mode, undo);
     assert(mode == LIMDD_COSET_NODE && undo != NULL);
     const uint64_t key = r4x_key(var, LIMDD_COSET_NODE);
     /* MX0 */

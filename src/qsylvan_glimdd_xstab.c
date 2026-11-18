@@ -15,18 +15,21 @@
  */
 
 /*
- * Stabiliser stores with X in the group, qsylvan_glimdd_xstab.h, as of step U3 of milestone M4
+ * Stabiliser stores with X in the group, qsylvan_glimdd_xstab.h, as of step U5 of milestone M4
  * (design_m4.md 8): M4's session block, the per-worker X counters and the session's start and end
  * (U0); a store's data in scratch with its load, intern, conjugation and fibre products, and the
  * lifted and dead stores ST2X and ST4X (U2); K', the parity and the part of a node's group without X
- * on its own qubit, NX3 to NX5, with the two test entries (U3). Every other function is a stub naming
- * the step that replaces it (design 0.5).
+ * on its own qubit, NX3 to NX5, with the two test entries (U3); NodeStab with the element that flips
+ * the node's own qubit (NX6, NX7), the trivial bits with rho (TBX) and the four entries of the group's
+ * table with X (U5).
  *
  * The mutable state is the session block, written by the group's init alone, and the X counter
  * blocks, one per worker, behind a thread-local pointer. A store lives in M2's stab table, and what
  * ST2X and ST4X return for their arguments in Sylvan's operation cache under CACHE_GLIMDD_STABEXT,
- * with the keys milestone M3 gives its own lift and dead stores (design 1.7). None of these functions
- * makes a Lace call; each opens at most one scratch frame of its own (design 6).
+ * with the keys milestone M3 gives its own lift and dead stores (design 1.7); NodeStab keeps nothing
+ * of its own (a node's store is kept in M1's node_stab by milestone M3's glimdd_node_stab), and its two
+ * runs of R4X are cached by R4X under CACHE_GLIMDD_MINCOSET. None of these functions makes a Lace call;
+ * each opens at most one scratch frame of its own (design 6).
  */
 
 #include <assert.h>
@@ -43,20 +46,14 @@
 #include "qsylvan_glimdd_gf2.h"
 #include "qsylvan_glimdd_label.h"
 #include "qsylvan_glimdd_module.h"
+#include "qsylvan_glimdd_r4x.h"
 #include "qsylvan_glimdd_scratch.h"
 #include "qsylvan_glimdd_sets.h"
+#include "qsylvan_glimdd_stab.h"
 #include "qsylvan_glimdd_xstab.h"
 
 /* M4 makes cells only through M1's makenode and M2's interning routines, as M3 (design_m3.md 7.4). */
 #pragma GCC poison llmsset_lookup llmsset_index_to_ptr glimdd_lookup
-
-/* A function of this file before its step: says which step brings it, and stops the run. */
-static SYLVAN_NORETURN void
-xstab_not_landed(const char *what, const char *step)
-{
-    fprintf(stderr, "glimdd: %s: %s of milestone M4 has not landed\n", what, step);
-    exit(1);
-}
 
 /* --- The session block ------------------------------------------------------------------------ */
 
@@ -898,7 +895,7 @@ xstab_data_copy(const glimdd_xdata_t *S)
 /*
  * The test entries' common part, NX3 to NX5 on S0 and S1' at var: out gets K' and the rest (NX3, NX4) and nr0;
  * NX5's data are computed too, so that every test of K' runs the solves and the asserts of cor:kp-stab (iii),
- * (iv), and then dropped: nothing returns them before NodeStab (step U5), whose part XS5 compares them.
+ * (iv), and then dropped: NodeStab returns them in its store (glimdd_node_stab_x), which part XS5 compares.
  */
 static void
 xstab_kprime_run(uint32_t var, const glimdd_xdata_t *S0, const glimdd_xdata_t *S1, glimdd_kprime_out_t *out)
@@ -938,53 +935,232 @@ glimdd_kprime_data_test(uint32_t var, const glimdd_xdata_t *S0, const glimdd_xda
     glimdd_scratch_close(f);
 }
 
-/* --- NodeStab, trivial bits and the entries: step U5 -------------------------------------------- */
+/* --- NodeStab: step U5 ------------------------------------------------------------------------------ */
 
+/*
+ * The part of NX6 that needs a phase digit: w = w_2q^p for the label U's weight or for the high label's scalar. A
+ * weight that is no such power cannot occur where the two runs of R4X agree (prop:xone); if it does, the run stops
+ * with a message in every build rather than store an element with a wrong scalar.
+ */
+static uint32_t
+xstab_phase_digit(EVBDD_WGT w, uint32_t var, const char *what)
+{
+    uint32_t p = 0;
+    if (!glimdd_wgt_phase_digit(w, 2 * glimdd_session.q, &p)) {
+        fprintf(stderr, "sylvan: glimdd: NodeStab at level %u: %s is no power of w_2q, though the two runs of R4X agree\n",
+                var, what);
+        exit(1);
+    }
+    return p;
+}
+
+/*
+ * NX6, prop:xone and cor:r4x-xone, for v = |0>|w> + |1> L1 |w> at var, both edges to one target w: v has an element
+ * whose X-part holds var iff the untwisted class of L1 and that of its inverse, both against (S0, S0), have one least
+ * element. The undos of the two runs give it. With Lu = Lw the least element of both,
+ *     v  = Uu (|0>|w> + |1> Lu |w>)   and   |0>|w> + |1> L1^-1 |w> = Uw (|0>|w> + |1> Lw |w>),
+ * so v = Uu Uw^-1 (I (x) L1^-1) X_var v, as X_var (I (x) L1) takes |0>|w> + |1> L1^-1 |w> to v. With L1 = lambda E, E
+ * its group part, the element is e = Uu Uw^-1 X_var (I (x) E^-1) times lambda^-1; its scalar lambda^-1 w_2q^e.p must
+ * then be a power of w_2q, so g1.p = e.p - p(lambda). The undos are labels with a scalar w_2q^p of their own, which
+ * the element takes as its phase digit. g1 is then reduced at the pivots of R0, in R0's order, by the fibre elements
+ * over them, which leaves its X-part with no bit at a pivot of R0 (R0 is reduced echelon and has no bit at var), and
+ * last taken to the least of its fibre modulo L(v). Returns false, g1 untouched, if the two least elements differ.
+ */
+static bool
+xstab_xone(uint32_t var, LIMDD_LIM L1, LIMDD_LIM Lu, LIMDD_LIM Uu, LIMDD_LIM Lw, LIMDD_LIM Uw, const glimdd_xdata_t *V,
+           glimdd_xel_t *g1)
+{
+    if (glimdd_lim_cmp(Lu, Lw) != 0) return false;
+    const glimdd_zn_t *const Z = &glimdd_session.Z;
+    const uint32_t lv = var + 1, q2 = 2 * glimdd_session.q;
+    const glimdd_frame_t f = glimdd_scratch_open();
+    EVBDD_WGT wu = EVBDD_ZERO, ww = EVBDD_ZERO, lam = EVBDD_ZERO;
+    glimdd_xel_t eu = xel_from_lim(Uu, var, &wu), ew = xel_from_lim(Uw, var, &ww);
+    eu.p = xstab_phase_digit(wu, var, "the scalar of the first run's undo");
+    ew.p = xstab_phase_digit(ww, var, "the scalar of the second run's undo");
+    const glimdd_xel_t E = xel_from_lim(L1, lv, &lam);
+    const uint32_t pl = xstab_phase_digit(lam, var, "the scalar of the high label");
+    glimdd_xel_t t1 = xel_alloc(var), t2 = xel_alloc(var), Ei = xel_alloc(lv), xv = xel_alloc(var);
+    xel_inv(Z, &t1, &ew);
+    xel_mul(Z, g1, &eu, &t1);                       /* Uu Uw^-1 */
+    glimdd_xmask_flip(&xv.x, var);
+    xel_mul(Z, g1, g1, &xv);                        /* ... X_var */
+    xel_inv(Z, &Ei, &E);
+    xel_tensor(&t2, &Ei);
+    xel_mul(Z, g1, g1, &t2);                        /* ... (I (x) E^-1) */
+    g1->p = (g1->p + q2 - pl) % q2;
+    assert(glimdd_xmask_lead(&g1->x) == var);
+    for (uint32_t i = 0; i < V->t; i++)
+        if (glimdd_xmask_has(&g1->x, glimdd_xmask_lead(&V->R[i]))) xel_mul(Z, g1, g1, &V->th[i]);
+    glimdd_fibre_min(Z, &V->L, g1);
+#ifndef NDEBUG
+    assert(glimdd_xmask_lead(&g1->x) == var);
+    for (uint32_t i = 0; i < V->t; i++) assert(!glimdd_xmask_has(&g1->x, glimdd_xmask_lead(&V->R[i])));
+#endif
+    glimdd_scratch_close(f);
+    return true;
+}
+
+/*
+ * NodeStab (design 2.2; the note's rem:nodestab, prop:nodestab), for a node at var with two live edges, s0 and s1 the
+ * stores of its targets read at var + 1, L1 its high label and same whether both edges have one target (then s0 = s1).
+ * NX6's two runs of R4X come first, each in a frame of its own, so that this function's frame opens after every call
+ * that may open one of its own has returned; the runs hit the MINCOSET cache where MakeEdge made them on the same label.
+ * Then NX1 to NX5 as the test entries run them, and NX6 and NX7 on their result: the data V of the part of Stab(v)
+ * without X on qubit var, and, where it exists, the element g1 put first, as its X-part leads at var.
+ */
 uint64_t
 glimdd_node_stab_x(uint32_t var, uint64_t s0, uint64_t s1, LIMDD_LIM L1, bool same)
 {
-    (void)var;
-    (void)s0;
-    (void)s1;
-    (void)L1;
-    (void)same;
-    xstab_not_landed("glimdd_node_stab_x", "U5");
+    assert(glimdd_session.x && (!same || s0 == s1) && !limdd_lim_is_zero(L1));
+    const uint32_t lv = var + 1;
+    LIMDD_LIM Lu = LIMDD_LIM_ZERO, Lw = LIMDD_LIM_ZERO, Uu = LIMDD_LIM_IDENTITY, Uw = LIMDD_LIM_IDENTITY;
+    if (same) {
+        Lu = glimdd_min_coset_x(var, L1, s0, s0, LIMDD_COSET_NODE, &Uu);
+        Lw = glimdd_min_coset_x(var, glimdd_lim_inverse(L1), s0, s0, LIMDD_COSET_NODE, &Uw);
+    }
+    const glimdd_frame_t f = glimdd_scratch_open();
+    /* NX1: each store loaded on its own, also when the handles are equal, as NX2 changes the second. */
+    const glimdd_xdata_t S0 = glimdd_xdata_load(s0, lv);
+    glimdd_xdata_t S1 = glimdd_xdata_load(s1, lv);
+    /* NX2 to NX5. The output of K' is some kilobytes, so it lives in this frame and not on the worker's stack. */
+    xstab_conj_label(&S1, L1);
+    glimdd_kprime_out_t *const kp = (glimdd_kprime_out_t *)glimdd_scratch_alloc(sizeof(glimdd_kprime_out_t));
+    xstab_kprime(var, &S0, &S1, kp);
+    glimdd_xmask_t *const R0 = xstab_masks(kp->tp);
+    const uint32_t nr0 = xstab_r0(kp, R0);
+    glimdd_xdata_t V;
+    xstab_xzero(var, &S0, &S1, nr0, R0, &V);
+    /* NX6 */
+    glimdd_xel_t g1 = xel_alloc(var);
+    const bool x1 = same && xstab_xone(var, L1, Lu, Uu, Lw, Uw, &V, &g1);
+    glimdd_xdata_t S = V;
+    if (x1) {
+        S.t = V.t + 1;
+        S.R = xstab_masks(S.t);
+        S.th = (glimdd_xel_t *)glimdd_scratch_alloc((size_t)S.t * sizeof(glimdd_xel_t));
+        S.R[0] = g1.x;
+        S.th[0] = g1;
+        for (uint32_t i = 0; i < V.t; i++) {
+            S.R[i + 1] = V.R[i];
+            S.th[i + 1] = V.th[i];
+        }
+    }
+    /* NX7: through glimdd_xdata_intern, which counts the store as written (D165). */
+    const uint64_t res = glimdd_xdata_intern(&S);
+    glimdd_scratch_close(f);
+    GLIMDD_XCOUNT(nodestab_x);
+    if (x1) GLIMDD_XCOUNT(nodestab_x1);
+    return res;
 }
 
+/* --- Trivial bits with rho: step U5 ------------------------------------------------------------------ */
+
+/*
+ * rho of a target (design 2.7): bit k + 1 of a node's flag word, as M1's accessor gives it, and true for the leaf,
+ * whose word may not be read. Not glimdd_tbit(t, k + 1), which answers true for every bit past k.
+ */
+static inline bool
+xstab_rho(LIMDD_TARG t)
+{
+    if (t == LIMDD_TERMINAL) return true;
+    return ((limdd_node_flags(t) >> (glimdd_session.k + 1)) & 1u) != 0;
+}
+
+/*
+ * rho_read of a live edge out of a node at var (design 2.7): its target at level var + 1, so that the edge skips no
+ * level, with rho. A lift over a skipped level holds X on that level (lem:tlift), so an edge that skips one never
+ * gives rho, an edge to the leaf included: the leaf counts only at var = n - 1.
+ */
+static inline bool
+xstab_rho_read(uint32_t var, LIMDD e)
+{
+    const LIMDD_TARG t = limdd_target(e);
+    return limdd_level(t) == var + 1 && xstab_rho(t);
+}
+
+/*
+ * TBX4's guard and integer test (design 2.7) on the high label L1 of a node at var whose two edges have one target.
+ * The guard comes first and reads no more than one bucket: level var + 1 must have top sets, and the label's top
+ * qubit (glimdd_lim_summary) must be var + 1 or below, so that the label lies inside that level, which the decode
+ * needs. Then some top set a must have chi_a(x(L1)) = +1 and 2 d_a != 0 in Z_q: then L1^2 has a top digit, so it is
+ * not in D_{k-1}. The decode runs in a frame of this function's own, closed before it returns, as TBX runs inside M1's
+ * makenode, where no frame of milestone M4's need be open.
+ */
+static bool
+xstab_tbx4_label(uint32_t var, LIMDD_LIM L1)
+{
+    const uint32_t lv = var + 1, T = glimdd_level_T(lv);
+    if (T == 0) return false;
+    uint32_t top = 0, nnz = 0;
+    bool has_x = false, has_low = false;
+    glimdd_lim_summary(L1, &top, &has_x, &has_low, &nnz);
+    if (top < lv) return false;
+    const glimdd_zn_t *const Z = &glimdd_session.Z;
+    const glimdd_frame_t f = glimdd_scratch_open();
+    EVBDD_WGT lam = EVBDD_ZERO;
+    const glimdd_xel_t e = xel_from_lim(L1, lv, &lam);
+    bool fire = false;
+    for (uint32_t a = 0; a < T && !fire; a++) fire = xel_chibit(lv, a, &e.x) == 0 && zn_add(Z, e.d[a], e.d[a]) != 0;
+    glimdd_scratch_close(f);
+    return fire;
+}
+
+/*
+ * TBX (design 2.7): the flag word of a node (var, low, high) with X. Its KT bits are milestone M3's rule (TB1 to TB3,
+ * the note's lem:trule and lem:tlift), unchanged: all at q = 1, none for q >= 2 with a zero edge, else the rule on the
+ * children's bits; and bit k + 1, rho known, comes from the note's cor:trivX:
+ *   TBX2, one zero edge: rho_read of the live edge, as R(v) = R(w) there (lem:dead); two zero edges: not known.
+ *   TBX3, two targets: rho_read of either edge (cor:trivX (a)).
+ *   TBX4, one target t: KT_0(t) and rho_read of the edges, which together say Stab(t) = {I}, and the integer half of
+ *   cor:trivX (b) on the high label, behind its guard.
+ * A sound rule, not the exact bits: a clear bit means not known.
+ */
 uint32_t
 glimdd_tflags_x(uint32_t var, LIMDD low, LIMDD high)
 {
-    (void)var;
-    (void)low;
-    (void)high;
-    xstab_not_landed("glimdd_tflags_x", "U5");
+    const uint32_t k = glimdd_session.k;
+    const uint32_t kt_all = (UINT32_C(1) << (k + 1)) - 1, rho = UINT32_C(1) << (k + 1);
+    const bool q1 = glimdd_session.q == 1, zl = limdd_edge_is_zero(low), zh = limdd_edge_is_zero(high);
+    /* TBX1: at q = 1 the group D_k holds I alone, so every KT_i holds; rho comes from the rules below. */
+    uint32_t f = q1 ? kt_all : 0;
+    if (zl && zh) return f;
+    if (zl || zh) return f | (xstab_rho_read(var, zl ? high : low) ? rho : 0);
+    const LIMDD_TARG t0 = limdd_target(low), t1 = limdd_target(high);
+    for (uint32_t i = 0; !q1 && i <= k; i++)
+        if ((glimdd_tbit(t0, i) && glimdd_tbit(t1, i + 1)) || (glimdd_tbit(t1, i) && glimdd_tbit(t0, i + 1))) f |= UINT32_C(1) << i;
+    if (t0 != t1) return f | (xstab_rho_read(var, low) || xstab_rho_read(var, high) ? rho : 0);
+    if (glimdd_tbit(t0, 0) && xstab_rho_read(var, low) && xstab_tbx4_label(var, limdd_label(high))) f |= rho;
+    return f;
 }
 
 bool
 glimdd_trivially_trivial_x(uint32_t var, LIMDD lo, LIMDD hi)
 {
-    (void)var;
-    (void)lo;
-    (void)hi;
-    xstab_not_landed("glimdd_trivially_trivial_x", "U5");
+    /* KT_0 and rho, the one bit M1's makenode keeps for a group with X (qsylvan_limdd_group.h). */
+    const uint32_t f = glimdd_tflags_x(var, lo, hi);
+    return (f & 1u) != 0 && ((f >> (glimdd_session.k + 1)) & 1u) != 0;
 }
+
+/* --- The entries: step U5 ------------------------------------------------------------------------------ */
 
 uint64_t
 glimdd_stab_of_node_x(uint32_t var, LIMDD lo, LIMDD hi, uint64_t s0, uint64_t s1)
 {
-    (void)var;
-    (void)lo;
-    (void)hi;
-    (void)s0;
-    (void)s1;
-    xstab_not_landed("glimdd_stab_of_node_x", "U5");
+    /* KT_0 and rho of the node, as trivially_trivial gives them; else ST4X with a zero edge, or NodeStab. */
+    if (glimdd_trivially_trivial_x(var, lo, hi)) return GLIMDD_STAB_TRIVIAL;
+    const bool zl = limdd_edge_is_zero(lo), zh = limdd_edge_is_zero(hi);
+    assert(!zl || !zh);
+    if (zh) return glimdd_stab_dead_x(var, s0, false);
+    if (zl) return glimdd_stab_dead_x(var, s1, true);
+    return glimdd_node_stab_x(var, s0, s1, limdd_label(hi), limdd_target(lo) == limdd_target(hi));
 }
 
 uint64_t
 glimdd_stab_extend_x(uint64_t s, uint32_t from, uint32_t to)
 {
-    (void)s;
-    (void)from;
-    (void)to;
-    xstab_not_landed("glimdd_stab_extend_x", "U5");
+    assert(from <= to);
+    /* ST2X one level at a time, from to - 1 down to from; the trivial group lifts too (lem:tlift). */
+    for (uint32_t l = to; l > from;) s = glimdd_stab_lift1_x(s, --l);
+    return s;
 }

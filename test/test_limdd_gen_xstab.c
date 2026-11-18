@@ -20,9 +20,11 @@
  * trivial bits (qsylvan_glimdd_gf2.h, _xstab.h, _r4x.h), against limdd_gen_oracle_m4.h, dense vectors
  * and the fixtures of benchmark/glimdd/gen_m4_fixtures.py (limdd_gen_m4_fixtures.h).
  *
- * The parts are design_m4.md 7.1's XS0 to XS10; they join from step U0 to step U5 (design 8). As of
- * step U4 the test holds XS0, the plumbing that the later steps count and read with, XS1, GF(2) on X-parts,
- * XS2 and XS3, the stores' data and their lifted and dead stores, XS4, K', and XS6, R4X:
+ * The parts are design_m4.md 7.1's XS0 to XS10; they joined from step U0 to step U5, and XS9's SN0 and swap rows at
+ * step U6 (design 8): XS0, the
+ * plumbing that the later steps count and read with, XS1, GF(2) on X-parts, XS2 and XS3, the stores' data and
+ * their lifted and dead stores, XS4, K', XS5, NodeStab, XS6, R4X, XS7, the trivial bits with rho, XS8, the four
+ * entries of the group's table, XS9, what the flags spare, and XS10, the refusals of milestone M3 lifted:
  *   xs0  (a) at 1 and at 4 workers, two sessions in a row of the group with X on the same Lace workers,
  *        twice, Lace started anew in between: before any count the X counters read 0; after one TOGETHER
  *        task in which every worker counts, they read what was counted, and milestone M3's counters
@@ -132,7 +134,24 @@
  *        <w_2q> literal, and against scrambled data, lgo4_kp_brute and the class of prop:class.
  *        In (a), (b) and (c) the chain without moves (cor:r4x-kprime, glimdd_r4x_kprime_by_chain, step U4) gives the
  *        same K' in reduced echelon form and the same parity on each of its vectors. NX5's L(v) and fibre minima,
- *        which every call computes and drops, wait for XS5 at step U5.
+ *        which every call computes and drops, are XS5's, in NodeStab's stores. Step U5 adds to (b): the children's
+ *        stores also from NodeStab and ST3X, glimdd_stab_at at var + 1 on the list's nodes, equal by handle to the
+ *        node records' stores lifted.
+ *   xs5  the note's rem:nodestab, prop:nodestab, thm:m4, lem:LRtheta (issue 3), lem:phases and exa:prop14-fails with X
+ *        (issue 1), prop:xone and cor:r4x-xone (design 7.2's rows), by glimdd_node_stab_x and glimdd_node_stab.
+ *        (a) R4X's streams on XS4's configurations (floats at q = 8 as in XS6): each node's children's stores from the
+ *        enumeration and its label with a scalar drawn; NodeStab with one target where w0 = w1, and again with two (NX1
+ *        to NX5 alone), nodestab_x and nodestab_x1 moved on this worker's block; the store as returned: R reduced
+ *        echelon, the element with X on var first exactly where counted, every row and fibre element fixing v on the
+ *        dense vector, the rest NX1 to NX5's; against the brute-force stores of Stab(v) and of its elements without X on
+ *        var, by handle, and the exact bits of the store against M1's, where the node's group is affordable; else the
+ *        split check (|L(v)| as the pairs of L(S0) and L(S1') with equal top digits, R(v) with x_var = 0 by the
+ *        enumeration of K'); with one target, the element with X on var exactly where the two classes of L1 and of its
+ *        inverse against (S0, S0) have one least element by pairs (prop:xone). Two equivalent children given as two
+ *        targets are outside NodeStab's contract; there NX1 to NX5's store is compared.
+ *        (b) the fixtures' 863 lgm4_node records on each cell's list built by hand with the records' words:
+ *        glimdd_node_stab and glimdd_stab_at at the node's level equal by handle to the record's store, as stored, and
+ *        the brute-force store where the oracle holds the state; every fibre phase even on exact cells at q = 8.
  *   xs6  the note's lem:r4x-orbit, lem:r4x-chain, lem:r4x-step, lem:r4x-scalar, rem:r4x, thm:r4x, rem:r4x-appf (the
  *        next top set's domain as lem:r4x-step (iii) and (iv) give it: one gcd step for the translations, the kernel
  *        of kappa with its lifts corrected), cor:r4x-xone, prop:deposit, prop:class, lem:normal (ii), lem:scalars and
@@ -162,6 +181,27 @@
  *        regressions that R4X reaches (design 7.6): issue 1 by exa:prop14-fails (b) and (c), issue 2 by exa:omega2q
  *        (a) and (c) at q = 2 on exact weights and at q = 4 and 8 on floats; a row where a pivot's multiple is
  *        needed (lem:r4x-step (iv)); and the fixtures' records of the roots of ex:omega2q_a and ex:omega2q_c.
+ *   xs7  the note's def:tbits (rho), lem:trule with X, lem:tlift (rho), cor:trivX (a) and (b) (design 7.2's rows), TBX by
+ *        glimdd_tflags.
+ *        (a) on every node of (b) and (c): each KT_i set holds T_i, and rho known holds R(v) = {}, by the bits the node's
+ *        exact store says (computed on the X path with no flag test, so that a wrong flag cannot vouch for itself),
+ *        against the brute force where the oracle holds the state; at q = 1 every KT_i set.
+ *        (b) each cell's lgm4_node list built by hand with TBX's words: each word equal to the record's flags exactly,
+ *        bit 63 KT_0 and rho of it, glimdd_node_stab equal by handle to the record's store; the nodes where TBX4's
+ *        chi/2d test is reached counted by q.
+ *        (c) design 1.9's literal rows built by hand below the top call (design 7.11 rule 4), the top call
+ *        limdd_makenode_flags with TBX's word: B, C and D at (3,0,4,X), K at (5,0,4,X), K4 at (4,0,4,X), rho_read at
+ *        (2,0,4,X): every word, the top node's amplitudes, and its store the row's and the brute force's; TBX4's guard
+ *        on two nodes whose labels lie outside their level (M2's module test's pattern, and one where only the label's
+ *        top qubit stops the decode), in a Debug build with no decode's assert.
+ *   xs8  design 0.3's four entries with X through limdd_group against the direct calls (trivially_trivial and bit 63,
+ *        stab_of_node, stab_extend at every level, min_coset NODE on a drawn label), on the fixtures' lists built with
+ *        TBX's words; min_coset's EDGE mode is step U6's.
+ *   xs9  design 7.8's flag row: glimdd_stab_at of a node with KT_0 and rho at its own level computes no store
+ *        (nodestab_x and the three tables' counts unmoved, flag_trivial_x moved by one) and is the trivial group; one
+ *        level up it is not (lem:tlift).
+ *   xs10 the refusals of milestone M3's ST1 and ST3 lifted (design 7.1's XS10): in forked children, glimdd_node_stab and
+ *        glimdd_stab_at with X come back, silent, with the stores of design fix/logs/probe_ca13.log.
  * XS0 and XS1 make no node. XS2 and XS3 compare the library's stores with brute-force stores of states the
  * test picks (design 7.11 rule 6) and with the fixtures' records on lists built by hand with their words
  * (rule 1), where every node has the list's orientation; no comparison here reads a label, an edge or a
@@ -169,14 +209,22 @@
  * (rule 6) or from the records as stored on lists built by hand (rule 1), its labels are made here, and no
  * part of it calls MakeEdge or reads a node the library oriented; K' and the rest are functions of those
  * stores and labels. So does XS6: R4X's label, undo and Z_C are functions of the two stores and the label, all
- * made here or read from records on lists built by hand, and its literal rows make no node (rule 4).
+ * made here or read from records on lists built by hand, and its literal rows make no node (rule 4). XS5 likewise:
+ * NodeStab's store is a function of the two stores, the label and whether the targets are one, made here from the
+ * enumeration (rule 6), and in (b) the records' nodes on lists built by hand in list order with their words (rule 1).
+ * XS7 to XS9 build each list by hand in list order in one task of a fresh session with TBX's words, which equal the
+ * records' (design 7.1's XS7 row), so every node has the list's orientation and its records' stores hold as stored;
+ * XS7's literal rows are built by hand below the top call (rule 4), whose two edges have one target, so no R2 decision
+ * is left; XS10 makes one node of one live edge. No part calls MakeEdge but XS9's swap row (U6), whose two children are
+ * made by hand in a fresh session on 1 worker, the first made with the lower index (asserted, rule 1), so the swap it
+ * reads is that order's; it compares counters only, and its SN0 row reads the lists' nodes as built.
  * A fixture record that names a target off its cell's list, or a node record that cannot be built, fails by name
  * and is not read further, the records that name such a node in turn, and the part goes on to the next record;
  * its count of records read then falls short of the fixtures' and its count assert fails too (design 7's
  * convention (b)).
  *
- * GLIMDD_TEST_WORKERS (1 to 8) is the Lace workers of XS0 (c) and of the sessions of XS1 to XS6, whose work
- * runs on one worker; XS0 (a) and (b) name their own counts. GLIMDD_TEST_PARTS runs the parts it names
+ * GLIMDD_TEST_WORKERS (1 to 8) is the Lace workers of XS0 (c) and of the sessions of XS1 to XS9, whose work
+ * runs on one worker; XS0 (a) and (b) name their own counts, and XS10's children run one worker. GLIMDD_TEST_PARTS runs the parts it names
  * (design 7's conventions).
  */
 
@@ -187,6 +235,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <lace.h>
 #include <sylvan.h>
@@ -2510,8 +2560,10 @@ xs_fix_store(const lgm4_store_t *st, uint32_t n, uint32_t k, uint32_t level, uin
 typedef struct {
     const char *part;               /* the part whose messages name the list */
     uint32_t n, k, q, nnode, bad;
+    bool tbx;                       /* each node with the word glimdd_tflags gives it (XS7 to XS9), not the record's */
     const lgm4_node_t *rec;
     LIMDD_TARG t[XS_FIX_MAX_NODES];
+    uint32_t word[XS_FIX_MAX_NODES];
     bool built[XS_FIX_MAX_NODES];
     bool has_v[XS_FIX_MAX_NODES];
     lgo_cx v[XS_FIX_MAX_NODES][LGO_MAX_DIM];
@@ -2541,7 +2593,7 @@ xs_fix_target(const xs_fix_list_t *C, uint32_t i, int16_t r, const char *which, 
 
 /*
  * The cell's list built by hand in list order, children first, each node by limdd_makenode_flags with its
- * record's word (design 7.11 rule 1), and the state of each record from the records alone where it has at
+ * record's word (design 7.11 rule 1), or with TBX's where C->tbx is set (design 7.1 XS7), and the state of each record from the records alone where it has at
  * most LGO_MAX_QUBITS qubits: |0> low + |1> A high, each child with |+> on the levels its edge skips. A record
  * that cannot be built is named on stderr, counted in C->bad and left out; the caller fails the cell on it.
  */
@@ -2590,7 +2642,8 @@ xs_fix_build(xs_fix_list_t *C)
             const glimdd_xmask_t x = xs_fix_mask(var + 1, mc, R->high_x);
             high = limdd_bundle(glimdd_lim_make(&x, nd, key, dig, xs_fix_weight(R->high_w)), th);
         }
-        C->t[i] = limdd_makenode_flags(var, low, high, R->flags);
+        C->word[i] = C->tbx ? glimdd_tflags(var, low, high) : (uint32_t)R->flags;
+        C->t[i] = limdd_makenode_flags(var, low, high, C->word[i]);
         C->built[i] = true;
         /* The record's state, by the oracle, where it fits. */
         const bool lv = zl || R->low == LGM4_LEAF || C->has_v[R->low];
@@ -2806,7 +2859,7 @@ typedef struct {
     uint64_t cut_then_round;            /* a round that cuts, with a later round on what is left */
     uint64_t chain, fix_chain, lit_chain; /* calls of the chain without moves (cor:r4x-kprime) compared */
     uint64_t fix_records, fix_cells, fix_brute, fix_scrambled, fix_lifted, fix_kbig, fix_kpcut, fix_zc2q, fix_round_cut;
-    uint64_t fix_odd_cut;
+    uint64_t fix_odd_cut, fix_stab_at;
 } xs4_count_t;
 
 typedef struct {
@@ -3353,6 +3406,11 @@ xs4_fix_session(const lgs_session_t *S)
             xs_check(X, false, "a child of the record could not be read");
             continue;
         }
+        /* Step U5's rows: the same stores from NodeStab and ST3X on the list's nodes, glimdd_stab_at at var + 1. */
+        const uint64_t a0 = glimdd_stab_at(lv, R->t0 == LGM4_LEAF ? LIMDD_TERMINAL : C->t[R->t0]);
+        const uint64_t a1 = glimdd_stab_at(lv, R->t1 == LGM4_LEAF ? LIMDD_TERMINAL : C->t[R->t1]);
+        xs_check(X, a0 == h0 && a1 == h1, "glimdd_stab_at on the list's nodes is not the node records' stores lifted");
+        K->fix_stab_at++;
         const LIMDD_LIM L1 = xs4_fix_label(c->n, c->k, lv, R->x, &lgm4_u8[R->d]);
         glimdd_kprime_test(var, h0, h1, L1, &o[0]);
         xs4_vs_record(X, c->q, lv, m, R, &o[0]);
@@ -3690,13 +3748,13 @@ xs4(void)
              " the children's stores the node records' as stored, lifted by ST2X over %" PRIu64 " levels: K, K', the parity,"
              " R0, Z_C, the rounds and the cuts as stored (K > 0 on %" PRIu64 ", K' < K on %" PRIu64 ", Z_C = <w_2q> on %" PRIu64
              ", a round cut on %" PRIu64 ", an odd cut on %" PRIu64 "); %" PRIu64 " again on scrambled data, %" PRIu64
-             " against the enumeration, %" PRIu64 " against the chain without moves. Its rows that take the children's"
-             " stores from NodeStab (glimdd_stab_at on the list's nodes) wait for step U5",
+             " against the enumeration, %" PRIu64 " against the chain without moves; the children's stores from NodeStab"
+             " (glimdd_stab_at on the list's nodes) the node records' lifted on %" PRIu64,
              K.fix_records, cells, K.fix_lifted, K.fix_kbig, K.fix_kpcut, K.fix_zc2q, K.fix_round_cut, K.fix_odd_cut,
-             K.fix_scrambled, K.fix_brute, K.fix_chain);
+             K.fix_scrambled, K.fix_brute, K.fix_chain, K.fix_stab_at);
     xs_line(&Xb, &checks_b, &fails_b, line);
     test_assert(K.fix_records == LGM4_N_KP && K.fix_brute > 0 && K.fix_round_cut > 0 && K.fix_odd_cut > 0 && K.fix_zc2q > 0);
-    test_assert(K.fix_chain == K.fix_records);
+    test_assert(K.fix_chain == K.fix_records && K.fix_stab_at == K.fix_records);
 
     /* (c) Issue 4's instances, literal, and the fixtures' records of the same nodes. */
     for (uint32_t r = 0; r < 2; r++) {
@@ -3743,7 +3801,7 @@ xs4(void)
              " enumeration and the class");
     xs_line(&Xc, &checks_c, &fails_c, line);
     test_assert(K.lit_chain == 2 + XS4_NPAR);
-    printf("xs4: L(v) and the fibre minima of NX5, which every call computes and drops, are compared by XS5 at step U5\n");
+    printf("xs4: L(v) and the fibre minima of NX5, which every call computes and drops, are compared in NodeStab's stores by XS5\n");
     free(ctx);
     test_assert(X.fails == 0 && Xb.fails == 0 && Xc.fails == 0);
     return 0;
@@ -4832,16 +4890,1403 @@ xs6(void)
     return 0;
 }
 
+/* --- Shared by XS5 and XS7 to XS10: the bits a store says, literal stores, the exact store ------------------------- */
+
+/* This worker's X counter f, from its own block (no TOGETHER inside a session's task). */
+#define XS_OWN(f) (glimdd_xtls_block == NULL ? UINT64_C(0) : glimdd_xtls_block->stats.f)
+
+/*
+ * The bits a store at level says exactly (the note's rem:nodestab (4)): T_i, for i = 0 to k + 1, fails exactly when the
+ * first nonzero column of some Howell row is a set of at most k + 1 - i qubits; rho holds exactly when R is empty.
+ */
+static void
+xs_store_bits(uint64_t h, uint32_t level, bool *T, bool *rho)
+{
+    const uint32_t k = glimdd_session.k, M = glimdd_level_M(level);
+    const glimdd_frame_t f = glimdd_scratch_open();
+    const glimdd_xdata_t D = glimdd_xdata_load(h, level);
+    uint32_t least = UINT32_MAX;
+    for (uint32_t r = 0; r < D.L.nrows; r++) {
+        if (D.L.piv[r] >= M) continue;
+        glimdd_set_t a;
+        memset(&a, 0, sizeof(a));
+        glimdd_col_set(level, D.L.piv[r], &a);
+        if (a.r < least) least = a.r;
+    }
+    for (uint32_t i = 0; i <= k + 1; i++) T[i] = least == UINT32_MAX || least > k + 1 - i;
+    *rho = D.t == 0;
+    glimdd_scratch_close(f);
+}
+
+/* |L| of Howell rows over Z_q: the product of the additive orders of the pivot entries. */
+static uint64_t
+xs_howell_order(const glimdd_mat_t *L)
+{
+    const uint32_t q = glimdd_session.q;
+    uint64_t n = 1;
+    for (uint32_t r = 0; r < L->nrows; r++) n *= q / zn_gcd(glimdd_mat_row(L, r)[L->piv[r]] % q, q);
+    return n;
+}
+
+/*
+ * A store at level written out by hand, for k = 0 (each digit on one qubit): rows [d on {level}, ..., d on {n - 1}, phase],
+ * and t fibres, each with its X-part (bit j for qubit j), its phase digit in Z_2q and its digits in the same order.
+ */
+typedef struct {
+    uint32_t nrows, t;
+    uint8_t rows[2][6];
+    uint8_t fx[2], fp[2], fd[2][5];
+} xs_lit_store_t;
+
+/* *h = the handle of the literal store L at level, interned as it stands. 1 if it does not fit the session. */
+static int
+xs_lit_store(uint32_t level, const xs_lit_store_t *L, uint64_t *h)
+{
+    const uint32_t n = glimdd_sets_n(), M = glimdd_level_M(level);
+    *h = 0;
+    test_assert(glimdd_session.k == 0 && M == n - level && M <= 5 && L->nrows <= 2 && L->t <= 2);
+    const glimdd_frame_t f = glimdd_scratch_open();
+    uint32_t col[5] = { 0 };
+    for (uint32_t j = 0; j < M; j++) {
+        glimdd_set_t a;
+        memset(&a, 0, sizeof(a));
+        a.r = 1;
+        a.a[0] = (uint8_t)(level + j);
+        col[j] = glimdd_set_col(level, &a);
+    }
+    glimdd_mat_t A = glimdd_mat_alloc(M + 1, M + 1);
+    for (uint32_t r = 0; r < L->nrows; r++) {
+        glimdd_dig_t *const row = glimdd_mat_row(&A, r);
+        for (uint32_t j = 0; j < M; j++) row[col[j]] = L->rows[r][j];
+        row[M] = L->rows[r][M];
+    }
+    A.nrows = L->nrows;
+    glimdd_mat_find_pivots(&A);
+    glimdd_xel_t *const th = (glimdd_xel_t *)glimdd_scratch_alloc((size_t)(L->t + 1) * sizeof(glimdd_xel_t));
+    for (uint32_t i = 0; i < L->t; i++) {
+        th[i] = xel_alloc(level);
+        for (uint32_t j = 0; j < 8; j++)
+            if ((L->fx[i] >> j) & 1u) glimdd_xmask_flip(&th[i].x, j);
+        th[i].p = L->fp[i];
+        for (uint32_t j = 0; j < M; j++) th[i].d[col[j]] = L->fd[i][j];
+    }
+    *h = glimdd_stab_intern(level, GLIMDD_CMAP_FULL, &A, L->t, th);
+    glimdd_scratch_close(f);
+    return 0;
+}
+
+/*
+ * The store of the node t on the X path with no flag test: ST4X with a zero edge, else NodeStab on its children's
+ * stores read at var + 1 by glimdd_stab_at, as glimdd_node_stab computes it where the flags do not answer. What the
+ * flags are checked against, so that a flag set wrongly cannot vouch for itself.
+ */
+static uint64_t
+xs_exact_store(LIMDD_TARG t)
+{
+    const uint32_t var = limdd_node_var(t);
+    const LIMDD lo = limdd_node_low(t), hi = limdd_node_high(t);
+    const bool zl = limdd_edge_is_zero(lo), zh = limdd_edge_is_zero(hi);
+    const uint64_t s0 = zl ? GLIMDD_STAB_TRIVIAL : glimdd_stab_at(var + 1, limdd_target(lo));
+    const uint64_t s1 = zh ? GLIMDD_STAB_TRIVIAL : glimdd_stab_at(var + 1, limdd_target(hi));
+    if (zh) return glimdd_stab_dead_x(var, s0, false);
+    if (zl) return glimdd_stab_dead_x(var, s1, true);
+    return glimdd_node_stab_x(var, s0, s1, limdd_label(hi), limdd_target(lo) == limdd_target(hi));
+}
+
+/* Whether the word w holds KT_0 and rho. */
+static bool
+xs_kt0_rho(uint32_t w)
+{
+    return (w & 1u) != 0 && ((w >> (glimdd_session.k + 1)) & 1u) != 0;
+}
+
+/* --- XS5: NodeStab --------------------------------------------------------------------------------- */
+
+#define XS5_NODES 24                        /* nodes per configuration of the streams: two of each kind */
+#define XS5_NODES_LARGE 12                  /* where a child's group has more than XS4_LARGE elements */
+
+typedef struct {
+    uint64_t nodes, kinds[LGO4_NKINDS_R4X], cfgs, straddle, same, x1, brute, equiv, split, xone_pairs, even_q8, bits;
+    uint64_t fix_records, fix_cells, fix_brute, fix_trivial, fix_x1, fix_flagged, fix_even_q8;
+} xs5_count_t;
+
+typedef struct {
+    xs_run_t *Xa, *Xb;                  /* (a) the streams, (b) the fixtures */
+    xs5_count_t *K;
+    xs4_cfg_t cfg;
+    uint32_t cell;
+    uint64_t rng;
+} xs5_ctx_t;
+
+/* The pairs of elements without X-part of S0 and S1 on Gc with equal top digits: |L(v)| by prop:diag18 and NX5. */
+static uint64_t
+xs5_pairs(const lgo_group_t *Gc, const lgo_set_t *S0, const lgo_set_t *S1)
+{
+    uint64_t n = 0;
+    for (size_t i = 0; i < S0->n; i++) {
+        if (S0->el[i].x != 0) continue;
+        for (size_t j = 0; j < S1->n; j++) {
+            if (S1->el[j].x != 0) continue;
+            bool eq = true;
+            for (int a = 0; a < Gc->M && eq; a++)
+                if (Gc->arity[a] == Gc->k + 1) eq = S0->el[i].d[a] == S1->el[j].d[a];
+            n += eq;
+        }
+    }
+    return n;
+}
+
+/*
+ * The store h of a node at var as returned, against v on Gn: R reduced echelon, the element with X on var first exactly
+ * where x1 says, every row and fibre element fixing v, every fibre phase even on exact weights at q = 8 (design 3.3),
+ * and the rest of the store that of hz, NX1 to NX5's alone.
+ */
+static void
+xs5_returned(xs_run_t *X, xs5_count_t *K, const lgo_group_t *Gn, const int *coln, uint32_t var, uint64_t h, uint64_t hz,
+             bool x1, const lgo_cx *v)
+{
+    const glimdd_zn_t *const Z = &glimdd_session.Z;
+    const glimdd_frame_t f = glimdd_scratch_open();
+    const glimdd_xdata_t D = glimdd_xdata_load(h, var), Dz = glimdd_xdata_load(hz, var);
+    xs_check(X, xs4_is_rref(D.t, D.R), "the store's R is not reduced echelon");
+    const bool lead = D.t > 0 && glimdd_xmask_lead(&D.R[0]) == var;
+    xs_check(X, lead == x1, "the store holds an element with X on var exactly where nodestab_x1 did not move, or the other way");
+    bool fix = true;
+    glimdd_xel_t e = xel_alloc(var);
+    for (uint32_t r = 0; r < D.L.nrows; r++) {
+        xel_row_elem(Z, glimdd_mat_row(&D.L, r), &e);
+        fix = fix && xs_fixes(Gn, var, coln, &e, v);
+    }
+    for (uint32_t i = 0; i < D.t; i++) fix = fix && xs_fixes(Gn, var, coln, &D.th[i], v);
+    xs_check(X, fix, "a row or a fibre element of NodeStab's store does not fix v");
+    if (glimdd_session.exact && glimdd_session.q == 8) {
+        bool even = true;
+        for (uint32_t i = 0; i < D.t; i++) even = even && (D.th[i].p & 1u) == 0;
+        xs_check(X, even, "an odd fibre phase on exact weights at q = 8");
+        K->even_q8++;
+    }
+    const uint32_t s = x1 ? 1 : 0;
+    bool rest = Dz.L.nrows == D.L.nrows && Dz.t + s == D.t;
+    for (uint32_t r = 0; rest && r < D.L.nrows; r++)
+        rest = memcmp(glimdd_mat_row(&D.L, r), glimdd_mat_row(&Dz.L, r), (size_t)D.L.ncols * sizeof(glimdd_dig_t)) == 0;
+    for (uint32_t i = 0; rest && i < Dz.t; i++)
+        rest = glimdd_xmask_cmp(&Dz.R[i], &D.R[i + s]) == 0 && xel_eq(&Dz.th[i], &D.th[i + s]);
+    xs_check(X, rest, "the store less its element with X on var is not NX1 to NX5's store");
+    glimdd_scratch_close(f);
+}
+
+/*
+ * One node of R4X's streams at var = n - m - 1 (design 7.1 XS5): its children's groups by enumeration and their stores, its
+ * label with a scalar drawn; glimdd_node_stab_x with one target where w0 = w1, and once more with two (NX1 to NX5 alone),
+ * nodestab_x and nodestab_x1 moved on this worker's block; the store as returned (xs5_returned); against the brute-force
+ * stores of Stab(v) and of its elements without X on var, and the exact bits against M1's, where the node's group is
+ * affordable; else the split check: |L(v)| as the pairs of L(S0) and L(S1') with equal top digits and R(v) with
+ * x_var = 0 as the enumeration of K' gives it; and with one target the element with X on var where the two classes
+ * of prop:xone, of L1 and of its inverse against (S0, S0), have one least element by pairs (lgo4_class_pairs).
+ */
+static int
+xs5_node(xs5_ctx_t *ctx, const lgs_session_t *S, const lgo_group_t *Gc, const lgo_group_t *Gn, const int *col, const int *coln,
+         uint32_t it)
+{
+    xs_run_t *X = ctx->Xa;
+    xs5_count_t *K = ctx->K;
+    const uint32_t m = (uint32_t)Gc->m, var = S->n - m - 1, lv = var + 1, N = Gc->N;
+    lgo4_node_t *nd = (lgo4_node_t *)calloc(1, sizeof(lgo4_node_t));
+    test_assert(nd != NULL);
+    if (lgo4_r4x_node_make(Gc, it, &ctx->rng, nd)) {
+        xs_check(X, false, "lgo4_r4x_node_make failed");
+        free(nd);
+        return 0;
+    }
+    K->nodes++;
+    K->kinds[nd->kind]++;
+    const bool same = xs6_vsame(nd->w0, nd->w1, N);
+    const bool exact = sylvan_get_edge_weight_type() == WGT_QISQ2;
+    const uint32_t sc = nd->kind == LGO4_SKIP ? 0 : xs_below(X, exact ? XS6_SCALARS - 1 : XS6_SCALARS);
+    lgo_cx z = lgo_c(1.0, 0.0);
+    const EVBDD_WGT lam = xs6_scalar(sc, &z);
+    lgo_lim_t bo = nd->L1;
+    bo.mu = z;
+    lgo_cx w1p[LGO_MAX_DIM], v[LGO_MAX_DIM];
+    lgo_apply(Gc, &nd->L1, nd->w1, w1p);
+    lgo_node_vec(Gc, nd->w0, nd->w1, &bo, v);
+    lgo_set_t S0, S1, S1p;
+    lgo_set_init(&S0, Gc);
+    lgo_set_init(&S1, Gc);
+    lgo_set_init(&S1p, Gc);
+    lgo_stab(Gc, nd->w0, &S0);
+    lgo_stab(Gc, nd->w1, &S1);
+    lgo_stab(Gc, w1p, &S1p);
+    uint64_t h0 = 0, h1 = 0;
+    LIMDD_LIM b = LIMDD_LIM_IDENTITY;
+    if (lgo4_store_set(Gc, lv, &S0, &h0) || lgo4_store_set(Gc, lv, &S1, &h1) || xs6_label(Gc, lv, col, &nd->L1, lam, &b)) {
+        xs_check(X, false, "the enumeration, a store or the label failed");
+    } else {
+        xs_check(X, !same || h0 == h1, "equal children have two stores");
+        K->same += same;
+        const uint64_t n0 = XS_OWN(nodestab_x), x10 = XS_OWN(nodestab_x1);
+        const uint64_t h = glimdd_node_stab_x(var, h0, h1, b, same);
+        const uint64_t n1 = XS_OWN(nodestab_x), x11 = XS_OWN(nodestab_x1);
+        const uint64_t hz = glimdd_node_stab_x(var, h0, h1, b, false);
+        xs_check(X, n1 - n0 == 1 && x11 - x10 <= 1 && (same || x11 == x10),
+                 "nodestab_x did not move by one, or nodestab_x1 moved by more than one or with two targets");
+        const bool x1 = x11 - x10 == 1;
+        K->x1 += x1;
+        xs_check(X, same || hz == h, "NodeStab with two targets gives two stores");
+        xs5_returned(X, K, Gn, coln, var, h, hz, x1, v);
+        if (xs_affordable(Gn)) {
+            lgo_set_t Sv, Sx0;
+            lgo_set_init(&Sv, Gn);
+            lgo_set_init(&Sx0, Gn);
+            lgo_stab(Gn, v, &Sv);
+            const uint32_t top = lgo_qubit_bit(Gn->m, 0);
+            bool hx1 = false, hx = false;
+            for (size_t i = 0; i < Sv.n; i++) {
+                hx = hx || Sv.el[i].x != 0;
+                if (Sv.el[i].x & top) hx1 = true;
+                else lgo_set_add(&Sx0, &Sv.el[i]);
+            }
+            uint64_t hf = 0, hx0 = 0;
+            if (lgo4_store_set(Gn, var, &Sv, &hf) || lgo4_store_set(Gn, var, &Sx0, &hx0)) {
+                xs_check(X, false, "lgo4_store_set of the node's group failed");
+            } else {
+                xs_check(X, h == (same ? hf : hx0), "NodeStab's store is not the brute-force store, as returned");
+                xs_check(X, hz == hx0, "NX1 to NX5's store is not the brute-force store of Stab(v) without X on var");
+                xs_check(X, !same || x1 == hx1, "the element with X on var is not where the node's group has one");
+                K->equiv += !same && hx1;
+                if (same || !hx1) {
+                    bool Tb[8] = { false }, Ts[8] = { false };
+                    bool rho = false;
+                    lgo_tbits(&Sv, Tb);
+                    xs_store_bits(h, var, Ts, &rho);
+                    bool eq = rho == !hx;
+                    for (uint32_t i = 0; i <= S->k + 1; i++) eq = eq && Tb[i] == Ts[i];
+                    xs_check(X, eq, "the exact bits of NodeStab's store are not those of the node's group");
+                    K->bits++;
+                }
+                K->brute++;
+            }
+            lgo_set_free(&Sv);
+            lgo_set_free(&Sx0);
+        } else {
+            lgo4_kp_t bk;
+            memset(&bk, 0, sizeof(bk));
+            if (lgo4_kp_brute(Gc, &S0, &S1p, &bk)) {
+                xs_check(X, false, "lgo4_kp_brute failed");
+            } else {
+                const glimdd_frame_t f = glimdd_scratch_open();
+                const glimdd_xdata_t Dz = glimdd_xdata_load(hz, var);
+                bool inR[LGO_MAX_DIM] = { false };
+                bool ok = xs4_span(lv, m, Dz.t, Dz.R, inR);
+                for (uint32_t x = 0; ok && x < N; x++) ok = inR[x] == bk.inR0[x];
+                xs_check(X, ok, "R(v) cap {x_var = 0} of NX1 to NX5's store is not that of the enumeration of K'");
+                xs_check(X, xs_howell_order(&Dz.L) == xs5_pairs(Gc, &S0, &S1p),
+                         "|L(v)| is not the number of pairs of L(S0) and L(S1') with equal top digits");
+                glimdd_scratch_close(f);
+            }
+            K->split++;
+        }
+        if (same) {
+            lgo_lim_t pm = lgo_lim_identity(), pmi = lgo_lim_identity();
+            int nz = 0, nzi = 0;
+            uint64_t np = 0, npi = 0;
+            const lgo_lim_t bio = lgo_inv(Gc, &bo);
+            if (lgo4_class_pairs(Gc, &S0, &S0, &bo, false, &pm, &nz, &np)
+                || lgo4_class_pairs(Gc, &S0, &S0, &bio, false, &pmi, &nzi, &npi)) {
+                xs_check(X, false, "lgo4_class_pairs failed");
+            } else {
+                xs_check(X, x1 == (lgo_cmp(Gc, &pm, &pmi) == 0),
+                         "prop:xone: the element with X on var is not where the two classes have one least element");
+                K->xone_pairs++;
+            }
+        }
+    }
+    lgo_set_free(&S0);
+    lgo_set_free(&S1);
+    lgo_set_free(&S1p);
+    free(nd);
+    return 0;
+}
+
+static int
+xs5_session(const lgs_session_t *S)
+{
+    xs5_ctx_t *ctx = (xs5_ctx_t *)S->ctx;
+    const xs4_cfg_t *cf = &ctx->cfg;
+    test_assert(glimdd_session.x && S->n == cf->n && cf->m >= 1 && cf->m + 1 <= cf->n);
+    const uint32_t lv = cf->n - cf->m;
+    lgo_group_t Gc, Gn;
+    lgo_group_init(&Gc, (int)cf->m, (int)cf->k, (int)cf->q, true);
+    lgo_group_init(&Gn, (int)cf->m + 1, (int)cf->k, (int)cf->q, true);
+    int col[LGO_MAX_SETS], coln[LGO_MAX_SETS];
+    if (lgo4_cols(&Gc, lv, col) || lgo4_cols(&Gn, lv - 1, coln)) return 1;
+    const size_t depth = glimdd_scratch_depth();
+    const uint32_t nodes = Gc.size > XS4_LARGE ? XS5_NODES_LARGE : XS5_NODES;
+    for (uint32_t it = 0; it < nodes; it++) {
+        snprintf(ctx->Xa->where, sizeof(ctx->Xa->where), "children (%u,%u,%u,X) at level %u of %u qubits, node %u (%s)", cf->m,
+                 cf->k, cf->q, lv, cf->n, it, lgo4_kind_name_r4x[it % LGO4_NKINDS_R4X]);
+        if (xs5_node(ctx, S, &Gc, &Gn, col, coln, it)) return 1;
+    }
+    test_assert(glimdd_scratch_depth() == depth);
+    return 0;
+}
+
+/*
+ * (b) Each cell's lgm4_node list built by hand with the records' words (design 7.11 rule 1): glimdd_node_stab of every
+ * node, and glimdd_stab_at at its own level, equal by handle to the record's store interned as stored; where the oracle
+ * holds the node's state and its group is affordable, also the brute-force store.
+ */
+static int
+xs5_fix_session(const lgs_session_t *S)
+{
+    xs5_ctx_t *ctx = (xs5_ctx_t *)S->ctx;
+    xs_run_t *X = ctx->Xb;
+    xs5_count_t *K = ctx->K;
+    const lgm4_cell_t *c = &lgm4_cell[ctx->cell];
+    test_assert(glimdd_session.x && c->nnode <= XS_FIX_MAX_NODES);
+    xs_fix_list_t *C = (xs_fix_list_t *)calloc(1, sizeof(xs_fix_list_t));
+    test_assert(C != NULL);
+    C->part = "xs5 (b)";
+    C->n = c->n;
+    C->k = c->k;
+    C->q = c->q;
+    C->nnode = c->nnode;
+    C->rec = &lgm4_node[c->node];
+    xs_fix_build_checked(X, C);
+    const size_t depth = glimdd_scratch_depth();
+    for (uint32_t i = 0; i < C->nnode; i++) {
+        if (!C->built[i]) continue;
+        const lgm4_node_t *R = &C->rec[i];
+        snprintf(X->where, sizeof(X->where), "(%u,%u,%u,X) lgm4_node record %u (var %u)", c->n, c->k, c->q, i, (unsigned)R->var);
+        uint64_t hr = 0;
+        if (xs_fix_store(&R->st, c->n, c->k, R->var, &hr)) {
+            xs_check(X, false, "the record's store could not be read");
+            continue;
+        }
+        K->fix_flagged += xs_kt0_rho(R->flags);
+        const uint64_t h = glimdd_node_stab(C->t[i]);
+        xs_check(X, h == hr, "glimdd_node_stab of the list's node is not the record's store");
+        xs_check(X, glimdd_stab_at(R->var, C->t[i]) == hr, "glimdd_stab_at at the node's own level is not the record's store");
+        K->fix_records++;
+        K->fix_trivial += hr == GLIMDD_STAB_TRIVIAL;
+        {
+            const glimdd_frame_t f = glimdd_scratch_open();
+            const glimdd_xdata_t D = glimdd_xdata_load(h, R->var);
+            K->fix_x1 += D.t > 0 && glimdd_xmask_lead(&D.R[0]) == R->var;
+            if (glimdd_session.exact && c->q == 8) {
+                bool even = true;
+                for (uint32_t j = 0; j < D.t; j++) even = even && (D.th[j].p & 1u) == 0;
+                xs_check(X, even, "an odd fibre phase on exact weights at q = 8");
+                K->fix_even_q8++;
+            }
+            glimdd_scratch_close(f);
+        }
+        if (!C->has_v[i] || c->n - R->var > LGO_MAX_QUBITS) continue;
+        lgo_group_t Gn;
+        lgo_group_init(&Gn, (int)(c->n - R->var), (int)c->k, (int)c->q, true);
+        if (!xs_affordable(&Gn)) continue;
+        uint64_t hb = 0;
+        if (lgo4_store(&Gn, R->var, C->v[i], &hb)) xs_check(X, false, "lgo4_store of the node's state failed");
+        else xs_check(X, hb == h, "NodeStab's store of the list's node is not the brute-force store of its state");
+        K->fix_brute++;
+    }
+    test_assert(glimdd_scratch_depth() == depth);
+    free(C);
+    return 0;
+}
+
+static int
+xs5(void)
+{
+    if (xs23_env()) return 1;
+    xs_run_t X, Xb;
+    memset(&X, 0, sizeof(X));
+    memset(&Xb, 0, sizeof(Xb));
+    X.part = "xs5 (a)";
+    Xb.part = "xs5 (b)";
+    X.rng = xs23_seed ^ UINT64_C(0x5555);
+    xs5_count_t K;
+    memset(&K, 0, sizeof(K));
+    xs5_ctx_t *ctx = (xs5_ctx_t *)calloc(1, sizeof(xs5_ctx_t));
+    test_assert(ctx != NULL);
+    ctx->Xa = &X;
+    ctx->Xb = &Xb;
+    ctx->K = &K;
+    ctx->rng = xs23_seed ^ UINT64_C(0x4e4f44455354);
+    uint64_t checks = 0, fails = 0, checks_b = 0, fails_b = 0;
+
+    /* (a) R4X's streams on XS4's configurations, floats at q = 8 as XS6 has them (D179). */
+    static const uint32_t qs[] = { 1, 2, 3, 4, 6, 8, 12, 24 };
+    xs4_cfg_t cfgs[96];
+    memset(cfgs, 0, sizeof(cfgs));
+    uint32_t ncfg = 0;
+    for (size_t iq = 0; iq < sizeof(qs) / sizeof(qs[0]); iq++)
+        for (uint32_t m = 1; m <= 3; m++)
+            for (uint32_t k = 0; k <= 2 && k <= m; k++) {
+                lgo_group_t Gc;
+                lgo_group_init(&Gc, (int)m, (int)k, (int)qs[iq], true);
+                if (!xs_affordable(&Gc) || (qs[iq] > 8 && Gc.size > XS4_LARGE)) continue;
+                const xs4_cfg_t cf = { m, k, qs[iq], m + 1 };
+                cfgs[ncfg++] = cf;
+            }
+    if (LIMDD_PAULI_WORDS >= 2) {
+        const xs4_cfg_t far[] = { { 3, 0, 2, 66 }, { 3, 1, 4, 66 }, { 2, 1, 6, 65 }, { 3, 0, 12, 66 } };
+        for (size_t i = 0; i < sizeof(far) / sizeof(far[0]); i++) cfgs[ncfg++] = far[i];
+    }
+    test_assert(ncfg <= sizeof(cfgs) / sizeof(cfgs[0]));
+    for (uint32_t i = 0; i < ncfg; i++) {
+        ctx->cfg = cfgs[i];
+        const int backend = 8 % cfgs[i].q == 0 && cfgs[i].q != 8 ? QISQ2_MAP : COMP_HASHMAP;
+        lgs_session_t S = lgs_session_of(cfgs[i].n, cfgs[i].k, cfgs[i].q, backend, xs5_session);
+        S.x = true;
+        S.ctx = ctx;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "xs5 (a): children (%u,%u,%u,X) in %u qubits failed\n", cfgs[i].m, cfgs[i].k, cfgs[i].q, cfgs[i].n);
+            free(ctx);
+            return 1;
+        }
+        K.cfgs++;
+        K.straddle += cfgs[i].n > cfgs[i].m + 1;
+    }
+    char line[1400];
+    snprintf(line, sizeof(line),
+             "xs5 (a): seed %" PRIu64 ", %" PRIu64 " configurations of children with X (%" PRIu64 " of them across qubit 64),"
+             " %" PRIu64 " nodes of R4X's streams, %" PRIu64 " with one target (%" PRIu64 " of them with an element with X on"
+             " var, prop:xone by the two classes' minima by pairs on %" PRIu64 "): NodeStab's store as returned (R reduced"
+             " echelon, every row and fibre element fixing v, the rest NX1 to NX5's alone); against the brute-force stores"
+             " of the node's group on %" PRIu64 " (%" PRIu64 " pairs of equivalent children given as two, %" PRIu64
+             " exact bits), by the split check on %" PRIu64 " (|L(v)| by pairs, R(v) with x_var = 0 by K')",
+             xs23_seed, K.cfgs, K.straddle, K.nodes, K.same, K.x1, K.xone_pairs, K.brute, K.equiv, K.bits, K.split);
+    xs_line(&X, &checks, &fails, line);
+    test_assert(K.x1 > 0 && K.same > K.x1 && K.brute > 0 && K.split > 0 && K.bits > 0 && K.xone_pairs == K.same);
+    test_assert(LIMDD_PAULI_WORDS < 2 || K.straddle > 0);
+
+    /* (b) The fixtures' node records, cell by cell. */
+    for (uint32_t c = 0; c < LGM4_N_CELL; c++) {
+        if (lgm4_cell[c].nnode == 0) continue;
+        K.fix_cells++;
+        ctx->cell = c;
+        const lgm4_cell_t *cl = &lgm4_cell[c];
+        lgs_session_t S = lgs_session_of(cl->n, cl->k, cl->q, 8 % cl->q == 0 ? QISQ2_MAP : COMP_HASHMAP, xs5_fix_session);
+        S.x = true;
+        S.ctx = ctx;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "xs5 (b): fixture cell (%u,%u,%u,X) failed\n", cl->n, cl->k, cl->q);
+            free(ctx);
+            return 1;
+        }
+    }
+    snprintf(line, sizeof(line),
+             "xs5 (b): %" PRIu64 " lgm4_node records of %" PRIu64 " cells, each on its cell's list built by hand with the"
+             " records' words: glimdd_node_stab and glimdd_stab_at at the node's level equal by handle to the record's store,"
+             " as stored (%" PRIu64 " trivial, %" PRIu64 " through the flags KT_0 and rho, %" PRIu64 " with an element with X"
+             " on var); %" PRIu64 " also against the brute force; every fibre phase even on the %" PRIu64 " stores of exact"
+             " cells at q = 8 (design 3.3; the streams of (a) run on floats at q = 8)",
+             K.fix_records, K.fix_cells, K.fix_trivial, K.fix_flagged, K.fix_x1, K.fix_brute, K.fix_even_q8);
+    xs_line(&Xb, &checks_b, &fails_b, line);
+    test_assert(K.fix_records == LGM4_N_NODE && K.fix_brute > 0 && K.fix_x1 > 0 && K.fix_flagged > 0 && K.fix_even_q8 > 0);
+    free(ctx);
+    test_assert(X.fails == 0 && Xb.fails == 0);
+    return 0;
+}
+
+/* --- XS7: the trivial bits with rho (TBX) ---------------------------------------------------------- */
+
+typedef struct {
+    uint64_t nodes, words, stores, sound, flagged, fix_cells, reach[9], lit_rows, lit_nodes, guard, trivx;
+} xs7_count_t;
+
+typedef struct {
+    xs_run_t *Xa, *Xb, *Xc;             /* (a) soundness and (b) the fixtures' lists; (c) the literal rows and the guard */
+    xs7_count_t *K;
+    uint32_t cell, row;
+} xs7_ctx_t;
+
+/*
+ * The soundness of TBX's word w on the node t at var (design 7.1 XS7): each KT_i set implies T_i, and rho known implies
+ * R(v) empty, by the bits the exact store says (xs_exact_store, with no flag test, so that a wrong flag shows); at q = 1
+ * every KT_i is set. Where the oracle holds the node's state v and its group is affordable, the exact store is also the
+ * brute-force store.
+ */
+static void
+xs7_sound(xs_run_t *X, xs7_count_t *K, LIMDD_TARG t, uint32_t w, const lgo_cx *v)
+{
+    const uint32_t var = limdd_node_var(t), k = glimdd_session.k, n = glimdd_sets_n();
+    const uint64_t h = xs_exact_store(t);
+    bool T[8] = { false };
+    bool rho = false;
+    xs_store_bits(h, var, T, &rho);
+    bool ok = !((w >> (k + 1)) & 1u) || rho;
+    for (uint32_t i = 0; i <= k; i++) ok = ok && (!((w >> i) & 1u) || T[i]);
+    xs_check(X, ok, "TBX: a known-true bit that the node's exact store contradicts");
+    const uint32_t kt_all = (UINT32_C(1) << (k + 1)) - 1;
+    xs_check(X, glimdd_session.q != 1 || (w & kt_all) == kt_all, "TBX at q = 1: a KT bit not set");
+    K->sound++;
+    if (v == NULL || n - var > LGO_MAX_QUBITS) return;
+    lgo_group_t Gn;
+    lgo_group_init(&Gn, (int)(n - var), (int)k, (int)glimdd_session.q, true);
+    if (!xs_affordable(&Gn)) return;
+    uint64_t hb = 0;
+    if (lgo4_store(&Gn, var, v, &hb)) xs_check(X, false, "lgo4_store of the node's state failed");
+    else xs_check(X, hb == h, "the exact store of the node is not the brute-force store of its state");
+}
+
+/*
+ * Whether TBX4's chi/2d test is reached on the node (var, lo, hi): two live edges to one target t, KT_0(t), rho_read of
+ * the edges, level var + 1 with top sets and the high label inside it (the guard). Read here from the node's parts, as
+ * the library's TBX does not say whether it decoded a label.
+ */
+static bool
+xs7_tbx4_reached(uint32_t var, LIMDD lo, LIMDD hi)
+{
+    if (limdd_edge_is_zero(lo) || limdd_edge_is_zero(hi) || limdd_target(lo) != limdd_target(hi)) return false;
+    const LIMDD_TARG t = limdd_target(lo);
+    if (!glimdd_tbit(t, 0) || limdd_level(t) != var + 1) return false;
+    if (t != LIMDD_TERMINAL && !((limdd_node_flags(t) >> (glimdd_session.k + 1)) & 1u)) return false;
+    if (glimdd_level_T(var + 1) == 0) return false;
+    uint32_t top = 0, nnz = 0;
+    bool has_x = false, has_low = false;
+    glimdd_lim_summary(limdd_label(hi), &top, &has_x, &has_low, &nnz);
+    return top >= var + 1;
+}
+
+/*
+ * (a) and (b): the cell's lgm4_node list built by hand in list order, each node with the word glimdd_tflags gives it
+ * (design 7.1 XS7, the only list built with TBX's word): the word equal to the record's flags exactly, bits 0 to k + 1;
+ * bit 63 of the node KT_0 and rho of them; glimdd_node_stab equal by handle to the record's store interned; and the
+ * soundness of the word on every node, against the brute force where the oracle holds the node's state.
+ */
+static int
+xs7_fix_session(const lgs_session_t *S)
+{
+    xs7_ctx_t *ctx = (xs7_ctx_t *)S->ctx;
+    xs_run_t *X = ctx->Xb, *Xa = ctx->Xa;
+    xs7_count_t *K = ctx->K;
+    const lgm4_cell_t *c = &lgm4_cell[ctx->cell];
+    test_assert(glimdd_session.x && c->nnode <= XS_FIX_MAX_NODES);
+    xs_fix_list_t *C = (xs_fix_list_t *)calloc(1, sizeof(xs_fix_list_t));
+    test_assert(C != NULL);
+    C->part = "xs7 (b)";
+    C->n = c->n;
+    C->k = c->k;
+    C->q = c->q;
+    C->nnode = c->nnode;
+    C->rec = &lgm4_node[c->node];
+    C->tbx = true;
+    xs_fix_build_checked(X, C);
+    const size_t depth = glimdd_scratch_depth();
+    const uint32_t mask = (UINT32_C(1) << (c->k + 2)) - 1;
+    for (uint32_t i = 0; i < C->nnode; i++) {
+        if (!C->built[i]) continue;
+        const lgm4_node_t *R = &C->rec[i];
+        const LIMDD_TARG t = C->t[i];
+        snprintf(X->where, sizeof(X->where), "(%u,%u,%u,X) lgm4_node record %u (var %u)", c->n, c->k, c->q, i, (unsigned)R->var);
+        snprintf(Xa->where, sizeof(Xa->where), "%s", X->where);
+        const uint32_t w = C->word[i];
+        xs_check(X, (w & ~mask) == 0 && w == (uint32_t)R->flags, "TBX's word is not the record's flags");
+        xs_check(X, limdd_node_flags(t) == w, "the node's flags are not the word it was made with");
+        xs_check(X, limdd_node_stab_is_trivial(t) == xs_kt0_rho(w), "bit 63 of the node is not KT_0 and rho of its word");
+        if (xs7_tbx4_reached(R->var, limdd_node_low(t), limdd_node_high(t))) K->reach[c->q]++;
+        K->words++;
+        K->flagged += xs_kt0_rho(w);
+        uint64_t hr = 0;
+        if (xs_fix_store(&R->st, c->n, c->k, R->var, &hr)) {
+            xs_check(X, false, "the record's store could not be read");
+            continue;
+        }
+        xs_check(X, glimdd_node_stab(t) == hr, "glimdd_node_stab of the node is not the record's store");
+        K->stores++;
+        xs7_sound(Xa, K, t, w, C->has_v[i] ? C->v[i] : NULL);
+        K->nodes++;
+    }
+    test_assert(glimdd_scratch_depth() == depth);
+    free(C);
+    return 0;
+}
+
+/* (c) The literal rows of design 1.9, k = 0: each node with its children (earlier nodes of the row, the leaf or zero). */
+#define XS7_LEAF (-1)
+#define XS7_ZERO (-2)
+
+typedef struct {
+    int8_t lo, hi;              /* earlier nodes of the row, XS7_LEAF or XS7_ZERO */
+    uint8_t var, x;             /* the high label's X-part, bit j for qubit j */
+    uint8_t d[5];               /* the high label's digit on the qubit j alone, for each j */
+    uint8_t num, den;           /* its scalar num / den */
+    uint8_t word;               /* below the top call the node's word as made; at the top the word TBX must give */
+} xs7_lnode_t;
+
+typedef struct {
+    const char *name;
+    uint32_t n, nnode;          /* the last node is the top call */
+    xs7_lnode_t node[8];
+    int8_t amp[32][2];          /* the top node's amplitudes, re and im, in the oracle's order */
+    xs_lit_store_t st;          /* the top node's store */
+} xs7_row_t;
+
+/* The nodes below the top call of rows B, C and D: |0> and |0> + 1/2 |1> at var 2, and w = |0>|0> + |1>(|0> + 2|1>). */
+#define XS7_BCD                                                                                                   \
+    { XS7_LEAF, XS7_ZERO, 2, 0, { 0 }, 1, 1, 0x2 }, { XS7_LEAF, XS7_LEAF, 2, 0, { 0 }, 1, 2, 0x1 },              \
+    { 0, 1, 1, 0x4, { 0 }, 2, 1, 0x3 }
+
+static const xs7_row_t xs7_rows[] = {
+    { "row B, L1 = R_4[1]", 3, 4,
+      { XS7_BCD, { 2, 2, 0, 0x0, { 0, 1 }, 1, 1, 0x3 } },
+      { { 1, 0 }, { 0, 0 }, { 1, 0 }, { 2, 0 }, { 1, 0 }, { 0, 0 }, { 0, 1 }, { 0, 2 } },
+      { 0, 0, { { 0 } }, { 0 }, { 0 }, { { 0 } } } },
+    { "row C, L1 = R_4[1] X_1", 3, 4,
+      { XS7_BCD, { 2, 2, 0, 0x2, { 0, 1 }, 1, 1, 0x1 } },
+      { { 1, 0 }, { 0, 0 }, { 1, 0 }, { 2, 0 }, { 1, 0 }, { 2, 0 }, { 0, 1 }, { 0, 0 } },
+      { 0, 1, { { 0 } }, { 0x3 }, { 6 }, { { 1, 1, 0 } } } },
+    { "row D, L1 = Z_1", 3, 4,
+      { XS7_BCD, { 2, 2, 0, 0x0, { 0, 2 }, 1, 1, 0x1 } },
+      { { 1, 0 }, { 0, 0 }, { 1, 0 }, { 2, 0 }, { 1, 0 }, { 0, 0 }, { -1, 0 }, { -2, 0 } },
+      { 0, 1, { { 0 } }, { 0x1 }, { 0 }, { { 0, 2, 0 } } } },
+    { "row K, L1 = R_4[2] R_4[3] R_4[4]", 5, 7,
+      { { XS7_LEAF, XS7_ZERO, 4, 0, { 0 }, 1, 1, 0x2 }, { 0, XS7_ZERO, 3, 0, { 0 }, 1, 1, 0x2 },
+        { 1, XS7_ZERO, 2, 0, { 0 }, 1, 1, 0x2 }, { 0, 0, 3, 0x10, { 0 }, 1, 1, 0x0 }, { 3, 3, 2, 0x10, { 0 }, 1, 1, 0x0 },
+        { 2, 4, 1, 0, { 0 }, 1, 1, 0x2 }, { 5, 5, 0, 0, { 0, 0, 1, 1, 1 }, 1, 1, 0x0 } },
+      { { 1, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 },
+        { 1, 0 }, { 0, 0 }, { 0, 0 }, { 1, 0 }, { 0, 0 }, { 1, 0 }, { 1, 0 }, { 0, 0 },
+        { 1, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 },
+        { 1, 0 }, { 0, 0 }, { 0, 0 }, { -1, 0 }, { 0, 0 }, { -1, 0 }, { -1, 0 }, { 0, 0 } },
+      { 1, 1, { { 0, 0, 2, 2, 2, 0 } }, { 0x1 }, { 0 }, { { 0, 0, 1, 1, 1 } } } },
+    { "row K4, L1 = R_4[2] R_4[3]^3 X_1", 4, 5,
+      { { XS7_LEAF, XS7_ZERO, 3, 0, { 0 }, 1, 1, 0x2 }, { 0, XS7_ZERO, 2, 0, { 0 }, 1, 1, 0x2 },
+        { 0, 0, 2, 0x8, { 0 }, 1, 1, 0x0 }, { 1, 2, 1, 0x8, { 0 }, 1, 1, 0x2 }, { 3, 3, 0, 0x2, { 0, 0, 1, 3 }, 1, 1, 0x0 } },
+      { { 1, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 }, { 1, 0 }, { 1, 0 }, { 0, 0 },
+        { 0, 0 }, { 0, -1 }, { 0, 1 }, { 0, 0 }, { 1, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 } },
+      { 1, 1, { { 2, 2, 2, 2, 0 } }, { 0x3 }, { 0 }, { { 1, 3, 0, 2 } } } },
+    { "rho_read, an edge to the leaf across a level", 2, 1,
+      { { XS7_LEAF, XS7_LEAF, 0, 0, { 0, 1 }, 1, 1, 0x1 } },
+      { { 1, 0 }, { 1, 0 }, { 1, 0 }, { 0, 1 } },
+      { 0, 1, { { 0 } }, { 0x3 }, { 6 }, { { 1, 1 } } } },
+};
+#define XS7_NROWS ((uint32_t)(sizeof(xs7_rows) / sizeof(xs7_rows[0])))
+
+/* The high label at var + 1 of a literal node, with its scalar on exact weights. */
+static LIMDD_LIM
+xs7_label(uint32_t n, const xs7_lnode_t *N)
+{
+    glimdd_xmask_t x;
+    memset(&x, 0, sizeof(x));
+    uint64_t key[5] = { 0 };
+    glimdd_dig_t dig[5] = { 0 };
+    uint32_t nd = 0;
+    for (uint32_t j = 0; j < n && j < 5; j++) {
+        if ((N->x >> j) & 1u) glimdd_xmask_flip(&x, j);
+        if (N->d[j] == 0) continue;
+        glimdd_set_t a;
+        memset(&a, 0, sizeof(a));
+        a.r = 1;
+        a.a[0] = (uint8_t)j;
+        key[nd] = glimdd_set_skey(&a);
+        dig[nd] = N->d[j];
+        nd++;
+    }
+    return glimdd_lim_make(&x, nd, key, dig, qisq2_lookup((long)N->num, (unsigned long)N->den, 0, 1, 0, 1, 0, 1));
+}
+
+/*
+ * One literal row in a session of its own (design 1.9; 7.11 rule 4): the nodes below the top call made by hand in the
+ * order given, each with its listed word, which must also be TBX's; then the top call, limdd_makenode_flags with the
+ * word glimdd_tflags gives, which must be the listed one; the top node's amplitudes; glimdd_node_stab of it equal to the
+ * literal store and to the brute-force store of its state, by handle; and the soundness of every node's word.
+ */
+static int
+xs7_row_session(const lgs_session_t *S)
+{
+    xs7_ctx_t *ctx = (xs7_ctx_t *)S->ctx;
+    xs_run_t *X = ctx->Xc, *Xa = ctx->Xa;
+    xs7_count_t *K = ctx->K;
+    const xs7_row_t *W = &xs7_rows[ctx->row];
+    test_assert(glimdd_session.x && S->n == W->n && W->nnode <= 8);
+    const LIMDD one = limdd_one_edge(), zero = limdd_zero_edge();
+    LIMDD_TARG t[8] = { 0 };
+    for (uint32_t i = 0; i < W->nnode; i++) {
+        const xs7_lnode_t *N = &W->node[i];
+        test_assert(N->lo < (int)i && N->hi < (int)i && N->lo != XS7_ZERO);
+        const LIMDD lo = N->lo == XS7_LEAF ? one : limdd_bundle(LIMDD_LIM_IDENTITY, t[N->lo]);
+        const LIMDD hi = N->hi == XS7_ZERO ? zero
+                         : limdd_bundle(xs7_label(W->n, N), N->hi == XS7_LEAF ? LIMDD_TERMINAL : t[N->hi]);
+        const uint32_t w = glimdd_tflags(N->var, lo, hi);
+        const bool top = i + 1 == W->nnode;
+        snprintf(X->where, sizeof(X->where), "%s, node %u%s", W->name, i, top ? " (the top call)" : "");
+        snprintf(Xa->where, sizeof(Xa->where), "%s", X->where);
+        xs_check(X, w == N->word, top ? "TBX's word at the top call is not the row's" : "TBX's word below the top call is not the row's");
+        t[i] = limdd_makenode_flags(N->var, lo, hi, top ? w : N->word);
+        xs_check(X, limdd_node_stab_is_trivial(t[i]) == xs_kt0_rho(N->word), "bit 63 of the node is not KT_0 and rho");
+        lgo_cx v[LGO_MAX_DIM];
+        const uint32_t Nv = UINT32_C(1) << (W->n - N->var);
+        for (uint32_t y = 0; y < Nv; y++) v[y] = lgs_amp(limdd_bundle(LIMDD_LIM_IDENTITY, t[i]), W->n, y);
+        xs7_sound(Xa, K, t[i], N->word, v);
+        K->lit_nodes++;
+        if (!top) continue;
+        bool amp = true;
+        for (uint32_t y = 0; y < Nv; y++) amp = amp && lgo_cabs(lgo_csub(v[y], lgo_c(W->amp[y][0], W->amp[y][1]))) < 1e-9;
+        xs_check(X, amp, "the top node's amplitudes are not the row's");
+        uint64_t hl = 0, hb = 0;
+        lgo_group_t Gn;
+        lgo_group_init(&Gn, (int)W->n, 0, (int)S->q, true);
+        test_assert(xs_affordable(&Gn));
+        if (xs_lit_store(0, &W->st, &hl) || lgo4_store(&Gn, 0, v, &hb)) {
+            xs_check(X, false, "the literal or the brute-force store could not be made");
+            continue;
+        }
+        const uint64_t h = glimdd_node_stab(t[i]);
+        xs_check(X, h == hl, "glimdd_node_stab of the top node is not the row's literal store");
+        xs_check(X, h == hb, "glimdd_node_stab of the top node is not the brute-force store");
+    }
+    return 0;
+}
+
+/*
+ * (c) TBX4's guard (design 2.7), with no node read for its store: at var n - 1 over the leaf twice with a label on
+ * level 0's columns and a bit flip there (M2's module test's pattern), where level n has no top set; and at var 0 over
+ * row B's node w at var 1, whose KT_0 and rho let TBX4 go on, with the label R_4[0], which acts on qubit 0, outside level
+ * 1. In both the word comes without a decode (a Debug build asserts a decode's level), KT_0 alone.
+ */
+static int
+xs7_guard_session(const lgs_session_t *S)
+{
+    xs7_ctx_t *ctx = (xs7_ctx_t *)S->ctx;
+    xs_run_t *X = ctx->Xc;
+    test_assert(glimdd_session.x && S->n == 3 && S->k == 0 && S->q == 4);
+    const LIMDD one = limdd_one_edge();
+    const xs7_lnode_t out = { XS7_LEAF, XS7_LEAF, 0, 0x1, { 1 }, 1, 1, 0x1 };
+    const LIMDD hl = limdd_bundle(xs7_label(S->n, &out), LIMDD_TERMINAL);
+    snprintf(X->where, sizeof(X->where), "TBX4's guard, var n - 1 over the leaf, a label on level 0's columns");
+    const uint32_t w0 = glimdd_tflags(S->n - 1, one, hl);
+    (void)limdd_makenode_flags(S->n - 1, one, hl, w0);
+    xs_check(X, w0 == 0x1, "the word over the leaf twice with a label outside the level is not KT_0 alone");
+    const xs7_row_t *B = &xs7_rows[0];
+    LIMDD_TARG t[3] = { 0 };
+    for (uint32_t i = 0; i < 3; i++) {
+        const xs7_lnode_t *N = &B->node[i];
+        const LIMDD lo = N->lo == XS7_LEAF ? one : limdd_bundle(LIMDD_LIM_IDENTITY, t[N->lo]);
+        const LIMDD hi = N->hi == XS7_ZERO ? limdd_zero_edge()
+                         : limdd_bundle(xs7_label(S->n, N), N->hi == XS7_LEAF ? LIMDD_TERMINAL : t[N->hi]);
+        t[i] = limdd_makenode_flags(N->var, lo, hi, N->word);
+    }
+    snprintf(X->where, sizeof(X->where), "TBX4's guard, var 0 over w with R_4[0] as the high label");
+    const LIMDD e = limdd_bundle(LIMDD_LIM_IDENTITY, t[2]), h0 = limdd_bundle(xs7_label(S->n, &out), t[2]);
+    const uint32_t w1 = glimdd_tflags(0, e, h0);
+    xs_check(X, w1 == 0x1, "the word over w twice with a label on qubit 0 is not KT_0 alone");
+    ctx->K->guard += 2;
+    return 0;
+}
+
+static int
+xs7(void)
+{
+    if (xs23_env()) return 1;
+    xs_run_t X, Xb, Xc;
+    memset(&X, 0, sizeof(X));
+    memset(&Xb, 0, sizeof(Xb));
+    memset(&Xc, 0, sizeof(Xc));
+    X.part = "xs7 (a)";
+    Xb.part = "xs7 (b)";
+    Xc.part = "xs7 (c)";
+    xs7_count_t K;
+    memset(&K, 0, sizeof(K));
+    xs7_ctx_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.Xa = &X;
+    ctx.Xb = &Xb;
+    ctx.Xc = &Xc;
+    ctx.K = &K;
+    uint64_t checks = 0, fails = 0, checks_b = 0, fails_b = 0, checks_c = 0, fails_c = 0;
+    for (uint32_t c = 0; c < LGM4_N_CELL; c++) {
+        if (lgm4_cell[c].nnode == 0) continue;
+        K.fix_cells++;
+        ctx.cell = c;
+        const lgm4_cell_t *cl = &lgm4_cell[c];
+        lgs_session_t S = lgs_session_of(cl->n, cl->k, cl->q, 8 % cl->q == 0 ? QISQ2_MAP : COMP_HASHMAP, xs7_fix_session);
+        S.x = true;
+        S.ctx = &ctx;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "xs7 (b): fixture cell (%u,%u,%u,X) failed\n", cl->n, cl->k, cl->q);
+            return 1;
+        }
+    }
+    const uint64_t fix_sound = K.sound;
+    for (uint32_t r = 0; r < XS7_NROWS; r++) {
+        ctx.row = r;
+        lgs_session_t S = lgs_session_of(xs7_rows[r].n, 0, 4, QISQ2_MAP, xs7_row_session);
+        S.x = true;
+        S.ctx = &ctx;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "xs7 (c): %s failed\n", xs7_rows[r].name);
+            return 1;
+        }
+        K.lit_rows++;
+    }
+    lgs_session_t G = lgs_session_of(3, 0, 4, QISQ2_MAP, xs7_guard_session);
+    G.x = true;
+    G.ctx = &ctx;
+    if (lgs_session_run(&G)) {
+        fprintf(stderr, "xs7 (c): TBX4's guard failed\n");
+        return 1;
+    }
+    char line[1200];
+    snprintf(line, sizeof(line),
+             "xs7 (a): TBX's word sound on %" PRIu64 " nodes, those of (b) and (c): each KT_i set holds T_i and rho known holds"
+             " R(v) = {} by the node's exact store (no flag test), every KT_i at q = 1; the exact store against the brute"
+             " force where the oracle holds the node's state",
+             K.sound);
+    xs_line(&X, &checks, &fails, line);
+    snprintf(line, sizeof(line),
+             "xs7 (b): the lgm4_node lists of %" PRIu64 " cells built by hand with TBX's words: %" PRIu64 " words equal to the"
+             " records' flags (bits 0 to k + 1), bit 63 KT_0 and rho of them (%" PRIu64 " both), %" PRIu64 " stores by"
+             " glimdd_node_stab equal by handle to the records'; TBX4's chi/2d test reached on %" PRIu64 " nodes at q = 1,"
+             " %" PRIu64 " at q = 2, %" PRIu64 " at q = 4",
+             K.fix_cells, K.words, K.flagged, K.stores, K.reach[1], K.reach[2], K.reach[4]);
+    xs_line(&Xb, &checks_b, &fails_b, line);
+    snprintf(line, sizeof(line),
+             "xs7 (c): %" PRIu64 " literal rows of design 1.9 built by hand below the top call, %" PRIu64 " nodes: rows B, C"
+             " and D at (3,0,4,X) (the child w KT_0 and rho, cor:trivX (a); the top KT_0 and rho by TBX4 on B, KT_0 alone on C"
+             " and D), K at (5,0,4,X) and K4 at (4,0,4,X) (the child rho alone, the top 0: TBX4 needs KT_0 of the child),"
+             " rho_read at (0,4,X) (KT_0 alone); each top node's amplitudes, and its store by glimdd_node_stab the row's"
+             " literal store and the brute-force store; TBX4's guard on %" PRIu64 " nodes with labels outside their level,"
+             " no decode",
+             K.lit_rows, K.lit_nodes, K.guard);
+    xs_line(&Xc, &checks_c, &fails_c, line);
+    test_assert(K.words == LGM4_N_NODE && K.stores == LGM4_N_NODE && K.flagged > 0 && fix_sound == LGM4_N_NODE);
+    test_assert(K.reach[1] == 6 && K.reach[2] == 2 && K.reach[4] == 2 && K.lit_rows == XS7_NROWS && K.guard == 2);
+    test_assert(X.fails == 0 && Xb.fails == 0 && Xc.fails == 0);
+    return 0;
+}
+
+/* --- XS8: the four entries through the group's table ---------------------------------------------- */
+
+typedef struct {
+    uint64_t nodes, trivial, stores, extends, mincoset, cells, edge, edge_sn3;
+} xs8_count_t;
+
+typedef struct {
+    xs_run_t *X;
+    xs8_count_t *K;
+    uint32_t cell;
+} xs8_ctx_t;
+
+/* A label at level with a digit drawn on every set, an X-part drawn on the level's qubits, and the scalar 1 or -1. */
+static LIMDD_LIM
+xs8_label(uint32_t level, uint64_t *seed)
+{
+    const uint32_t n = glimdd_sets_n(), M = glimdd_level_M(level), q = glimdd_session.q;
+    const glimdd_frame_t f = glimdd_scratch_open();
+    glimdd_xel_t e = xel_alloc(level);
+    for (uint32_t c = 0; c < M; c++) e.d[c] = (glimdd_dig_t)lgo4_below(seed, q);
+    for (uint32_t j = level; j < n; j++)
+        if (lgo4_below(seed, 2)) glimdd_xmask_flip(&e.x, j);
+    const LIMDD_LIM L = xel_to_lim(&e, lgo4_below(seed, 2) ? EVBDD_ONE : EVBDD_MIN_ONE);
+    glimdd_scratch_close(f);
+    return L;
+}
+
+/*
+ * Every node of each cell's lgm4_node list, built by hand with TBX's words, through limdd_group against the direct calls
+ * (design 0.3, 7.1 XS8): trivially_trivial against glimdd_trivially_trivial_x and bit 63 of the node; stab_of_node with s0
+ * and s1 as ST1 reads them against glimdd_stab_of_node_x and glimdd_node_stab; stab_extend from var to each level at or
+ * above it against glimdd_stab_extend_x and glimdd_stab_at; min_coset NODE on a label drawn at var + 1 for a node with two
+ * live edges against glimdd_min_coset_x, label and undo; and (step U6) min_coset EDGE at each level at or above var, on a
+ * label drawn there and the store stab_extend gives, against glimdd_min_coset_x and glimdd_min_coset_diag in that mode and
+ * against the label of glimdd_edge_canonical, where that reaches SN3 (a label with digits or an X-part, a store not trivial).
+ * Labels are drawn from the cell, the node's place in the list and the level, never from a handle.
+ */
+static int
+xs8_session(const lgs_session_t *S)
+{
+    xs8_ctx_t *ctx = (xs8_ctx_t *)S->ctx;
+    xs_run_t *X = ctx->X;
+    xs8_count_t *K = ctx->K;
+    const limdd_group_t *const g = limdd_group;
+    const lgm4_cell_t *c = &lgm4_cell[ctx->cell];
+    test_assert(glimdd_session.x && c->nnode <= XS_FIX_MAX_NODES);
+    test_assert(g->trivially_trivial == glimdd_trivially_trivial_x && g->stab_of_node == glimdd_stab_of_node_x);
+    test_assert(g->stab_extend == glimdd_stab_extend_x && g->min_coset == glimdd_min_coset_x);
+    xs_fix_list_t *C = (xs_fix_list_t *)calloc(1, sizeof(xs_fix_list_t));
+    test_assert(C != NULL);
+    C->part = "xs8";
+    C->n = c->n;
+    C->k = c->k;
+    C->q = c->q;
+    C->nnode = c->nnode;
+    C->rec = &lgm4_node[c->node];
+    C->tbx = true;
+    xs_fix_build_checked(X, C);
+    for (uint32_t i = 0; i < C->nnode; i++) {
+        if (!C->built[i]) continue;
+        const LIMDD_TARG t = C->t[i];
+        const uint32_t var = limdd_node_var(t);
+        const LIMDD lo = limdd_node_low(t), hi = limdd_node_high(t);
+        snprintf(X->where, sizeof(X->where), "(%u,%u,%u,X) lgm4_node record %u (var %u)", c->n, c->k, c->q, i, var);
+        const bool tt = g->trivially_trivial(var, lo, hi);
+        xs_check(X, tt == glimdd_trivially_trivial_x(var, lo, hi) && tt == limdd_node_stab_is_trivial(t),
+                 "trivially_trivial through the table is not the direct call or bit 63");
+        K->trivial += tt;
+        const uint64_t s0 = limdd_edge_is_zero(lo) ? GLIMDD_STAB_TRIVIAL : glimdd_stab_at(var + 1, limdd_target(lo));
+        const uint64_t s1 = limdd_edge_is_zero(hi) ? GLIMDD_STAB_TRIVIAL : glimdd_stab_at(var + 1, limdd_target(hi));
+        const uint64_t h = glimdd_node_stab(t);
+        xs_check(X, g->stab_of_node(var, lo, hi, s0, s1) == h && glimdd_stab_of_node_x(var, lo, hi, s0, s1) == h,
+                 "stab_of_node through the table or the direct call is not glimdd_node_stab");
+        K->stores++;
+        for (uint32_t l = var + 1; l-- > 0;) {
+            const uint64_t a = g->stab_extend(h, l, var);
+            xs_check(X, a == glimdd_stab_extend_x(h, l, var) && a == glimdd_stab_at(l, t),
+                     "stab_extend through the table is not the direct call or glimdd_stab_at");
+            K->extends++;
+            /* min_coset EDGE (U6): the table, the direct calls, and SN where it reaches SN3. */
+            uint64_t es = (UINT64_C(0x58538E) << 40) ^ ((uint64_t)ctx->cell << 24) ^ ((uint64_t)i << 8) ^ l;
+            const LIMDD_LIM eb = xs8_label(l, &es);
+            const LIMDD_LIM m1 = g->min_coset(l, eb, GLIMDD_STAB_TRIVIAL, a, LIMDD_COSET_EDGE, NULL);
+            const LIMDD_LIM m2 = glimdd_min_coset_x(l, eb, GLIMDD_STAB_TRIVIAL, a, LIMDD_COSET_EDGE, NULL);
+            const LIMDD_LIM m3 = glimdd_min_coset_diag(l, eb, GLIMDD_STAB_TRIVIAL, a, LIMDD_COSET_EDGE, NULL);
+            xs_check(X, m1 == m2 && m1 == m3, "min_coset EDGE through the table is not the direct calls'");
+            K->edge++;
+            if (a != GLIMDD_STAB_TRIVIAL && glimdd_lim_body(eb) != 0) {
+                const LIMDD r = glimdd_edge_canonical(l, limdd_bundle(eb, t));
+                xs_check(X, !limdd_edge_is_zero(r) && limdd_target(r) == t && limdd_label(r) == m1,
+                         "min_coset EDGE through the table is not the root edge's label (SN3)");
+                K->edge_sn3++;
+            }
+        }
+        if (!limdd_edge_is_zero(lo) && !limdd_edge_is_zero(hi)) {
+            uint64_t seed = (UINT64_C(0x58538) << 40) ^ ((uint64_t)ctx->cell << 24) ^ ((uint64_t)i << 8) ^ var;
+            const LIMDD_LIM b = xs8_label(var + 1, &seed);
+            LIMDD_LIM u1 = LIMDD_LIM_ZERO, u2 = LIMDD_LIM_ZERO;
+            const LIMDD_LIM l1 = g->min_coset(var, b, s0, s1, LIMDD_COSET_NODE, &u1);
+            const LIMDD_LIM l2 = glimdd_min_coset_x(var, b, s0, s1, LIMDD_COSET_NODE, &u2);
+            xs_check(X, l1 == l2 && u1 == u2, "min_coset NODE through the table is not the direct call");
+            K->mincoset++;
+        }
+        K->nodes++;
+    }
+    free(C);
+    return 0;
+}
+
+static int
+xs8(void)
+{
+    xs_run_t X;
+    memset(&X, 0, sizeof(X));
+    X.part = "xs8";
+    xs8_count_t K;
+    memset(&K, 0, sizeof(K));
+    xs8_ctx_t ctx = { &X, &K, 0 };
+    uint64_t checks = 0, fails = 0;
+    for (uint32_t c = 0; c < LGM4_N_CELL; c++) {
+        if (lgm4_cell[c].nnode == 0) continue;
+        K.cells++;
+        ctx.cell = c;
+        const lgm4_cell_t *cl = &lgm4_cell[c];
+        lgs_session_t S = lgs_session_of(cl->n, cl->k, cl->q, 8 % cl->q == 0 ? QISQ2_MAP : COMP_HASHMAP, xs8_session);
+        S.x = true;
+        S.ctx = &ctx;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "xs8: fixture cell (%u,%u,%u,X) failed\n", cl->n, cl->k, cl->q);
+            return 1;
+        }
+    }
+    char line[800];
+    snprintf(line, sizeof(line),
+             "xs8: the four entries of design 0.3 through limdd_group on the %" PRIu64 " nodes of %" PRIu64 " cells' lists built by"
+             " hand with TBX's words: trivially_trivial the direct call and bit 63 (true on %" PRIu64 "); stab_of_node with s0"
+             " and s1 as ST1 reads them glimdd_node_stab's handle (%" PRIu64 "); stab_extend at the node's level and each level"
+             " above glimdd_stab_at's (%" PRIu64 "); min_coset NODE on a drawn label the direct call's label and undo (%" PRIu64
+             "); min_coset EDGE at those levels the direct calls' (%" PRIu64 "), and the root edge's label where SN reaches SN3 (%" PRIu64 ")",
+             K.nodes, K.cells, K.trivial, K.stores, K.extends, K.mincoset, K.edge, K.edge_sn3);
+    xs_line(&X, &checks, &fails, line);
+    test_assert(K.nodes == LGM4_N_NODE && K.trivial > 0 && K.mincoset > 0 && K.edge_sn3 > 0);
+    test_assert(X.fails == 0);
+    return 0;
+}
+
+/* --- XS9: what the flags spare (design 7.8) -------------------------------------------------------- */
+
+typedef struct {
+    uint64_t flagged, lifted, cells;
+} xs9_count_t;
+
+typedef struct {
+    xs_run_t *X;
+    xs9_count_t *K;
+    uint32_t cell;
+} xs9_ctx_t;
+
+/*
+ * design 7.8's first claim, on each cell's list built by hand with TBX's words, before any store of the session is
+ * asked for: around glimdd_stab_at of a node at its own level whose flags hold KT_0 and rho, nodestab_x on this worker's
+ * block and the three tables' counts do not move, flag_trivial_x moves by one, and the answer is the trivial group; read
+ * one level up the same node is not trivial (ST2X), as a lift holds X on the level it adds.
+ */
+static int
+xs9_session(const lgs_session_t *S)
+{
+    xs9_ctx_t *ctx = (xs9_ctx_t *)S->ctx;
+    xs_run_t *X = ctx->X;
+    xs9_count_t *K = ctx->K;
+    const lgm4_cell_t *c = &lgm4_cell[ctx->cell];
+    test_assert(glimdd_session.x && c->nnode <= XS_FIX_MAX_NODES);
+    xs_fix_list_t *C = (xs_fix_list_t *)calloc(1, sizeof(xs_fix_list_t));
+    test_assert(C != NULL);
+    C->part = "xs9";
+    C->n = c->n;
+    C->k = c->k;
+    C->q = c->q;
+    C->nnode = c->nnode;
+    C->rec = &lgm4_node[c->node];
+    C->tbx = true;
+    xs_fix_build_checked(X, C);
+    for (uint32_t i = 0; i < C->nnode; i++) {
+        if (!C->built[i] || !xs_kt0_rho(C->word[i])) continue;
+        const LIMDD_TARG t = C->t[i];
+        const uint32_t var = limdd_node_var(t);
+        snprintf(X->where, sizeof(X->where), "(%u,%u,%u,X) lgm4_node record %u (var %u)", c->n, c->k, c->q, i, var);
+        size_t b0 = 0, l0 = 0, s0 = 0, b1 = 0, l1 = 0, s1 = 0;
+        const uint64_t n0 = XS_OWN(nodestab_x), f0 = XS_OWN(flag_trivial_x);
+        glimdd_table_counts(&b0, &l0, &s0);
+        const uint64_t h = glimdd_stab_at(var, t);
+        glimdd_table_counts(&b1, &l1, &s1);
+        const uint64_t n1 = XS_OWN(nodestab_x), f1 = XS_OWN(flag_trivial_x);
+        xs_check(X, h == GLIMDD_STAB_TRIVIAL, "a node with KT_0 and rho read at its level is not the trivial group");
+        xs_check(X, n1 == n0 && b1 == b0 && l1 == l0 && s1 == s0, "a store was computed or a cell made for a node with KT_0 and rho");
+        xs_check(X, f1 == f0 + 1, "flag_trivial_x did not move by one");
+        K->flagged++;
+        if (var == 0) continue;
+        xs_check(X, glimdd_stab_at(var - 1, t) != GLIMDD_STAB_TRIVIAL, "read one level up the node is trivial");
+        K->lifted++;
+    }
+    free(C);
+    return 0;
+}
+
+/*
+ * design 7.8's SN0 and swap rows (step U6). SN0: a root label with neither digits nor X-part reads no store, so around
+ * glimdd_edge_canonical of (lambda, t), t a node of a cell's list built by hand with TBX's words, read at its own level
+ * and at level 0, the result is the edge itself, snf_nodigit on this worker's block moves by one, and nodestab_x and the
+ * three tables' counts do not move. The swap: in a fresh session, so on cold caches, the node |0> at var 2 made first and
+ * |0>|0> at var 1 after it, whose stores need no R4X run (ST4X); one MakeEdge at var 0 on (A, |0>|0>) and (B, |0>), whose
+ * high target precedes its low one by index, swaps (swap moves by one) and runs R4X once (r4x_miss moves by one).
+ */
+#define XS_OWN3(f) (glimdd_tls_block == NULL ? UINT64_C(0) : glimdd_tls_block->stats.f)
+
+typedef struct {
+    xs_run_t *X;
+    uint32_t cell;
+    uint64_t sn0, swaps;
+} xs9u6_ctx_t;
+
+static int
+xs9_sn0_session(const lgs_session_t *S)
+{
+    xs9u6_ctx_t *ctx = (xs9u6_ctx_t *)S->ctx;
+    xs_run_t *X = ctx->X;
+    const lgm4_cell_t *c = &lgm4_cell[ctx->cell];
+    xs_fix_list_t *C = (xs_fix_list_t *)calloc(1, sizeof(xs_fix_list_t));
+    test_assert(C != NULL);
+    C->part = "xs9";
+    C->n = c->n;
+    C->k = c->k;
+    C->q = c->q;
+    C->nnode = c->nnode;
+    C->rec = &lgm4_node[c->node];
+    C->tbx = true;
+    xs_fix_build_checked(X, C);
+    const LIMDD_LIM lam = glimdd_lim_scalar(xs_wgt(2, 1));
+    for (uint32_t i = 0; i < C->nnode; i++) {
+        if (!C->built[i]) continue;
+        const LIMDD_TARG t = C->t[i];
+        const uint32_t var = limdd_node_var(t);
+        for (uint32_t l = 0; l <= var; l += var > 0 ? var : 1) {
+            snprintf(X->where, sizeof(X->where), "(%u,%u,%u,X) lgm4_node record %u (var %u) read at level %u", c->n, c->k, c->q, i, var, l);
+            const LIMDD e = limdd_bundle(lam, t);
+            size_t b0 = 0, l0 = 0, s0 = 0, b1 = 0, l1 = 0, s1 = 0;
+            const uint64_t d0 = XS_OWN3(snf_nodigit), n0 = XS_OWN(nodestab_x);
+            glimdd_table_counts(&b0, &l0, &s0);
+            const LIMDD r = glimdd_edge_canonical(l, e);
+            glimdd_table_counts(&b1, &l1, &s1);
+            const uint64_t d1 = XS_OWN3(snf_nodigit), n1 = XS_OWN(nodestab_x);
+            xs_check(X, r == e, "SN changed a root label without digits or X-part");
+            xs_check(X, d1 == d0 + 1, "snf_nodigit did not move by one (SN0)");
+            xs_check(X, n1 == n0 && b1 == b0 && l1 == l0 && s1 == s0, "SN0 computed a store or made a cell");
+            ctx->sn0++;
+            if (var == 0) break;
+        }
+    }
+    free(C);
+    return 0;
+}
+
+static int
+xs9_swap_session(const lgs_session_t *S)
+{
+    xs9u6_ctx_t *ctx = (xs9u6_ctx_t *)S->ctx;
+    xs_run_t *X = ctx->X;
+    snprintf(X->where, sizeof(X->where), "(%u,%u,%u,X) the swap row, seed %" PRIu64, S->n, S->k, S->q, S->seed);
+    const LIMDD one = limdd_one_edge(), zero = limdd_zero_edge();
+    const LIMDD_TARG ta = limdd_makenode_flags(2, one, zero, glimdd_tflags(2, one, zero));
+    const LIMDD la = limdd_bundle(LIMDD_LIM_IDENTITY, ta);
+    const LIMDD_TARG tb = limdd_makenode_flags(1, la, zero, glimdd_tflags(1, la, zero));
+    xs_check(X, ta < tb, "the node made first does not have the lower index on a fresh table");
+    X->rng = S->seed;
+    const LIMDD_LIM A = xs8_label(1, &X->rng), B = xs8_label(1, &X->rng);
+    const uint64_t sw0 = XS_OWN(swap), m0 = XS_OWN(r4x_miss), nd0 = XS_OWN3(node);
+    const LIMDD e = glimdd_makeedge(0, limdd_bundle(A, tb), limdd_bundle(B, ta));
+    const uint64_t sw1 = XS_OWN(swap), m1 = XS_OWN(r4x_miss), nd1 = XS_OWN3(node);
+    xs_check(X, sw1 == sw0 + 1, "a MakeEdge whose high target precedes its low one did not swap once");
+    xs_check(X, m1 == m0 + 1, "the swapped MakeEdge ran R4X other than once on cold caches");
+    xs_check(X, nd1 == nd0 + 1 && !limdd_edge_is_zero(e) && limdd_node_var(limdd_target(e)) == 0, "the call did not end in a node at var 0");
+    xs_check(X, !limdd_edge_is_zero(e) && limdd_target(limdd_node_low(limdd_target(e))) == ta, "the node's low child is not the one made first");
+    ctx->swaps++;
+    return 0;
+}
+
+static int
+xs9_u6(void)
+{
+    xs_run_t X;
+    memset(&X, 0, sizeof(X));
+    X.part = "xs9";
+    xs9u6_ctx_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.X = &X;
+    uint64_t checks = 0, fails = 0;
+    for (uint32_t c = 0; c < LGM4_N_CELL; c++) {
+        if (lgm4_cell[c].nnode == 0) continue;
+        ctx.cell = c;
+        const lgm4_cell_t *cl = &lgm4_cell[c];
+        lgs_session_t S = lgs_session_of(cl->n, cl->k, cl->q, 8 % cl->q == 0 ? QISQ2_MAP : COMP_HASHMAP, xs9_sn0_session);
+        S.x = true;
+        S.ctx = &ctx;
+        if (lgs_session_run(&S)) return 1;
+    }
+    static const xs_cell_t sc[] = { { 3, 0, 4 }, { 3, 1, 2 }, { 3, 0, 2 }, { 3, 2, 8 }, { 3, 0, 1 }, { 3, 1, 3 } };
+    for (uint32_t c = 0; c < sizeof(sc) / sizeof(sc[0]); c++)
+        for (uint32_t r = 0; r < 4; r++) {
+            lgs_session_t S = lgs_session_of(sc[c].n, sc[c].k, sc[c].q, 8 % sc[c].q == 0 ? QISQ2_MAP : COMP_HASHMAP, xs9_swap_session);
+            S.x = true;
+            S.workers = 1;
+            S.ctx = &ctx;
+            S.seed = xs23_seed + 97 * c + r;
+            if (lgs_session_run(&S)) return 1;
+        }
+    char line[600];
+    snprintf(line, sizeof(line),
+             "xs9: design 7.8's SN0 row on %" PRIu64 " root edges (lambda, t) of the cells' lists, read at the node's level and at 0:"
+             " the edge returned, snf_nodigit moved by one, nodestab_x and the tables unmoved; the swap row in %" PRIu64 " fresh sessions"
+             " of one worker: one MakeEdge with the high target first by index swaps once and runs R4X once",
+             ctx.sn0, ctx.swaps);
+    xs_line(&X, &checks, &fails, line);
+    test_assert(ctx.sn0 > 0 && ctx.swaps > 0);
+    test_assert(X.fails == 0);
+    return 0;
+}
+
+static int
+xs9(void)
+{
+    xs_run_t X;
+    memset(&X, 0, sizeof(X));
+    X.part = "xs9";
+    xs9_count_t K;
+    memset(&K, 0, sizeof(K));
+    xs9_ctx_t ctx = { &X, &K, 0 };
+    uint64_t checks = 0, fails = 0;
+    for (uint32_t c = 0; c < LGM4_N_CELL; c++) {
+        if (lgm4_cell[c].nnode == 0) continue;
+        K.cells++;
+        ctx.cell = c;
+        const lgm4_cell_t *cl = &lgm4_cell[c];
+        lgs_session_t S = lgs_session_of(cl->n, cl->k, cl->q, 8 % cl->q == 0 ? QISQ2_MAP : COMP_HASHMAP, xs9_session);
+        S.x = true;
+        S.ctx = &ctx;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "xs9: fixture cell (%u,%u,%u,X) failed\n", cl->n, cl->k, cl->q);
+            return 1;
+        }
+    }
+    char line[600];
+    snprintf(line, sizeof(line),
+             "xs9: the flag row of design 7.8 on %" PRIu64 " nodes with KT_0 and rho of %" PRIu64 " cells' lists: read at their"
+             " own level, the trivial group with nodestab_x and the three tables' counts unmoved and flag_trivial_x moved by"
+             " one; %" PRIu64 " of them read one level up, not trivial (ST2X). The SN0 and swap rows follow (U6); the lift row is left to U9",
+             K.flagged, K.cells, K.lifted);
+    xs_line(&X, &checks, &fails, line);
+    test_assert(K.flagged > 0 && K.lifted > 0);
+    test_assert(X.fails == 0);
+    return xs9_u6();
+}
+
+/* --- XS10: the refusals lifted ---------------------------------------------------------------------- */
+
+#if defined(__SANITIZE_ADDRESS__)
+#define XS_ASAN 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define XS_ASAN 1
+#endif
+#endif
+
+#ifdef XS_ASAN
+/*
+ * A child that fails leaves its session behind, held by its threads, which LeakSanitizer may not find in a forked child
+ * and so report as a leak: such a child ends here, before LeakSanitizer's own exit handler runs. A child that passes
+ * ends by _exit(0) and runs no handler.
+ */
+static void
+xs10_child_leave(void)
+{
+    _exit(1);
+}
+#endif
+
+/* What the last child wrote on stderr. */
+static char xs10_said[4096];
+
+/*
+ * Runs body(arg) in a forked child with its stderr in a pipe, from main with Lace stopped, so that the fork copies one
+ * thread (D112): the child must exit 0 and write nothing.
+ */
+static int
+xs10_fork(void (*body)(const void *), const void *arg, const char *what)
+{
+    int fd[2] = { -1, -1 };
+    test_assert(pipe(fd) == 0);
+    fflush(stdout);
+    fflush(stderr);
+    const pid_t pid = fork();
+    test_assert(pid >= 0);
+    if (pid == 0) {
+        close(fd[0]);
+        if (dup2(fd[1], 2) < 0) _exit(2);
+#ifdef XS_ASAN
+        if (atexit(xs10_child_leave) != 0) _exit(2);
+#endif
+        body(arg);
+        _exit(0);
+    }
+    close(fd[1]);
+    size_t len = 0;
+    for (;;) {
+        const ssize_t r = read(fd[0], xs10_said + len, sizeof(xs10_said) - 1 - len);
+        if (r <= 0) break;
+        len += (size_t)r;
+    }
+    xs10_said[len] = '\0';
+    close(fd[0]);
+    int st = 0;
+    test_assert(waitpid(pid, &st, 0) == pid);
+    if (!WIFEXITED(st) || WEXITSTATUS(st) != 0 || len != 0) {
+        fprintf(stderr, "xs10: %s: wanted exit status 0 and nothing said; wait status %d, it said:\n%s\n", what, st, xs10_said);
+        return 1;
+    }
+    return 0;
+}
+
+/* A child's call: glimdd_node_stab or glimdd_stab_at at level 0, on the leaf or on the node |0> at var 1, made by hand. */
+typedef struct {
+    bool node, at;
+} xs10_case_t;
+
+/*
+ * In a session (2,0,2,X): the call comes back with the store of design fix/logs/probe_ca13.log, by handle against the
+ * store written out here and the brute-force store of the state it reads: glimdd_node_stab of the leaf the trivial group;
+ * glimdd_stab_at(0, leaf) <X_0, X_1>, the store of |+>|+>; glimdd_node_stab of |0> at var 1 L = <Z_1> with no X-part;
+ * glimdd_stab_at(0, |0>) L = <Z_1> and R = {X_0}, the store of |+>|0>.
+ */
+static int
+xs10_session(const lgs_session_t *S)
+{
+    const xs10_case_t *c = (const xs10_case_t *)S->ctx;
+    test_assert(glimdd_session.x && S->n == 2 && S->k == 0 && S->q == 2);
+    LIMDD_TARG t = LIMDD_TERMINAL;
+    if (c->node) {
+        const LIMDD one = limdd_one_edge(), zero = limdd_zero_edge();
+        t = limdd_makenode_flags(1, one, zero, glimdd_tflags(1, one, zero));
+    }
+    const uint32_t level = c->at ? 0 : limdd_level(t);
+    const uint64_t h = c->at ? glimdd_stab_at(0, t) : glimdd_node_stab(t);
+    xs_lit_store_t L;
+    memset(&L, 0, sizeof(L));
+    if (c->node) {
+        L.nrows = 1;
+        L.rows[0][c->at ? 1 : 0] = 1;
+    }
+    if (c->at) {
+        L.t = c->node ? 1 : 2;
+        L.fx[0] = 0x1;
+        L.fx[1] = 0x2;
+    }
+    if (level < 2) {
+        uint64_t hl = 0, hb = 0;
+        lgo_group_t G;
+        lgo_group_init(&G, (int)(2 - level), 0, 2, true);
+        lgo_cx v[4] = { { 1.0, 0.0 }, { 1.0, 0.0 }, { 1.0, 0.0 }, { 1.0, 0.0 } };
+        if (c->node) {
+            v[1] = lgo_c(0.0, 0.0);
+            if (level == 0) v[3] = lgo_c(0.0, 0.0);
+        }
+        test_assert(xs_lit_store(level, &L, &hl) == 0 && lgo4_store(&G, level, v, &hb) == 0);
+        test_assert(h == hl && h == hb);
+    } else {
+        test_assert(h == GLIMDD_STAB_TRIVIAL);
+    }
+    return 0;
+}
+
+static void
+xs10_child(const void *arg)
+{
+    xs10_case_t c = *(const xs10_case_t *)arg;
+    lgs_session_t S = lgs_session_of(2, 0, 2, QISQ2_MAP, xs10_session);
+    S.x = true;
+    S.workers = 1;
+    S.ctx = &c;
+    if (lgs_session_run(&S) != 0) _exit(2);
+}
+
+/*
+ * design 7.1 XS10, the inversion of milestone M3's CA13 rows of ST1 and ST3: in forked children with Lace stopped,
+ * glimdd_node_stab and glimdd_stab_at in a session with X, on the leaf and on a node, come back with exit status 0, say
+ * nothing, and give the stores of the probe; a refusal left in place fails here.
+ */
+static int
+xs10(void)
+{
+    uint32_t children = 0;
+    for (int at = 0; at < 2; at++) {
+        for (int node = 0; node < 2; node++) {
+            const xs10_case_t c = { node != 0, at != 0 };
+            char what[128];
+            snprintf(what, sizeof(what), "%s on %s with X", at ? "glimdd_stab_at" : "glimdd_node_stab", node ? "a node" : "the leaf");
+            if (xs10_fork(xs10_child, &c, what)) return 1;
+            children++;
+        }
+    }
+    printf("xs10: %u children with X: glimdd_node_stab and glimdd_stab_at, on the leaf and on the node |0>, come back, exit 0"
+           " and silent, with the probe's stores: the leaf's 1 at its level and <X_0, X_1> at level 0, |0>'s <Z_1> at its level"
+           " and <Z_1> with R = {X_0} at level 0\n",
+           children);
+    return 0;
+}
+
 int
 main(void)
 {
     if (lgs_main_init("test_limdd_gen_xstab")) return 1;
-    printf("test_limdd_gen_xstab: parts XS0 to XS4 and XS6 of design 7.1 so far, steps U0 to U4\n");
+    printf("test_limdd_gen_xstab: parts XS0 to XS10 of design 7.1, steps U0 to U6\n");
     if (lgs_part("xs0") && xs0()) return 1;
     if (lgs_part("xs1") && xs1()) return 1;
     if (lgs_part("xs2") && xs2()) return 1;
     if (lgs_part("xs3") && xs3()) return 1;
     if (lgs_part("xs4") && xs4()) return 1;
+    if (lgs_part("xs5") && xs5()) return 1;
     if (lgs_part("xs6") && xs6()) return 1;
+    if (lgs_part("xs7") && xs7()) return 1;
+    if (lgs_part("xs8") && xs8()) return 1;
+    if (lgs_part("xs9") && xs9()) return 1;
+    if (lgs_part("xs10") && xs10()) return 1;
     return 0;
 }

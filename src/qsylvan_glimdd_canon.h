@@ -23,7 +23,9 @@
  * per-worker counters of the steps.
  *
  * Milestone M3 landed this file in steps (design_m3.md 8): T0 the counters and the refusal, T3
- * the scalar normal form, T4 min_coset and the root edge, T5 MakeEdge.
+ * the scalar normal form, T4 min_coset and the root edge, T5 MakeEdge. Milestone M4 takes MakeEdge
+ * and the root edge to the groups with bit flips at its step U6 (design_m4.md 1.1, 1.5): they no
+ * longer refuse a session with X, and what M4 lands later still does until its step lifts it.
  *
  * COUNTERS (design 7.5). Each worker counts the steps it runs in a block of its own, which it
  * makes at its first increment (GLIMDD_COUNT), behind one thread-local pointer: the block comes
@@ -59,15 +61,17 @@ extern "C" {
  *   skip          a node that is skipped after R4 (ME6);
  *   node          a node made, or found again (ME7);
  *   me5_nostore   R4 called without reading the children's stores, the label having no top digit
- *                 (ME5a);
+ *                 (ME5a; without X only);
  *   r4_miss       min_coset NODE past the cache (MC0); r4_fast nothing to reduce (MC2); r4_reduce
  *                 the entry of the reduction of the top digits (MC3, counted before its test for
- *                 no rows);
+ *                 no rows); without X only: with X R4X counts in its own counters;
  *   snf_nodigit   a root label without digits (SN0); snf_fast a trivial store (SN2); snf_full the
  *                 reduction modulo the store (SN3);
  *   stab_lift     a lift by one level (ST2), stab_relevel a lift that only relevels the store
  *                 (ST2a), stab_store a store written (ST7), stab_pair the store of a node with two
  *                 children (ST5), stab_dead the store of a node with a zero edge (ST4).
+ * With X (milestone M4) MakeEdge counts makeedge to node as here, and its own steps, the swap and
+ * the twisted run, in the X counters of qsylvan_glimdd_xstab.h (swap, twisted_run, twisted_wins).
  */
 #define GLIMDD_STATS_FIELDS(X)                                                                     \
     X(makeedge) X(zero) X(dead_low) X(dead_high) X(equal) X(skip) X(node) X(me5_nostore)          \
@@ -178,7 +182,8 @@ glimdd_tsan_mark(uint64_t id, uint64_t a, uint64_t b, uint64_t c, uint64_t d)
 
 /**
  * Prints "glimdd: <what>: the bit-flip family comes with milestone M4" and stops the run with
- * exit status 1. What M3 adds calls it on its first line in a session with X.
+ * exit status 1. What M3 adds called it on its first line in a session with X; since M4's step U6
+ * MakeEdge, the root edge and BD1 no longer do, and the rest does until M4's step that lifts it.
  */
 SYLVAN_NORETURN void glimdd_refuse_x(const char *what);
 
@@ -225,7 +230,8 @@ EVBDD_WGT glimdd_wgt_clean(EVBDD_WGT w);
 /* --- R4 and the root edge (design 1.3, 1.4; step T4) ------------------------------------- */
 
 /**
- * The entry min_coset of qsylvan_limdd_group.h for a spec without X. NODE: the least element L*
+ * The entry min_coset of qsylvan_limdd_group.h for a spec without X; with X only EDGE, which the
+ * root edge and glimdd_min_coset_x, the entry with X, call (design_m4.md 1.5). NODE: the least element L*
  * of the class of the high label b of a node at var, sl and sr the stores of its children read at
  * var + 1 (MC0 to MC8), and in *undo the label U with |0>|w0> + |1> b |w1> =
  * U (|0>|w0> + |1> L* |w1>). EDGE: the least element of the coset of b modulo the store sr of its
@@ -242,7 +248,9 @@ LIMDD glimdd_edge_canonical(uint32_t level, LIMDD e);
 /**
  * The fully reduced edge read at var that denotes |0>|low> + |1>|high>, low and high read at
  * var + 1 with targets of this table and labels reduced or not (ME0 to ME9; the note's def:fr,
- * thm:canon): one edge per state. Refuses a session with X (glimdd_refuse_x). Under L2 the edge
+ * thm:canon): one edge per state. With X (milestone M4, design_m4.md 1.1) a dead low branch moves
+ * high with X_var on the root, R2 orients the children by node index before R4X, and with one
+ * target the twisted run competes with the untwisted candidate. Under L2 the edge
  * carries the norm of the node's state, as limdd_makeedge's does. A plain function: no Lace call,
  * so no collection inside it, and it calls neither limdd_canon_count nor any lazy mode.
  */

@@ -63,6 +63,8 @@ glimdd_tbit(LIMDD_TARG t, uint32_t i)
 uint32_t
 glimdd_tflags(uint32_t var, LIMDD low, LIMDD high)
 {
+    /* With X milestone M4's rule TBX, which knows rho and so reads the level (design_m4.md 2.7). */
+    if (glimdd_session.x) return glimdd_tflags_x(var, low, high);
     (void)var;      /* M1's entry passes it; the rule needs no level, as skipping changes no T_i */
     const uint32_t k = limdd_group->spec.k;
     const uint32_t kt_all = (UINT32_C(1) << (k + 1)) - 1;      /* KT_0 to KT_k */
@@ -411,13 +413,46 @@ node_compute(LIMDD_TARG t)
     return stab_dispatch(var, low, high, s0, s1);
 }
 
+/* With X: whether the node's flags hold KT_0 and rho, which together say that its store is trivial (design_m4.md 2.2). */
+static inline bool
+node_kt0_rho_x(LIMDD_TARG t)
+{
+    const uint32_t f = limdd_node_flags(t);
+    return (f & 1u) != 0 && ((f >> (glimdd_session.k + 1)) & 1u) != 0;
+}
+
+/*
+ * The store of the node t with X from its children's, read at var + 1 (milestone M4's ST1X, design_m4.md 2.2): ST3X
+ * for the children, then ST4X with a zero edge, else NodeStab with the high label and whether both edges have one
+ * target. Not node_compute, whose ST5 ignores the label and lifts a store where both edges have one target.
+ */
+static uint64_t
+node_compute_x(LIMDD_TARG t)
+{
+    const uint32_t var = limdd_node_var(t);
+    const LIMDD low = limdd_node_low(t), high = limdd_node_high(t);
+    const bool zl = limdd_edge_is_zero(low), zh = limdd_edge_is_zero(high);
+    assert(!zl || !zh);
+    const bool same = !zl && !zh && limdd_target(low) == limdd_target(high);
+    const uint64_t s0 = zl ? GLIMDD_STAB_TRIVIAL : glimdd_stab_at(var + 1, limdd_target(low));
+    const uint64_t s1 = zh ? GLIMDD_STAB_TRIVIAL : same ? s0 : glimdd_stab_at(var + 1, limdd_target(high));
+    if (zh) return glimdd_stab_dead_x(var, s0, false);
+    if (zl) return glimdd_stab_dead_x(var, s1, true);
+    return glimdd_node_stab_x(var, s0, s1, limdd_label(high), same);
+}
+
 uint64_t
 glimdd_node_stab(LIMDD_TARG t)
 {
-    /* Design 0.4: refused before the tests below, which would answer without it. */
-    if (limdd_group->spec.x) glimdd_refuse_x("glimdd_node_stab");
     if (t == LIMDD_TERMINAL) return GLIMDD_STAB_TRIVIAL;
-    if (glimdd_tbit(t, 0)) {
+    if (glimdd_session.x) {
+        if (node_kt0_rho_x(t)) {
+            /* KT_0 and rho imply Stab = {I}; a Debug build computes the store on the X path to check the bits. */
+            assert(node_compute_x(t) == GLIMDD_STAB_TRIVIAL);
+            GLIMDD_XCOUNT(flag_trivial_x);
+            return GLIMDD_STAB_TRIVIAL;
+        }
+    } else if (glimdd_tbit(t, 0)) {
         /* KT_0 implies T_0, a trivial store; a Debug build computes the store to check the bit. */
         assert(node_compute(t) == GLIMDD_STAB_TRIVIAL);
         return GLIMDD_STAB_TRIVIAL;
@@ -430,7 +465,7 @@ glimdd_node_stab(LIMDD_TARG t)
         return h;
     }
     /* The children's stores first, before any frame is open: a recursion at most n deep. */
-    h = node_compute(t);
+    h = glimdd_session.x ? node_compute_x(t) : node_compute(t);
     /*
      * A relaxed store: every worker that races here computes the same canonical handle. The fence
      * before it orders the cells of h, which this worker made or found, before the handle, for a
@@ -445,8 +480,23 @@ glimdd_node_stab(LIMDD_TARG t)
 uint64_t
 glimdd_stab_at(uint32_t level, LIMDD_TARG t)
 {
-    /* Design 0.4: refused before the flag test, which would answer without it. */
-    if (limdd_group->spec.x) glimdd_refuse_x("glimdd_stab_at");
+    if (glimdd_session.x) {
+        /*
+         * ST3X (design_m4.md 2.4): the flags answer only for a node read at its own level, as a lift holds X on each
+         * level it adds (lem:tlift); the leaf's trivial group and every other store are lifted by ST2X, 1 included.
+         */
+        const uint32_t lev = limdd_level(t);
+        assert(level <= lev);
+        uint64_t h = GLIMDD_STAB_TRIVIAL;
+        if (t != LIMDD_TERMINAL) {
+            if (level == lev && node_kt0_rho_x(t)) {
+                GLIMDD_XCOUNT(flag_trivial_x);
+                return GLIMDD_STAB_TRIVIAL;
+            }
+            h = glimdd_node_stab(t);
+        }
+        return glimdd_stab_extend_x(h, level, lev);
+    }
     /* The note's lem:tlift: the lifts of a node keep its T_0; the leaf's group is trivial too. */
     if (glimdd_tbit(t, 0)) return GLIMDD_STAB_TRIVIAL;
     const uint32_t lev = limdd_level(t);

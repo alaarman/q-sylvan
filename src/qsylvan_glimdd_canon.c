@@ -18,7 +18,10 @@
  * The canonical form of the generalised LIMDD in the diagonal family, qsylvan_glimdd_canon.h, as
  * milestone M3 landed it: the refusal of the bit-flip family, the per-worker counters, the session's
  * start and end (step T0), the normal form of a scalar (T3), R4 at a node and the skip normal form of
- * a root edge (T4), and MakeEdge (T5), design_m3.md 1 and 3.
+ * a root edge (T4), and MakeEdge (T5), design_m3.md 1 and 3. Milestone M4 extends MakeEdge and the root edge to the
+ * bit-flip family at its step U6 (design_m4.md 1.1, 1.5): in a session with X neither refuses any more, MakeEdge takes
+ * the branches 1.1 marks (a dead low branch moves high, R2 orients the children before R4X, the twisted run), and
+ * the root edge reduces by the fibres of the store. glimdd_refuse_x stays for what milestone M4 lands later.
  *
  * The only mutable state is the counter blocks, one per worker, behind a thread-local pointer.
  * What R4 and the root edge return for their arguments is kept in Sylvan's operation cache, under
@@ -43,9 +46,11 @@
 #include "qsylvan_glimdd_howell.h"
 #include "qsylvan_glimdd_label.h"
 #include "qsylvan_glimdd_module.h"
+#include "qsylvan_glimdd_r4x.h"
 #include "qsylvan_glimdd_scratch.h"
 #include "qsylvan_glimdd_sets.h"
 #include "qsylvan_glimdd_stab.h"
+#include "qsylvan_glimdd_xstab.h"
 #include "sylvan_edge_weights.h"
 #include "sylvan_edge_weights_complex.h"
 #include "sylvan_edge_weights_qisq2.h"
@@ -473,7 +478,9 @@ min_coset_node(uint32_t var, LIMDD_LIM b, uint64_t sl, uint64_t sr, LIMDD_LIM *u
  * min_coset EDGE, SN3: the least element of b Stab, b acting on level .. n - 1 and h the store read at
  * level. Without X the store has no fibres, and M2's glimdd_coset_min reduces [d ..., 0] modulo L: the
  * digits come out least, and the phase lane c it leaves is the power of w_q that the scalar takes on
- * (it returns p = 2c). Handle 1 leaves b as it is.
+ * (it returns p = 2c). Handle 1 leaves b as it is. With X (design_m4.md 1.5) glimdd_coset_min first
+ * brings the X-part to its least by the store's fibres, multiplying by them on the right, and the
+ * phase it leaves may then be odd: xel_to_lim multiplies w_2q^p into the scalar.
  */
 static LIMDD_LIM
 min_coset_edge(uint32_t level, LIMDD_LIM b, uint64_t h)
@@ -497,8 +504,11 @@ min_coset_edge(uint32_t level, LIMDD_LIM b, uint64_t h)
 LIMDD_LIM
 glimdd_min_coset_diag(uint32_t var, LIMDD_LIM b, uint64_t sl, uint64_t sr, limdd_coset_mode_t mode, LIMDD_LIM *undo)
 {
-    /* The entry of a spec without X; with X the table has NULL until milestone M4 (design 0.2). */
-    assert(!glimdd_session.x);
+    /*
+     * The entry of a spec without X. With X only EDGE comes here, from the root edge and from glimdd_min_coset_x,
+     * the table's entry with X, which leaves its EDGE mode to this one (design_m4.md 0.2, 1.5).
+     */
+    assert(!glimdd_session.x || mode == LIMDD_COSET_EDGE);
     if (mode == LIMDD_COSET_EDGE) {
         /* sl is unused, and no undo is written (qsylvan_limdd_group.h: pass 1 and NULL). */
         (void)sl;
@@ -512,20 +522,23 @@ glimdd_min_coset_diag(uint32_t var, LIMDD_LIM b, uint64_t sl, uint64_t sr, limdd
 LIMDD
 glimdd_edge_canonical(uint32_t level, LIMDD e)
 {
-    /* Design 0.4: refused first, as SN0 and SN2 below would answer without it. */
-    if (limdd_group->spec.x) glimdd_refuse_x("glimdd_edge_canonical");
+    /* With X too, since milestone M4 (design_m4.md 1.5): SN0 to SN3 as they stand. */
     if (limdd_edge_is_zero(e)) return limdd_zero_edge();
     const LIMDD_LIM l = limdd_label(e);
     /*
      * SN0: a label without digits has the group part 0, the least there is, and the coset has one
-     * element on it (lem:normal (iii)): no store is computed or read for it.
+     * element on it (lem:normal (iii)): no store is computed or read for it. With X the body holds the
+     * X-part too, so a body of 0 is a label with neither digits nor X-part.
      */
     if (glimdd_lim_body(l) == 0) {
         GLIMDD_COUNT(snf_nodigit);
         return e;
     }
     const LIMDD_TARG t = limdd_target(e);
-    /* SN1: the target's store read at level, the levels the edge skips included (ST3); 1 from KT_0, lem:tlift. */
+    /*
+     * SN1: the target's store read at level, the levels the edge skips included (ST3); 1 from KT_0, lem:tlift. With X
+     * it is ST3X's: 1 from KT_0 and rho only at the node's own level, as a skipped level adds its X (lem:tlift).
+     */
     const uint64_t h = glimdd_stab_at(level, t);
     if (h == GLIMDD_STAB_TRIVIAL) {
         /* SN2: the coset of the trivial group is the label alone. */
@@ -548,14 +561,19 @@ glimdd_edge_canonical(uint32_t level, LIMDD e)
  * before anything is interned: by lem:skipcond the node is skippable iff its children are one node and its
  * class holds I, and by lem:classI R4 then returns I exactly, so equal targets and L* = I is the whole test.
  * By thm:canon the result is one edge per state, whatever labels came in.
+ *
+ * With X (milestone M4, design_m4.md 1.1) the steps are those of 1.1: ME1 to ME4b as here, a dead low branch moved
+ * high in makeedge_dead, and ME5 to ME8 in makeedge_node_x: both stores always read, R2's orientation of the children
+ * by node index before R4X (min_coset NODE with X), the skip on the untwisted candidate, and with one target the
+ * twisted run (ME6.5), whose root and the swap's take one undo formula (1.3).
  */
 
 /*
  * Whether the label l has a digit on a set of k + 1 qubits, a top digit (ME5a). From its summary when that
  * says no digit, or no digit below the top arity; otherwise by a walk over its digit cells, every one of them,
  * as a lower digit may come before a top one in skey order. Nothing is decoded. The walk reads digit cells
- * only, which holds as X is refused before MakeEdge gets here (design 0.4); milestone M4, whose labels have X
- * cells, starts such a walk at glimdd_body_digit_head.
+ * only, which holds as only a session without X calls it: with X there is no ME5a (design_m4.md 1.1), and a
+ * label has X cells, so a walk there would start at glimdd_body_digit_head.
  */
 static bool
 glimdd_lim_has_top(LIMDD_LIM l)
@@ -581,22 +599,104 @@ glimdd_lim_has_top(LIMDD_LIM l)
  * cannot move high without X, and the live edge's label goes to the root (the note's rem:makeedge (1)). So
  * |1>|w> has a node of its own, (0, I -> t), not the node of |0>|w>. Its store is lem:dead's, and it is never
  * skippable (lem:skipcond: a zero cofactor). The root edge in its skip normal form.
+ *
+ * With X (design_m4.md 1.1, ME2) |1>|w> = X_var |0>|w>, so a dead low branch moves high: the node is always
+ * (I -> t, 0), the one node of the orbit of both states, which ST4X stores as |0>|w>, and a dead low branch puts
+ * X_var on the root, X_var (I (x) B) for the live label B.
  */
 static LIMDD
 makeedge_dead(uint32_t var, LIMDD live, bool low_dead)
 {
     const LIMDD Ie = limdd_bundle(LIMDD_LIM_IDENTITY, limdd_target(live)), z = limdd_zero_edge();
+    if (glimdd_session.x) {
+        const LIMDD_TARG tx = limdd_makenode_flags(var, Ie, z, glimdd_tflags(var, Ie, z));
+        const LIMDD_LIM B = limdd_label(live);
+        const LIMDD_LIM root = low_dead ? limdd_group->mul(limdd_group->flip_at(var), B) : B;
+        return glimdd_edge_canonical(var, limdd_bundle(root, tx));
+    }
     const LIMDD lo = low_dead ? z : Ie, hi = low_dead ? Ie : z;
     const LIMDD_TARG t = limdd_makenode_flags(var, lo, hi, glimdd_tflags(var, lo, hi));
     return glimdd_edge_canonical(var, limdd_bundle(limdd_label(live), t));
+}
+
+/*
+ * ME5 to ME8 with X (design_m4.md 1.1), for the low edge (a, t0) and the high edge (b, t1), both live, and
+ * bp = a^-1 b, which ME4 and ME4b have passed. ME5: both children's stores read at var + 1, always (no ME5a: R4X
+ * reduces the X-part and the scalar by the stores even where bp has no top digit). R2 before R4: when t1 precedes
+ * t0 in the node order, by index (rem:order; the leaf, 1, is the least), the input is written as
+ * X_var (I (x) b) (|0>|w1> + |1> b^-1 a |w0>) (rem:makeedge (6)), so the two edges are swapped, b' is formed again
+ * by ME4's rule, and X_var goes on the root; ME4b ran on the unswapped bp, so the swap changes no annihilation. Then
+ * R4X on the untwisted class (glimdd_min_coset_x NODE), whose undo U gives the root a U. ME6, the skip, on that
+ * candidate, before anything is interned (lem:classI). ME6.5 with one target: the twisted run on bp^-1 against
+ * (s0, s0); its label wins only when strictly less in def:order (lem:normal (ii)), and its root is X_var (I (x) b)
+ * Uw, the undo formula of the swap (1.3). ME7 and ME8 as without X.
+ */
+static LIMDD
+makeedge_node_x(uint32_t var, LIMDD_LIM a, LIMDD_LIM b, LIMDD_TARG t0, LIMDD_TARG t1, LIMDD_LIM bp)
+{
+    const limdd_group_t *const G = limdd_group;
+    /* ME5: the stores, read before the swap, with the targets they belong to. */
+    uint64_t s0 = glimdd_stab_at(var + 1, t0), s1 = glimdd_stab_at(var + 1, t1);
+    /* R2: by node index, t0 = t1 never swaps. */
+    const bool swapped = t0 != t1 && t1 < t0;
+    if (swapped) {
+        const LIMDD_LIM la = a;
+        const LIMDD_TARG lt = t0;
+        const uint64_t ls = s0;
+        a = b;
+        t0 = t1;
+        s0 = s1;
+        b = la;
+        t1 = lt;
+        s1 = ls;
+        /* b' again by ME4's rule; a and b are live, and the hybrid rule at zero tolerance 0 merges no product with 0. */
+        const LIMDD_LIM ainv = G->inverse(a);
+        bp = ainv == LIMDD_LIM_ZERO ? G->ldiv(a, b) : G->mul(ainv, b);
+        assert(bp != LIMDD_LIM_ZERO);
+        GLIMDD_XCOUNT(swap);
+    }
+    LIMDD_LIM U = LIMDD_LIM_ZERO;
+    LIMDD_LIM Lstar = glimdd_min_coset_x(var, bp, s0, s1, LIMDD_COSET_NODE, &U);
+    LIMDD_LIM root = G->mul(a, U);
+    if (swapped) root = G->mul(G->flip_at(var), root);
+    /* As without X: a zero root on a live target would break M1's encoding. */
+    if (root == LIMDD_LIM_ZERO) return limdd_zero_edge();
+
+    /* ME6, the skip, on the untwisted candidate (design_m4.md 1.4). */
+    if (t0 == t1 && Lstar == LIMDD_LIM_IDENTITY) {
+        GLIMDD_COUNT(skip);
+        return glimdd_edge_canonical(var, limdd_bundle(root, t0));
+    }
+
+    /* ME6.5, the twisted run: one target, so no swap was made and b is the input's high label. */
+    if (t0 == t1) {
+        const LIMDD_LIM binv = G->inverse(bp);
+        assert(binv != LIMDD_LIM_ZERO);
+        LIMDD_LIM Uw = LIMDD_LIM_ZERO;
+        const LIMDD_LIM Lw = glimdd_min_coset_x(var, binv, s0, s0, LIMDD_COSET_NODE, &Uw);
+        GLIMDD_XCOUNT(twisted_run);
+        if (G->cmp(Lw, Lstar) < 0) {
+            Lstar = Lw;
+            root = G->mul(G->flip_at(var), G->mul(b, Uw));
+            GLIMDD_XCOUNT(twisted_wins);
+            if (root == LIMDD_LIM_ZERO) return limdd_zero_edge();
+        }
+    }
+
+    /* ME7 (R5): the node, its flags TBX's (glimdd_tflags routes there with X). */
+    const LIMDD lo = limdd_bundle(LIMDD_LIM_IDENTITY, t0), hi = limdd_bundle(Lstar, t1);
+    const LIMDD_TARG t = limdd_makenode_flags(var, lo, hi, glimdd_tflags(var, lo, hi));
+    GLIMDD_COUNT(node);
+
+    /* ME8 */
+    return glimdd_edge_canonical(var, limdd_bundle(root, t));
 }
 
 /* ME0 to ME8: the canonical edge without the L2 factor of ME9. */
 static LIMDD
 makeedge_canonical(uint32_t var, LIMDD low, LIMDD high)
 {
-    /* ME0: refused first (design 0.4), then counted. */
-    if (limdd_group->spec.x) glimdd_refuse_x("glimdd_makeedge");
+    /* ME0: counted; with X too since milestone M4 (design_m4.md 1.1). */
     GLIMDD_COUNT(makeedge);
     assert(var < limdd_level(LIMDD_TERMINAL));
     assert(limdd_level(limdd_target(low)) > var && limdd_level(limdd_target(high)) > var);
@@ -658,6 +758,9 @@ makeedge_canonical(uint32_t var, LIMDD low, LIMDD high)
             return makeedge_dead(var, high, true);
         }
     }
+
+    /* With X, ME5 to ME8 are design_m4.md 1.1's (makeedge_node_x). */
+    if (glimdd_session.x) return makeedge_node_x(var, a, b, t0, t1, bp);
 
     /*
      * ME5 (R4): the children's stores read at var + 1, lifted over what the edges skip (ST3; the label does

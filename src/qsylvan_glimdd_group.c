@@ -29,6 +29,7 @@
 #include "qsylvan_glimdd_group.h"
 #include "qsylvan_glimdd_label.h"
 #include "qsylvan_glimdd_module.h"
+#include "qsylvan_glimdd_r4x.h"
 #include "qsylvan_glimdd_sets.h"
 #include "qsylvan_glimdd_stab.h"
 #include "qsylvan_glimdd_xstab.h"
@@ -286,16 +287,6 @@ glimdd_gc_floor_values(uint64_t *body, uint64_t *lim, uint64_t *stab)
     *stab = atomic_load_explicit(&floors.stab, memory_order_relaxed);
 }
 
-/* "Not known", which the contract allows: the entry of a spec with X until milestone M4. */
-static bool
-stub_trivially_trivial(uint32_t var, LIMDD lo, LIMDD hi)
-{
-    (void)var;
-    (void)lo;
-    (void)hi;
-    return false;
-}
-
 /* --- The table ---------------------------------------------------------------- */
 
 const limdd_group_t *
@@ -339,12 +330,12 @@ glimdd_group(limdd_group_spec_t spec)
 
     /*
      * Milestone M3's rule, stores and R4 without X (qsylvan_glimdd_stab.h, qsylvan_glimdd_canon.h); with X
-     * the stub and NULLs until M4.
+     * milestone M4's TBX, NodeStab, ST2X and R4X (qsylvan_glimdd_xstab.h, qsylvan_glimdd_r4x.h).
      */
-    g->trivially_trivial = spec.x ? stub_trivially_trivial : glimdd_trivially_trivial_diag;
-    g->stab_of_node      = spec.x ? NULL : glimdd_stab_of_node_diag;
-    g->stab_extend       = spec.x ? NULL : glimdd_stab_extend_diag;
-    g->min_coset         = spec.x ? NULL : glimdd_min_coset_diag;
+    g->trivially_trivial = spec.x ? glimdd_trivially_trivial_x : glimdd_trivially_trivial_diag;
+    g->stab_of_node      = spec.x ? glimdd_stab_of_node_x : glimdd_stab_of_node_diag;
+    g->stab_extend       = spec.x ? glimdd_stab_extend_x : glimdd_stab_extend_diag;
+    g->min_coset         = spec.x ? glimdd_min_coset_x : glimdd_min_coset_diag;
 
     /* gate_label, split_gate, cofactors (M5). */
     return g;
