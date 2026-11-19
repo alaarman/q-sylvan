@@ -40,7 +40,7 @@ extern "C" {
  * The cofactors of e on qubit var, e read at var: *low and *high denote the halves of e's state
  * with qubit var 0 and 1, read at var + 1, with the L2 factors where L2 is on (RD1, the note's
  * lem:split). The zero edge gives two zero edges. Also with X, where the label's bit flip on var
- * exchanges a node's two edges: reading is open to M4 (design 0.4).
+ * exchanges a node's two edges (milestone M4 reads it on the nodes MakeEdge makes with X).
  */
 void glimdd_cofactors(LIMDD e, uint32_t var, LIMDD *low, LIMDD *high);
 
@@ -52,10 +52,10 @@ void glimdd_cofactors(LIMDD e, uint32_t var, LIMDD *low, LIMDD *high);
 double glimdd_norm_squared(LIMDD e);
 
 /**
- * The probability mass of the basis states whose qubit reads 1, in the state of e read at level 0
+ * The probability mass of the basis states whose qubit reads 1 in e's state, e read at level 0
  * (RD4): the probability itself when e's state has norm 1, so divide by glimdd_norm_squared
- * otherwise. Diagonal labels only: a session with X stops the run (glimdd_refuse_x) until
- * milestone M4.
+ * otherwise. Also with X (milestone M4, step U7), where a label's bit flip at the qubit
+ * exchanges the target's mass on its two halves there.
  */
 double glimdd_prob_qubit_one(LIMDD e, uint32_t qubit);
 

@@ -58,7 +58,10 @@ formula of the exporter is used for products.
          class minima (twisted strictly smaller: TWIST).
   ex     The worked examples (the "ex:" states) against the outcomes design_m4.md states for
          them (its 1.9, and XS4 of its 7.1 for both cases of issue 4), and the header's
-         promise of one r4x and one kp record on each such root node.
+         promise of one r4x and one kp record on each such root node.  Beside them the rows of
+         1.9 that decide a flag word (TBX4's B, C, D, K and K4, and the rho_read row), which no
+         record holds, as node lists written here: the flags rule and the integer test of
+         cor:trivX (b) against the words and answers the design states, R(v) by enumeration.
 
 Signatures.  A class D_{k-1} S0 b S1 (prop:class) is too large to list, but the X-part,
 the top digits and the parity of the phase of a product are functions of the same data of
@@ -305,7 +308,8 @@ class Group:
     def __init__(self, m, k, q):
         self.m, self.k, self.q, self.N, self.q2 = m, k, q, 1 << m, 2 * q
         self.sets = []
-        for arity in range(min(k + 1, m), 0, -1):
+        top = min(k + 1, m)
+        for arity in [top - j for j in range(top)]:
             self.sets.extend(itertools.combinations(range(m), arity))
         self.M = len(self.sets)
         self.T = sum(1 for s in self.sets if len(s) == k + 1)
@@ -535,7 +539,7 @@ def skippable(G, v):
             J.append(j)
         if J is not None:
             J = np.array(J, dtype=np.int64)
-            low = [i for i in range(Gc.M) if Gc.arity[i] <= G.k]
+            low = [i for i, ar in enumerate(Gc.arity) if ar <= G.k]
             cols = list(s0)
             for D in Gc.digits_chunks(which=low):
                 F = Gc.f_of(D)
@@ -645,7 +649,10 @@ class Ctx:
         self.J, self.ci, self.c = J, ci, c
         self.n, self.k, self.q = c["n"], c["k"], c["q"]
         self.W = J["_w"]
-        self.nodes = nodes if nodes is not None else J["node"][c["node"]:c["node"] + c["nnode"]]
+        if nodes is None:
+            first = c["node"]
+            nodes = J["node"][first:first + c["nnode"]]
+        self.nodes = nodes
         self._v = {LEAF: [ONE]}
 
     def group_on(self, m):
@@ -674,11 +681,16 @@ class Ctx:
     def edge_vec(self, t, x, d, w, level):
         return lab_apply(self.group_on(self.n - level), x, d, w, self.lifted(t, level))
 
-    def tbit(self, t, i):
-        return i > self.k or t == LEAF or bool((self.nodes[t]["flags"] >> i) & 1)
+    def word(self, t):
+        """The flag word recorded for the node t; the leaf knows every T_i and rho (all bits set)."""
+        return -1 if t == LEAF else self.nodes[t]["flags"]
 
-    def rho_bit(self, t):
-        return t == LEAF or bool((self.nodes[t]["flags"] >> (self.k + 1)) & 1)
+    def knows_t(self, t, i):
+        """T_i known for t; T_i with i > k always holds (def:tbits)."""
+        return i > self.k or (self.word(t) >> i) & 1 == 1
+
+    def knows_rho(self, t):
+        return (self.word(t) >> (self.k + 1)) & 1 == 1
 
 
 # --- stores against brute force ----------------------------------------------------------------------------------------
@@ -837,34 +849,78 @@ def partial(kind, tag, why):
     PARTIAL.setdefault(kind, {}).setdefault(tag.split(" lt")[0].split(" gt")[0], []).append(why)
 
 
-def tbx_rule(C, r):
-    k, q = C.k, C.q
-    var = r["var"]
-    ktall = (1 << (k + 1)) - 1
-    rho = 1 << (k + 1)
+def square_has_top_digit(C, var, x, d):
+    """Whether L1^2 has a nonzero digit on a set of k + 1 qubits, L1 = D(d) X^x the high label's group part read at
+    var + 1: L1^2 is formed as a monomial map (el_mul) and its digits read back by Moebius inversion (coords), so no
+    formula for the digits of a product enters.  The scalar is left out: design_m4.md 2.7's rule takes the integer half of
+    cor:trivX (b) only (its open question 3)."""
+    m = C.n - var - 1
+    if m == 0:
+        return False
+    G = C.group_on(m)
+    if G.T == 0:
+        return False
+    g = (int(x), G.table(0, d))
+    sq = el_mul(G, g, g)
+    co = G.coords(sq[0], sq[1])
+    if co is None:
+        raise AssertionError("cell %d: the square of a label at level %d is not in the group" % (C.ci, var + 1))
+    return any(dig % C.q for dig, ar in zip(co[2], G.arity) if ar == C.k + 1)
 
-    def rho_read(t):
-        return t != ZEROE and C.level_of(t) == var + 1 and C.rho_bit(t)
+
+def tbx_rule(C, r):
+    """What design_m4.md's section 2.7 says the node record r's flags are, from its table and the note: for i = 0 .. k,
+    bit i says T_i(v) holds; bit k + 1 says rho(v), that is R(v) = {0}.  A child's bits are its own record's word (the
+    leaf: every T_i and rho).
+      T_i (def:tbits, lem:trule): every one at q = 1, as D_k is then {I}; none for q >= 2 when an edge is zero
+          (lem:tlift); otherwise T_i whenever one child knows T_i and the other T_{i+1} (T_{k+1} always holds).
+      rho (prop:xzero, prop:xone, cor:trivX): a child's rho counts only through an edge that skips no level, as a lift
+          is never rho-trivial (lem:tlift).  With a zero edge, the live child's (lem:dead: R(v) = R(w)); with two
+          distinct targets, either child's (cor:trivX (a)); with one target t, Stab(t) = {I} by T_0 and rho of t,
+          and then rho(v) where L1^2 is outside D_{k-1} by a top digit (cor:trivX (b), its integer half)."""
+    k, q, var = C.k, C.q, r["var"]
     lo, hi = r["low"], r["high"]
-    if lo == ZEROE or hi == ZEROE:
-        live = hi if lo == ZEROE else lo
-        return (ktall if q == 1 else 0) | (rho if rho_read(live) else 0)
-    kt = ktall if q == 1 else 0
-    if q > 1:
-        for i in range(k + 1):
-            if (C.tbit(lo, i) and C.tbit(hi, i + 1)) or (C.tbit(hi, i) and C.tbit(lo, i + 1)):
-                kt |= 1 << i
-    if lo != hi:
-        rr = rho_read(lo) or rho_read(hi)
+    edges = [u for u in (lo, hi) if u != ZEROE]
+
+    def passes_rho(u):
+        return C.level_of(u) == var + 1 and C.knows_rho(u)
+
+    def trule(i):
+        return any(C.knows_t(a, i) and C.knows_t(b, i + 1) for a, b in ((lo, hi), (hi, lo)))
+
+    if q == 1:
+        known_t = list(range(k + 1))
+    elif len(edges) == 2:
+        known_t = list(filter(trule, range(k + 1)))
     else:
-        rr = False
-        if C.tbit(lo, 0) and rho_read(lo):
-            Gc = C.group_on(C.n - var - 1)
-            for j in range(Gc.T):
-                if bin(Gc.mask[j] & r["high_x"]).count("1") % 2 == 0 and (2 * r["high_d"][j]) % q:
-                    rr = True
-                    break
-    return kt | (rho if rr else 0)
+        known_t = []
+    if not edges:
+        known_rho = False
+    elif len(edges) == 1:
+        known_rho = passes_rho(edges[0])
+    elif lo != hi:
+        known_rho = passes_rho(lo) or passes_rho(hi)
+    else:
+        known_rho = C.knows_t(lo, 0) and passes_rho(lo) and square_has_top_digit(C, var, r["high_x"], r["high_d"])
+    word = sum(1 << i for i in known_t)
+    return word | ((1 << (k + 1)) if known_rho else 0)
+
+
+def unsound_bits(C, G, S, word):
+    """The bits of a flag word that the node's exact stabiliser S (enumerated, as stab gives it) contradicts, by
+    def:tbits: KT_i set while L(v) has an element other than I with no digit on a set of more than k + 1 - i qubits,
+    or rho set while R(v) != {0}."""
+    out = []
+    P, Dg = G.coords_many(0, S[0])
+    for i in range(C.k + 1):
+        if (word >> i) & 1:
+            bigger = [j for j, ar in enumerate(G.arity) if ar > C.k + 1 - i]
+            small = (Dg[:, bigger] == 0).all(axis=1) if bigger else np.ones(len(Dg), dtype=bool)
+            if int(small.sum()) != 1:
+                out.append("KT_%d set, T_%d false" % (i, i))
+    if (word >> (C.k + 1)) & 1 and set(S) != {0}:
+        out.append("rho set, R(v) != {0}")
+    return out
 
 
 def check_node(C, t, bad):
@@ -909,16 +965,8 @@ def check_node(C, t, bad):
     if msg:
         bad.append(tag + ": store: " + msg)
     if full:
-        L0 = S[0]
-        P, Dg = G.coords_many(0, L0)
-        for i in range(k + 1):
-            if (r["flags"] >> i) & 1:
-                bigger = [j for j, ar in enumerate(G.arity) if ar > k + 1 - i]
-                small = (Dg[:, bigger] == 0).all(axis=1) if bigger else np.ones(len(Dg), dtype=bool)
-                if int(small.sum()) != 1:
-                    bad.append(tag + ": KT_%d set, T_%d false" % (i, i))
-        if (r["flags"] >> (k + 1)) & 1 and set(S) != {0}:
-            bad.append(tag + ": rho set, R(v) != {0}")
+        for msg in unsound_bits(C, G, S, r["flags"]):
+            bad.append(tag + ": " + msg)
     # R4
     if lo != ZEROE and hi != ZEROE:
         Gc = C.group_on(m - 1)
@@ -1433,7 +1481,82 @@ def check_literals(J, bad):
     if r2:
         c, nd = node_of(r2)
         want(0 <= nd["low"] < nd["high"], "R2: low target before high target")
-    return nchk[0]
+    return nchk[0] + check_tbx_rows(bad)
+
+
+# The rows of design_m4.md 1.9 that decide a flag word: TBX4's B, C, D (its integer test fires on B only), K and K4
+# (the test passes, but the child is not known to have T_0) and the rho_read row (an edge to the leaf that skips a
+# level).  A node is (var, low, high, x, d, w, word): the high edge's label in the records' form (x and d of the group
+# read at var + 1, its top-most qubit the highest bit of x, the digits over the sets of order (15)), w an index into
+# TBX_W, and the word the rule must give.  The top node is last; its word is the one 1.9 states, and so is t's in K and
+# K4; the words of the nodes below are design 2.7's table applied by hand.
+TBX_W = [ZERO, ONE, ((Fr(2), Fr(0)), Z2, 0)]
+TBX_BCD = [(2, LEAF, ZEROE, 0, [], 0, 2),            # |0> on qubit 2: rho by its live edge (TBX2)
+           (2, LEAF, LEAF, 0, [], 2, 1),             # |0> + 2|1>: KT_0, no rho (no top set at level 3)
+           (1, 0, 1, 0, [0], 1, 3)]                  # w = (1, 0, 1, 2): KT_0 (TB3), rho through |0> (TBX3)
+TBX_ROWS = [
+    # name, (n, k, q), the nodes, the top's square test (None: not stated), R(v) of the top node, its amplitudes
+    ("B", (3, 0, 4), TBX_BCD + [(0, 2, 2, 0, [1, 0], 1, 3)], True, {0},
+     [1, 0, 1, 2, 1, 0, 1j, 2j]),
+    ("C", (3, 0, 4), TBX_BCD + [(0, 2, 2, 2, [1, 0], 1, 1)], False, {0, 6},
+     [1, 0, 1, 2, 1, 2, 1j, 0]),
+    ("D", (3, 0, 4), TBX_BCD + [(0, 2, 2, 0, [2, 0], 1, 1)], False, {0, 4},
+     [1, 0, 1, 2, 1, 0, -1, -2]),
+    ("K", (5, 0, 4), [(4, LEAF, ZEROE, 0, [], 0, 2),          # |0> on qubit 4
+                      (3, 0, ZEROE, 0, [0], 0, 2),            # |00> on qubits 3, 4
+                      (2, 1, ZEROE, 0, [0, 0], 0, 2),         # |000> on qubits 2 to 4
+                      (3, 0, 0, 1, [0], 1, 0),                # |00> + |11> on qubits 3, 4
+                      (2, 3, 3, 1, [0, 0], 1, 0),             # the even-weight state on qubits 2 to 4
+                      (1, 2, 4, 0, [0, 0, 0], 1, 2),          # t: rho only
+                      (0, 5, 5, 0, [0, 1, 1, 1], 1, 0)], True, {0, 16},
+     [1 if y in (0, 8, 11, 13, 14, 16, 24) else -1 if y in (27, 29, 30) else 0 for y in range(32)]),
+    ("K4", (4, 0, 4), [(3, LEAF, ZEROE, 0, [], 0, 2),         # |0> on qubit 3
+                       (2, 0, ZEROE, 0, [0], 0, 2),           # |00> on qubits 2, 3
+                       (2, 0, 0, 1, [0], 1, 0),               # |00> + |11> on qubits 2, 3
+                       (1, 1, 2, 1, [0, 0], 1, 2),            # t = |000> + |101> + |110>: rho only
+                       (0, 3, 3, 4, [0, 1, 3], 1, 0)], True, {0, 12},
+     [1, 0, 0, 0, 0, 1, 1, 0, 0, -1j, 1j, 0, 1, 0, 0, 0]),
+    ("rho_read", (2, 0, 4), [(0, LEAF, LEAF, 0, [1], 1, 1)], None, {0, 3},
+     [1, 1, 1, 1j]),
+]
+
+
+def check_tbx_rows(bad):
+    """TBX_ROWS, which no fixture record holds (on the fixtures TBX4's test is evaluated on 10 nodes and fires on none,
+    design_m4.md 2.7), so that the rule's every branch meets a word the design states: each row's top node denotes 1.9's
+    amplitudes; tbx_rule gives every node its word; square_has_top_digit on the top label answers as 2.7 says where it
+    says; R(v) of the top node, by enumeration, is 1.9's; and no word sets a bit the node's exact stabiliser contradicts.
+    Returns the number of facts checked."""
+    nchk = 0
+    for name, (n, k, q), rows, square, R, amps in TBX_ROWS:
+        nodes = [dict(var=v, low=lo, high=hi, high_x=x, high_d=d, high_w=w, flags=f) for v, lo, hi, x, d, w, f in rows]
+        C = Ctx({"_w": TBX_W}, -1, {"n": n, "k": k, "q": q}, nodes)
+        tag = "literal: TBX row %s, (%d,%d,%d,X)" % (name, n, k, q)
+        top = len(nodes) - 1
+        want = [((Fr(int(a.real)), Fr(0)), (Fr(int(a.imag)), Fr(0)), 0) if a else ZERO for a in map(complex, amps)]
+        nchk += 1
+        if C.state(top) != want:
+            bad.append(tag + ": the top node does not denote the design's amplitudes")
+            continue
+        for t, r in enumerate(nodes):
+            G = C.group_on(n - r["var"])
+            S = stab(G, C.state(t))
+            nchk += 2
+            got = tbx_rule(C, r)
+            if got != r["flags"]:
+                bad.append(tag + ": node %d: the rule gives %d, the design %d" % (t, got, r["flags"]))
+            for msg in unsound_bits(C, G, S, r["flags"]):
+                bad.append(tag + ": node %d: the design's word is unsound: %s" % (t, msg))
+            if t == top:
+                nchk += 1
+                if set(S) != R:
+                    bad.append(tag + ": R(v) of the top node is %s, the design's %s" % (sorted(set(S)), sorted(R)))
+        if square is not None:
+            nchk += 1
+            r = nodes[top]
+            if square_has_top_digit(C, r["var"], r["high_x"], r["high_d"]) != square:
+                bad.append(tag + ": the integer test of cor:trivX (b) on the top label does not answer %s" % square)
+    return nchk
 
 
 KINDS = ("state", "node", "lift", "edge", "r4x", "kp", "mk")
@@ -1559,7 +1682,8 @@ def corrupt(r, kind, rng, J):
         else:
             r["p" if f != "root_d" else "root_w"] = (r.get("p", r.get("root_w", 0)) + 1)
     elif f == "flags":
-        r[f] ^= 1 << rng.randrange(2)
+        # any bit of the word: KT_0 .. KT_k and rho
+        r[f] ^= 1 << rng.randrange(J["cell"][r["cell"]]["k"] + 2)
     elif f == "rows":
         if r[f]:
             r[f] = r[f][:-1]
@@ -1640,7 +1764,8 @@ def main():
         for k in KINDS:
             checked[k] += done[k]
         c = J["cell"][ci]
-        print("  cell %2d (n=%d k=%d q=%d): checked %s, %d problems, %.1f s" % (ci, c["n"], c["k"], c["q"], done, len(bad), time.time() - t0), flush=True)
+        nkq = tuple(c[f] for f in ("n", "k", "q"))
+        print("  cell %2d, (n, k, q) = (%d, %d, %d): checked %s, %d problems, %.1f s" % ((ci,) + nkq + (done, len(bad), time.time() - t0)), flush=True)
         for b in bad[:20]:
             print("    " + b)
         total_bad += bad

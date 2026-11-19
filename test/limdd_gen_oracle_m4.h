@@ -29,8 +29,8 @@
  * - THE STORE OF A GROUP (lgo4_store_set, lgo4_store). The note's lem:LRtheta describes a stabiliser S
  *   at a level by three things, which qsylvan_glimdd_module.h interns: L(S), its elements without
  *   X-part, each a row over Z_q of digits d and a phase c (the digits on the level's columns in order (15), and c with
- *   the scalar w_q^c = w_2q^(2c)); the reduced echelon basis of R(S), the X-parts of S, over GF(2), the
- *   leading bit of an X-part its top-most qubit; and for each basis vector the least element of S with
+ *   the scalar w_q^c = w_2q^(2c)); the reduced echelon basis of R(S), the X-parts of S, over GF(2), each X-part
+ *   led by its top-most qubit; and for each basis vector the least element of S with
  *   that X-part, by the note's order (digits first, top block first, then the phase in Z_2q). Here all
  *   three come from the elements of S one by one: the rows are put in Howell form over Z_q, the basis
  *   is eliminated here bit by bit, and each fibre's least element is the least of its members by
@@ -60,6 +60,11 @@
  *   than the class has members. With lgo4_from_lim (step U4), which takes a library label to the oracle's LIM
  *   with its scalar, it is the third of the oracles R4X's part compares with, beside M1's TRUE class and
  *   formula class (limdd_gen_oracle.h).
+ * - CSS COSET STATES (step U7; lgo4_css_state, lgo4_css_counts): the 0/1 vector of the solutions of parity
+ *   constraints, and its per-level counts with X in the group as design 5 derives them, which is no lemma of the
+ *   note: one orbit of residuals at every level, and a level skipped iff the unit vector of its qubit lies in the
+ *   code. The orbit counter over Pauli words that design 0.1 names is limdd_gen_oracle.h's lgo_level_counts at
+ *   (k,q) = (0,2) with X, whose group is the Pauli words times a scalar (the note's cor:known (a)).
  *
  * Every function that can fail returns 0, or 1 with a message on stderr naming what failed; each caller
  * checks it (design 7's conventions). Those that intern or convert need a session of the group with X open,
@@ -1241,6 +1246,59 @@ lgo4_class_pairs(const lgo_group_t *Gc, const lgo_set_t *S0, const lgo_set_t *S1
         return 1;
     }
     return 0;
+}
+
+/* --- CSS coset states (step U7) ---------------------------------------------------------------------- */
+
+#define LGO4_CSS_MAX_N 20
+
+/*
+ * Whether the basis index y (the oracle's order: qubit i at bit n - 1 - i) meets the r parity constraints: the
+ * qubits of mask[j] sum to b[j] modulo 2 for each j (b NULL: to 0, the code C of the constraints).
+ */
+static inline bool
+lgo4_css_meets(uint32_t r, const uint32_t *mask, const uint8_t *b, uint32_t y)
+{
+    for (uint32_t j = 0; j < r; j++)
+        if ((uint32_t)(__builtin_popcount(y & mask[j]) & 1) != (b == NULL ? 0u : (uint32_t)(b[j] & 1))) return false;
+    return true;
+}
+
+/*
+ * The coset state of the constraints on n <= LGO4_CSS_MAX_N qubits, as a truth table: tt[y] = 1 iff y meets them,
+ * for the 2^n indices y in the oracle's order. *size becomes the number of solutions, 0 if there is none.
+ */
+static inline int
+lgo4_css_state(uint32_t n, uint32_t r, const uint32_t *mask, const uint8_t *b, uint8_t *tt, uint64_t *size)
+{
+    *size = 0;
+    if (n == 0 || n > LGO4_CSS_MAX_N) {
+        fprintf(stderr, "lgo4_css_state: %u qubits\n", n);
+        return 1;
+    }
+    for (uint32_t y = 0; y < (UINT32_C(1) << n); y++) {
+        tt[y] = lgo4_css_meets(r, mask, b, y) ? 1 : 0;
+        *size += tt[y];
+    }
+    return 0;
+}
+
+/*
+ * Design 5's per-level counts of a nonempty coset state of the constraints with X in the group, any k and q, by
+ * derivation (it is not a lemma of the note). At level i the residuals that are not zero are the solutions with one
+ * prefix fixed, each a translate of one coset of the code of the qubits from i on, so one X-part maps any of them to
+ * any other: quasi(i) = 1. A residual is skippable iff its half where qubit i is 1 is a diagonal image of the half
+ * where it is 0 (the note's lem:orbit); on 0/1 vectors with equal supports only the identity does it, so iff the two
+ * halves are equal, iff flipping qubit i keeps the coset, iff the unit vector e_i of qubit i lies in the code C:
+ * stored(i) is 0 where e_i lies in C and 1 elsewhere, e_i's membership read by C's definition.
+ */
+static inline void
+lgo4_css_counts(uint32_t n, uint32_t r, const uint32_t *mask, size_t *stored, size_t *quasi)
+{
+    for (uint32_t i = 0; i < n; i++) {
+        quasi[i] = 1;
+        stored[i] = lgo4_css_meets(r, mask, NULL, UINT32_C(1) << (n - 1 - i)) ? 0 : 1;
+    }
 }
 
 #endif // LIMDD_GEN_ORACLE_M4_H

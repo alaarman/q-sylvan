@@ -407,7 +407,7 @@ def sets_of(m, k):
     key = (m, k)
     if key not in _SETS:
         sets = []
-        for arity in range(min(k + 1, m), 0, -1):
+        for arity in reversed(range(1, min(k + 1, m) + 1)):
             sets.extend(itertools.combinations(range(m), arity))
         masks = [sum(1 << (m - 1 - qubit) for qubit in s) for s in sets]
         T = sum(len(s) == k + 1 for s in sets)
@@ -455,7 +455,7 @@ def lifted_vec(v, r):
 
 
 def popcount(x):
-    return bin(x).count("1")
+    return int(x).bit_count()
 
 
 # ---------------------------------------------------------------------------
@@ -577,7 +577,7 @@ def hypergraph(n, edges, p):
     for y in range(1 << n):
         e = 0
         for a, mult in edges:
-            if all((y >> (n - 1 - i)) & 1 for i in a):
+            if all(y & (1 << (n - 1 - i)) for i in a):
                 e += mult
         out.append(wq(p, e % p))
     return out
@@ -759,13 +759,17 @@ def candidates(rng, n, k, q, mult):
     # cosets of linear codes: R(v) nonzero (CSS states, design_m4.md 5)
     for _ in range(3 * mult):
         rank = int(rng.integers(1, n))
-        V = [int(rng.integers(1, N)) for _ in range(rank)]
+        V = []
+        while len(V) < rank:
+            V.append(int(rng.integers(1, N)))
         shift = int(rng.integers(N))
         span = span_bits(V)
         add("css", [ONE if (y ^ shift) in span else ZERO for y in range(N)])
     for _ in range(3 * mult):
         nv = int(rng.integers(1, n + 1))
-        V = [int(rng.integers(1, N)) for _ in range(nv)]
+        V = []
+        while len(V) < nv:
+            V.append(int(rng.integers(1, N)))
         add("coset", coset_state(rng, n, q, V, alpha_d))
     for _ in range(mult):
         v = [ONE]
@@ -913,30 +917,38 @@ class Cell:
         return self.rho_bit(e[1])
 
     def tflags(self, var, e0, e1):
+        """The word of design_m4.md 2.7 for the node (var, e0, e1), each edge (label, target) or None if zero: bit i,
+        i <= k, set where T_i is known, bit k + 1 where rho is known."""
         k, q = self.k, self.q
-        ktall = (1 << (k + 1)) - 1
-        rho = 1 << (k + 1)
-        if e0 is None or e1 is None:
-            live = e1 if e0 is None else e0
-            return (ktall if q == 1 else 0) | (rho if self.rho_read(live, var) else 0)
-        t0, t1 = e0[1], e1[1]
-        kt = ktall if q == 1 else 0
-        if q > 1:
+        live = [e for e in (e0, e1) if e is not None]
+        # T_i: all of them where q is 1 (D_k is trivial); none past a zero edge (lem:tlift); else lem:trule's pairs
+        word = 0
+        if q == 1:
+            word = (1 << (k + 1)) - 1
+        elif len(live) == 2:
+            a, b = e0[1], e1[1]
             for i in range(k + 1):
-                if (self.tbit(t0, i) and self.tbit(t1, i + 1)) or (self.tbit(t1, i) and self.tbit(t0, i + 1)):
-                    kt |= 1 << i
-        if t0 != t1:
-            r = self.rho_read(e0, var) or self.rho_read(e1, var)
+                if any(self.tbit(u, i) and self.tbit(w, i + 1) for u, w in ((a, b), (b, a))):
+                    word |= 1 << i
+        # rho: the live child's past a zero edge; with two targets either child's; with one, cor:trivX (b)'s integer test
+        if len(live) == 1:
+            known = self.rho_read(live[0], var)
+        elif len(live) == 2 and e0[1] != e1[1]:
+            known = self.rho_read(e0, var) or self.rho_read(e1, var)
+        elif len(live) == 2:
+            known = self.tbit(e0[1], 0) and self.rho_read(e0, var) and self.square_top(var, e1[0])
         else:
-            r = False
-            if self.tbit(t0, 0) and self.rho_read(e0, var):
-                (x, d, _), _ = e1
-                _, masks, T, _ = sets_of(self.n - var - 1, k)
-                for j in range(T):
-                    if popcount(masks[j] & int(x)) % 2 == 0 and (2 * int(d[j])) % q:
-                        r = True
-                        break
-        return kt | (rho if r else 0)
+            known = False
+        if known:
+            word |= 1 << (k + 1)
+        return word
+
+    def square_top(self, var, label):
+        """Whether the square of the label (x, d, scalar), read at level var + 1, has a digit on one of that level's top
+        sets a: there it is (1 + chi_a(x)) d_a, which is nonzero iff chi_a(x) = +1 and 2 d_a is not 0 in Z_q."""
+        (x, d, _) = label
+        _, masks, T, _ = sets_of(self.n - var - 1, self.k)
+        return any(popcount(mk & int(x)) % 2 == 0 and (2 * int(dj)) % self.q for mk, dj in zip(masks[:T], d))
 
     # -- MakeEdge, classified
     def make_edge(self, level, low, high):
@@ -944,7 +956,7 @@ class Cell:
         before = (ev["dead"], ev["equal_edges"], ev["skip"], ev["swap"], ev["twist_wins"], alg["twisted"])
         del R4LOG[:]
         e = self.Ba.make_edge(level, low, high)
-        if low is None and high is None:
+        if all(z is None for z in (low, high)):
             code = ME_ZERO
         elif ev["dead"] != before[0]:
             code = ME_DEAD_LOW if low is None else ME_DEAD_HIGH
@@ -2036,9 +2048,8 @@ def write_header(path, O, prov, W):
     L.append('};\n_Static_assert(sizeof lgm4_u8 == LGM4_N_U8, "lgm4_u8");\n\n')
     L.append("static const lgm4_cell_t lgm4_cell[] LGM4_UNUSED = {\n")
     for c in O["cell"]:
-        L.append("    {%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d},\n" % (
-            c["n"], c["k"], c["q"], c["state"], c["nstate"], c["node"], c["nnode"], c["lift"], c["nlift"],
-            c["edge"], c["nedge"], c["r4x"], c["nr4x"], c["kp"], c["nkp"], c["mk"], c["nmk"]))
+        fields = ("n", "k", "q") + tuple(f for kind in KINDS for f in (kind, "n" + kind))
+        L.append("    {" + ",".join("%d" % c[f] for f in fields) + "},\n")
     L.append('};\n_Static_assert(sizeof lgm4_cell / sizeof lgm4_cell[0] == LGM4_N_CELL, "lgm4_cell");\n\n')
     for kind in KINDS:
         L.append("static const lgm4_%s_t lgm4_%s[] LGM4_UNUSED = {\n" % (kind, kind))

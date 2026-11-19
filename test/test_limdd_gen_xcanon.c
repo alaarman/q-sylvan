@@ -20,7 +20,8 @@
  * brute force, dense vectors and the fixtures of benchmark/glimdd/gen_m4_fixtures.py
  * (limdd_gen_m4_fixtures.h).
  *
- * The parts are design_m4.md 7.1's XC1 to XC14; step U6 lands those of MakeEdge with X (design 8):
+ * The parts are design_m4.md 7.1's XC1 to XC14; step U6 lands those of MakeEdge with X, step U7 those of reading and
+ * the other builders (design 8):
  *   xc1   (a) nodes MakeEdge makes at the top of random children built by MakeEdge, under random labels with
  *         X-parts, in both orders and with one target: the node's high label is the least of the brute-force class
  *         of its own children with its high label, the twisted coset with it (lgo_class_brute); (b) the paper
@@ -52,17 +53,23 @@
  *   xc8   floats: the noise arms of milestone M3 (unit, modulus 2) on cells with X, a base state a session.
  *   xc9   L2 with X on floats: the counts of low normalisation, every node of norm 1, the root's |scalar| the
  *         norm, no node with a zero low edge.
+ *   xc10  (U7) RD1 to RD4 against dense vectors, the levels an edge skips included: the pools by MakeEdge, their
+ *         roots under random LIMs with X-parts, as given and by SN, every node under random labels with X-parts at its
+ *         own level and above; towers (BD2), IQP edges (BD3) and BD4 with X, each the direct build of its amplitudes;
+ *         the pools under L2 on floats. The flips met on a node, on a skipped level and in RD4's answer must occur.
  *   xc11  every counter of design 7.8 nonzero on the default grid.
- *   xc14  forked children: glimdd_edge_canonical, glimdd_makeedge and BD1 in sessions with X come back, exit 0
- *         and silent (the inversion of milestone M3's refusals); the stab table filled by lifts alone and by
- *         NodeStab's stores, the body table by fibre bodies, one worker and 4096 buckets each: exit 1 with M2's
- *         message.
- * XC10, XC12, XC13 and XC14's rows of reading and the other builders are later steps' (U7, U8).
+ *   xc13  (U7) macOS only: after a warm-up and a cleared operation cache, MakeEdge, R4X, NodeStab, ST3X with ST2X,
+ *         SN, RD and BD1 to BD4 on sessions with X write no word of the image's writable segments (D90).
+ *   xc14  forked children: glimdd_edge_canonical, glimdd_makeedge and BD1 (U6), glimdd_prob_qubit_one, glimdd_tower,
+ *         glimdd_iqp_edge and glimdd_from_bdd (U7) in sessions with X come back, exit 0 and silent (the inversion of
+ *         milestone M3's refusals); the stab table filled by lifts alone and by NodeStab's stores, the body table by
+ *         fibre bodies, one worker and 4096 buckets each: exit 1 with M2's message.
+ * XC12 is a later step's (U8).
  *
  * R2'S NODE ORDER (design 7.11). R2 orients a node with two node children by their indices, which follow creation
  * order only within one task on a fresh table, so no part compares a label, an edge, a root or a store that the
  * order decides with a value fixed in advance or from another run. Brute force reads the library's own nodes and
- * labels, whatever their orientation (rule 6: xc1 (a), xc2, xc3 (b), xc5, xc6 (a), xc7). Literal rows are built by hand
+ * labels, whatever their orientation (rule 6: xc1 (a), xc2, xc3 (b), xc5, xc6 (a), xc7, xc10). Literal rows are built by hand
  * below the top call (rule 4: xc1 (b), xc4 (c)); where the top call has two node targets (exa:omega2q (a)) only what no
  * orientation changes is asserted, and the roots for the decision the row reads: each the least of its coset under
  * the store of the node made, by brute force, whichever way R2 put the node, and design 1.9's literal roots where the
@@ -71,18 +78,20 @@
  * (A) in list order, build (B) deepest var first and within a var in reverse list order; lgm4_mk's outcome is taken
  * by the library's own decision (rule 2) and lgm4_state's root edge by handle if the build met list nodes only,
  * else by the store key of design 6 (rule 3). Equal states give equal edges only within one session (xc4 (a), xc5,
- * xc7), and across sessions only counts, amplitudes and store keys are compared (xc8, rule 5).
+ * xc7), and across sessions only counts, amplitudes and store keys are compared (xc8, rule 5). xc10 counts the flips its
+ * reads meet, which follow the labels R2's order decides, on a line of its own; xc13 compares a session with itself.
  *
  * The note's labels, by design 7.2: lem:phases with X and exa:prop14-fails (b), (c) (xc1); prop:class's twisted
  * coset, lem:normal (ii), lem:scalars with X and exa:omega2q (xc1); lem:xzero, lem:noswap, def:snf with X (xc2,
- * xc3); rem:makeedge (1), (6), rem:order, lem:sametarget (xc4, xc5); thm:canon and prop:counts with X (xc5 to xc7).
+ * xc3); rem:makeedge (1), (6), rem:order, lem:sametarget (xc4, xc5); thm:canon and prop:counts with X (xc5 to xc7);
+ * issue 5 (App. C), the amplitude with X, and lem:split with X (xc10).
  *
  * A fixture record that names a target off its cell's list fails by name and is not read further, so the part's
  * count of records read falls short of the fixtures' and its count assert fails too (design 7's convention (b)).
  *
  * GLIMDD_TEST_WORKERS (1 to 8) is the Lace workers of the sessions of xc1 (a), xc2, xc3 (b), xc4 (a), xc5, xc6 (a), xc7,
- * xc8, xc9 and xc11, whose work runs on one worker; the sessions that read the fixtures (xc3 (a), xc4 (b), xc6 (b)), the
- * literal rows (xc1 (b), xc4 (c)) and xc14's children run on one. GLIMDD_TEST_PARTS runs the parts it names;
+ * xc8, xc9, xc10 and xc11, whose work runs on one worker; the sessions that read the fixtures (xc3 (a), xc4 (b), xc6 (b)),
+ * the literal rows (xc1 (b), xc4 (c)), xc13's sessions and xc14's children run on one. GLIMDD_TEST_PARTS runs the parts it names;
  * GLIMDD_TEST_SEED moves the seeds and GLIMDD_TEST_SCALE=full widens xc7 (design 7's conventions). A part that fails
  * does not stop the run: every part asked for runs to its own verdict (xc3, for one, runs the stream and the fixtures),
  * and the run fails at the end.
@@ -99,6 +108,12 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#if defined(__APPLE__)
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+#endif
+
 #include <lace.h>
 #include <sylvan.h>
 #include <sylvan_platform.h>
@@ -108,6 +123,7 @@
 #include "qsylvan_glimdd_gf2.h"
 #include "qsylvan_glimdd_howell.h"
 #include "qsylvan_glimdd_module.h"
+#include "qsylvan_glimdd_ops.h"
 #include "qsylvan_glimdd_r4x.h"
 #include "qsylvan_glimdd_sets.h"
 #include "qsylvan_glimdd_stab.h"
@@ -2594,6 +2610,359 @@ xc9(void)
     return 0;
 }
 
+/* --- xc10: reading with X against dense vectors (design 4, 7.1; step U7) -------------------------------------------- */
+
+/*
+ * XC10 (design 7.1): RD1 to RD4 on the nodes MakeEdge makes with X, the levels an edge skips included, against dense
+ * vectors. RD2 is M1's limdd_eval, RD1 glimdd_cofactors, RD3 glimdd_norm_squared, and RD4 glimdd_prob_qubit_one, which
+ * reads the label's bit flip at the qubit since step U7 (RD4X). The rows, in sessions with X:
+ *   (a) on every cell of design 7.3, xc5's pools by the direct build, BD1 equal to it: the root edge against the
+ *       input; the root under a random LIM h with an X-part, as given and reduced by SN, against h applied to the input
+ *       by the oracle; every node reached under a random label with an X-part, read at the node's own level and at each
+ *       level above it, against the label applied by the oracle to the node's state lifted there;
+ *   (b) the builders BD2 to BD4, which take X since step U7, on the same cells: towers of random terms with r = 1 and
+ *       r = 2, an IQP edge of random terms, and BD4 on the BDD of each pool state's support, each against its amplitudes
+ *       written out from the terms or the support, and equal to the direct build of those amplitudes in the session
+ *       (thm:canon (d); by handle on exact weights);
+ *   (c) under L2 on floats, xc9's cells: the rows of (a) by BD1, where a level an edge skips is (|0> + |1>) / sqrt 2.
+ * Each edge read at level l: limdd_eval gives its vector (RD2); glimdd_norm_squared and glimdd_prob_qubit_one of every
+ * qubit read it at level 0, each level above l holding |0> + |1> (RD3, RD4); its cofactors along every path down to the
+ * last qubit give the two halves of its vector, and each of them is read by RD3 and RD4 again (RD1, lem:split). The
+ * flips met are counted: on a node a cofactor reads, so that its two edges are exchanged; on a level an edge skips;
+ * and in RD4's reads where a flip of the edge's own label at a qubit it does not skip moves the answer (the mass there
+ * is not half the norm). Each must occur. Order-free (design 7.11 rule 6): every vector comes from the library's own
+ * nodes and labels, whatever their orientation, within the session; the counts of flips follow the labels R2's order
+ * decides, so they are printed on a line of their own, which the cross-worker compare of the gate masks.
+ */
+
+#define XC10_STATES 12
+
+typedef struct {
+    xc_run_t *X;
+    uint64_t states, roots, nodes, edges, towers, iqps, bdds, l2;
+    uint64_t cof_calls, prob_reads;
+    uint64_t cof_node, cof_skip, flip_node, flip_skip, prob_flip, prob_moved;
+} xc10_ctx_t;
+
+/* The vector of the edge e read at level, the qubits above it 0: under L2, limdd_eval reads each level above as a skip of
+   1 / sqrt 2, which is taken off again (milestone M3's rd_amp). */
+static void
+xc10_vec(LIMDD e, uint32_t level, lgo_cx *out)
+{
+    const uint32_t n = glimdd_sets_n(), N = UINT32_C(1) << (n - level);
+    const double up = limdd_get_l2() ? pow(M_SQRT2, (double)level) : 1.0;
+    for (uint32_t y = 0; y < N; y++) out[y] = lgo_cscale(lgs_amp(e, n, y), up);
+}
+
+/* The squared norm of v on the qubits level .. n - 1 (j < 0), or its mass where qubit j, at or below level, reads 1. */
+static double
+xc10_mass(const lgo_cx *v, uint32_t n, uint32_t level, int j)
+{
+    double s = 0.0;
+    for (uint32_t y = 0; y < (UINT32_C(1) << (n - level)); y++)
+        if (j < 0 || ((y >> (n - 1 - (uint32_t)j)) & 1u) != 0) s += lgo_cnorm2(v[y]);
+    return s;
+}
+
+/* The bit flips of the label of a live edge e. */
+static glimdd_xmask_t
+xc10_flips(LIMDD e)
+{
+    glimdd_xmask_t x;
+    memset(&x, 0, sizeof(x));
+    if (!limdd_edge_is_zero(e)) glimdd_lim_xmask(limdd_label(e), &x);
+    return x;
+}
+
+/*
+ * RD3 and RD4 on e read at level, which denotes v: read at level 0, each level above holds |0> + |1>, of squared norm 2
+ * (1 under L2), and a qubit above `level` half of the mass.
+ */
+static void
+xc10_norm_prob(xc10_ctx_t *ctx, LIMDD e, uint32_t level, const lgo_cx *v)
+{
+    xc_run_t *X = ctx->X;
+    const uint32_t n = glimdd_sets_n();
+    const double up = limdd_get_l2() ? 1.0 : ldexp(1.0, (int)level), nn = up * xc10_mass(v, n, level, -1);
+    const double tol = 1e-9 * fmax(1.0, nn);
+    xc_check(X, fabs(glimdd_norm_squared(e) - nn) <= tol, "glimdd_norm_squared is not the vector's squared norm (RD3)");
+    const glimdd_xmask_t x = xc10_flips(e);
+    const uint32_t lev = limdd_edge_is_zero(e) ? n : limdd_level(limdd_target(e));
+    for (uint32_t j = 0; j < n; j++) {
+        const double want = j < level ? 0.5 * nn : up * xc10_mass(v, n, level, (int)j);
+        ctx->prob_reads++;
+        if (j >= lev && glimdd_xmask_has(&x, j)) {
+            ctx->prob_flip++;
+            if (fabs(2.0 * want - nn) > tol) ctx->prob_moved++;
+        }
+        if (!xc_check(X, fabs(glimdd_prob_qubit_one(e, j) - want) <= tol,
+                      "glimdd_prob_qubit_one is not the vector's mass where the qubit reads 1 (RD4)") &&
+            X->fails <= XC_SHOWN)
+            fprintf(stderr, "xc10: read at level %u, qubit %u: glimdd_prob_qubit_one %.17g, the vector's %.17g\n", level, j,
+                    glimdd_prob_qubit_one(e, j), want);
+    }
+}
+
+/* RD1 along every path from the edge x read at level, which denotes v, down to the last qubit; RD3, RD4 on each half. */
+static void
+xc10_walk(xc10_ctx_t *ctx, LIMDD x, uint32_t level, const lgo_cx *v)
+{
+    const uint32_t n = glimdd_sets_n();
+    if (level == n) return;
+    const uint32_t Nh = UINT32_C(1) << (n - level - 1);
+    LIMDD x0 = limdd_zero_edge(), x1 = limdd_zero_edge();
+    glimdd_cofactors(x, level, &x0, &x1);
+    ctx->cof_calls++;
+    if (!limdd_edge_is_zero(x)) {
+        const glimdd_xmask_t m = xc10_flips(x);
+        const bool flip = glimdd_xmask_has(&m, level);
+        if (limdd_level(limdd_target(x)) > level) {
+            ctx->cof_skip++;
+            ctx->flip_skip += flip;
+        } else {
+            ctx->cof_node++;
+            ctx->flip_node += flip;
+        }
+    }
+    lgo_cx g0[32], g1[32];
+    xc10_vec(x0, level + 1, g0);
+    xc10_vec(x1, level + 1, g1);
+    xc_check(ctx->X, xc_veq(g0, v, Nh) && xc_veq(g1, v + Nh, Nh), "the cofactors do not denote the two halves (RD1, lem:split)");
+    xc10_norm_prob(ctx, x0, level + 1, v);
+    xc10_norm_prob(ctx, x1, level + 1, v + Nh);
+    xc10_walk(ctx, x0, level + 1, v);
+    xc10_walk(ctx, x1, level + 1, v + Nh);
+}
+
+/* RD2, RD3, RD4 and RD1 on the edge e read at level, which must denote v. */
+static void
+xc10_read(xc10_ctx_t *ctx, LIMDD e, uint32_t level, const lgo_cx *v)
+{
+    const uint32_t n = glimdd_sets_n(), N = UINT32_C(1) << (n - level);
+    lgo_cx g[32];
+    xc10_vec(e, level, g);
+    ctx->edges++;
+    xc_check(ctx->X, xc_veq(g, v, N), "limdd_eval does not give the edge's vector (RD2)");
+    xc10_norm_prob(ctx, e, level, v);
+    xc10_walk(ctx, e, level, v);
+}
+
+/*
+ * out = L w', L a label read at level, w' the state w of a node at var (the leaf at n: w = 1) lifted to level, each level
+ * between holding |0> + |1>, over sqrt 2 under L2; L by the oracle. 1 if the oracle cannot take L.
+ */
+static int
+xc10_apply(LIMDD_LIM L, uint32_t level, const lgo_cx *w, uint32_t var, lgo_cx *out)
+{
+    const uint32_t n = glimdd_sets_n(), N = UINT32_C(1) << (n - level);
+    xc_og_t O;
+    lgo_lim_t g;
+    memset(&O, 0, sizeof(O));
+    memset(&g, 0, sizeof(g));
+    if (xc_og(level, &O) || lgo4_from_lim(&O.G, level, O.col, L, &g)) return 1;
+    lgo_cx up[32];
+    lgo_lift(w, (int)(n - var), (int)(var - level), up);
+    const double s = limdd_get_l2() ? pow(M_SQRT1_2, (double)(var - level)) : 1.0;
+    for (uint32_t y = 0; y < N; y++) up[y] = lgo_cscale(up[y], s);
+    lgo_apply(&O.G, &g, up, out);
+    return 0;
+}
+
+/* Row (a) on the edge e of the input v: the root, the root under h as given and reduced, every node under labels. */
+static void
+xc10_state(xc10_ctx_t *ctx, LIMDD e, const lgo_cx *v, xc_walk_t *W)
+{
+    xc_run_t *X = ctx->X;
+    xc10_read(ctx, e, 0, v);
+    if (limdd_edge_is_zero(e)) return;
+    const LIMDD_LIM h = xc_rand_label(X, 0, true);
+    lgo_cx hv[32];
+    if (!xc_check(X, xc10_apply(h, 0, v, 0, hv) == 0, "the oracle does not take a label")) return;
+    const LIMDD he = xc_times(h, e);
+    xc10_read(ctx, he, 0, hv);
+    xc10_read(ctx, glimdd_edge_canonical(0, he), 0, hv);
+    ctx->roots++;
+    if (xc_walk(e, W)) {
+        xc_check(X, false, "a walk failed");
+        return;
+    }
+    for (uint32_t j = 0; j < W->n; j++) {
+        const LIMDD_TARG t = W->t[j];
+        const uint32_t u = limdd_node_var(t);
+        lgo_cx w[32];
+        xc10_vec(limdd_bundle(LIMDD_LIM_IDENTITY, t), u, w);
+        ctx->nodes++;
+        for (uint32_t l = 0; l <= u; l++) {
+            const LIMDD_LIM L = xc_rand_label(X, l, true);
+            lgo_cx want[32];
+            if (!xc_check(X, xc10_apply(L, l, w, u, want) == 0, "the oracle does not take a label")) continue;
+            xc10_read(ctx, limdd_bundle(L, t), l, want);
+        }
+    }
+}
+
+/* Random terms of 1 to `most` qubits each on n qubits, in increasing order, multiplicities 1 to q (milestone M3's ca14). */
+static size_t
+xc10_terms(xc_run_t *X, uint32_t n, uint32_t most, uint32_t q, glimdd_term_t *t)
+{
+    const size_t nt = 1 + xc_below(X, 6);
+    for (size_t i = 0; i < nt; i++) {
+        memset(&t[i], 0, sizeof(t[i]));
+        const uint32_t size = 1 + xc_below(X, most < n ? most : n);
+        for (uint32_t j = 0; j < n && t[i].r < size; j++)
+            if (xc_below(X, n - j) < size - t[i].r) t[i].q[t[i].r++] = (uint8_t)j;
+        t[i].m = 1 + xc_below(X, q);
+    }
+    return nt;
+}
+
+/* The BDD of the support of w on the qubits var .. n - 1 (the oracle's order, the prefix at off), by sylvan_makenode. */
+static BDD
+xc_support(const EVBDD_WGT *w, uint32_t n, uint32_t var, uint64_t off)
+{
+    if (var == n) return w[off] == EVBDD_ZERO ? sylvan_false : sylvan_true;
+    const uint64_t half = UINT64_C(1) << (n - 1 - var);
+    const BDD lo = xc_support(w, n, var + 1, off), hi = xc_support(w, n, var + 1, off + half);
+    return sylvan_makenode(var, lo, hi);
+}
+
+/*
+ * Row (b): the amplitudes r^|y| w_q^f(y) of a tower (r = 1 or 2) or w_q^f(y) of an IQP edge, f(y) the sum of the
+ * multiplicities of the terms inside y, written out from the terms, as weights and as the oracle's vector; then the
+ * builder's edge against them and the direct build.
+ */
+static void
+xc10_terms_row(xc10_ctx_t *ctx, int kind, uint32_t r)
+{
+    xc_run_t *X = ctx->X;
+    const uint32_t n = glimdd_sets_n(), k = glimdd_session.k, q = glimdd_session.q, N = UINT32_C(1) << n;
+    glimdd_term_t t[8];
+    memset(t, 0, sizeof(t));
+    const size_t nt = xc10_terms(X, n, kind == 0 ? k + 2 : k + 1, q, t);
+    EVBDD_WGT w[32];
+    lgo_cx v[32];
+    for (uint32_t y = 0; y < N; y++) {
+        uint32_t f = 0;
+        for (size_t i = 0; i < nt; i++) {
+            bool in = true;
+            for (uint32_t j = 0; j < t[i].r; j++) in = in && ((y >> (n - 1 - t[i].q[j])) & 1u) != 0;
+            if (in) f = (f + t[i].m) % q;
+        }
+        const int8_t a = (int8_t)(kind == 0 ? 1u << (r == 2 ? (uint32_t)__builtin_popcount(y) : 0u) : 1u);
+        const xc_amp_t c = { a, 0, 0, 0, 1 };
+        w[y] = xc_root_weight(c, q, f);
+        v[y] = lgo_cmul(xc_amp_value(c), lgo_omega((long)q, (long)f));
+    }
+    const LIMDD e = kind == 0 ? glimdd_tower(t, nt, q, xc_amp_weight(xc_al12[r == 2 ? 5 : 1])) : glimdd_iqp_edge(t, nt, q);
+    if (kind == 0) ctx->towers++;
+    else ctx->iqps++;
+    xc_check(X, xc_same_edge(e, xc_direct(w, 0, 0, 0, NULL)), kind == 0 ? "BD2's tower is not the direct build of its amplitudes"
+                                                                          : "BD3's edge is not the direct build of its amplitudes");
+    xc10_read(ctx, e, 0, v);
+}
+
+static int
+xc10_session(const lgs_session_t *S)
+{
+    xc10_ctx_t *ctx = (xc10_ctx_t *)S->ctx;
+    xc_run_t *X = ctx->X;
+    const uint32_t n = S->n, k = S->k, q = S->q, N = UINT32_C(1) << n;
+    xc_walk_t *W = (xc_walk_t *)malloc(sizeof(xc_walk_t));
+    test_assert(W != NULL);
+    for (uint32_t i = 0; i < XC10_STATES; i++) {
+        snprintf(X->where, sizeof(X->where), "(%u,%u,%u,X)%s state %u", n, k, q, S->l2 ? " under L2" : "", i);
+        xc_amp_t a[32];
+        xc_pool_state(X, n, i, a);
+        EVBDD_WGT w[32];
+        lgo_cx v[32];
+        for (uint32_t y = 0; y < N; y++) {
+            w[y] = xc_amp_weight(a[y]);
+            v[y] = xc_amp_value(a[y]);
+        }
+        LIMDD e = limdd_zero_edge();
+        if (S->l2) {
+            e = xc_bd1(w);
+            ctx->l2++;
+        } else {
+            e = xc_direct(w, 0, 0, 0, NULL);
+            xc_check(X, xc_same_edge(xc_bd1(w), e), "BD1 gives another edge than the direct build of the same state");
+            ctx->states++;
+        }
+        xc10_state(ctx, e, v, W);
+        if (S->l2) continue;
+        /* BD4 on the state's support: the indicator of the support, exactly. */
+        EVBDD_WGT wb[32];
+        lgo_cx vb[32];
+        for (uint32_t y = 0; y < N; y++) {
+            wb[y] = w[y] == EVBDD_ZERO ? EVBDD_ZERO : EVBDD_ONE;
+            vb[y] = lgo_c(w[y] == EVBDD_ZERO ? 0.0 : 1.0, 0.0);
+        }
+        snprintf(X->where, sizeof(X->where), "(%u,%u,%u,X) BD4 on the support of state %u", n, k, q, i);
+        const LIMDD eb = glimdd_from_bdd(xc_support(w, n, 0, 0));
+        ctx->bdds++;
+        xc_check(X, xc_same_edge(eb, xc_direct(wb, 0, 0, 0, NULL)), "BD4's edge is not the direct build of the support");
+        xc10_read(ctx, eb, 0, vb);
+    }
+    if (!S->l2) {
+        for (uint32_t r = 1; r <= 2; r++) {
+            snprintf(X->where, sizeof(X->where), "(%u,%u,%u,X) BD2, a tower with r = %u", n, k, q, r);
+            xc10_terms_row(ctx, 0, r);
+        }
+        snprintf(X->where, sizeof(X->where), "(%u,%u,%u,X) BD3, an IQP edge", n, k, q);
+        xc10_terms_row(ctx, 1, 1);
+    }
+    free(W);
+    return 0;
+}
+
+static int
+xc10(void)
+{
+    xc_run_t X;
+    xc_run_init(&X, "xc10", 0x58433130);
+    xc10_ctx_t ctx;
+    memset(&ctx, 0, sizeof(ctx));
+    ctx.X = &X;
+    for (uint32_t c = 0; c < XC_NCELL; c++) {
+        lgs_session_t S = lgs_session_of(xc_cells[c].n, xc_cells[c].k, xc_cells[c].q, xc_backend(xc_cells[c].q), xc10_session);
+        S.x = true;
+        S.bdd = true;
+        S.ctx = &ctx;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "xc10: cell (%u,%u,%u,X)\n", xc_cells[c].n, xc_cells[c].k, xc_cells[c].q);
+            return 1;
+        }
+    }
+    static const xc_cell_t l2[] = { { 3, 0, 2 }, { 3, 1, 2 }, { 3, 0, 4 }, { 4, 0, 2 }, { 3, 0, 3 }, { 3, 0, 8 }, { 3, 0, 1 }, { 4, 1, 2 } };
+    for (size_t c = 0; c < sizeof(l2) / sizeof(l2[0]); c++) {
+        lgs_session_t S = lgs_session_of(l2[c].n, l2[c].k, l2[c].q, COMP_HASHMAP, xc10_session);
+        S.x = true;
+        S.l2 = true;
+        S.ctx = &ctx;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "xc10: cell (%u,%u,%u,X) under L2\n", l2[c].n, l2[c].k, l2[c].q);
+            return 1;
+        }
+    }
+    uint64_t c = 0, f = 0;
+    char line[700];
+    printf("xc10: the flips the reads met, which follow the labels R2's order decides: cofactors on a node %" PRIu64 " (%" PRIu64
+           " of them a flip), on a skipped level %" PRIu64 " (%" PRIu64 " of them a flip); RD4 reads on a flip of the edge's label at a"
+           " qubit it does not skip %" PRIu64 ", %" PRIu64 " of them moving the answer\n",
+           ctx.cof_node, ctx.flip_node, ctx.cof_skip, ctx.flip_skip, ctx.prob_flip, ctx.prob_moved);
+    snprintf(line, sizeof(line), "xc10: RD1 to RD4 with X against dense vectors: (a) %" PRIu64 " states on %u cells by the direct build and BD1;"
+             " (b) %" PRIu64 " towers (BD2), %" PRIu64 " IQP edges (BD3) and %" PRIu64 " BD4 builds, each the direct build of its amplitudes;"
+             " (c) %" PRIu64 " states under L2 on %zu cells; of (a) and (c), %" PRIu64 " roots under a random LIM as given and by SN and %" PRIu64
+             " nodes under random labels at their own level and each level above; %" PRIu64 " edges read: each its vector (RD2), squared norm"
+             " (RD3) and every qubit's mass (RD4, %" PRIu64 " reads), and its cofactors along every path (RD1, %" PRIu64 " calls)",
+             ctx.states, XC_NCELL, ctx.towers, ctx.iqps, ctx.bdds, ctx.l2, sizeof(l2) / sizeof(l2[0]), ctx.roots, ctx.nodes, ctx.edges,
+             ctx.prob_reads, ctx.cof_calls);
+    xc_line(&X, &c, &f, line);
+    test_assert(ctx.flip_node > 0 && ctx.flip_skip > 0 && ctx.prob_moved > 0 && ctx.l2 > 0 && ctx.bdds > 0);
+    test_assert(X.fails == 0);
+    return 0;
+}
+
 /* --- xc11: every counter of design 7.8 on the default grid -------------------------------------------------------- */
 
 typedef struct {
@@ -2710,6 +3079,263 @@ xc11(void)
     return 0;
 }
 
+/* --- xc13: no static written on the paths of milestone M4 (design 6, 7.1; D90; step U7) --------------------------------- */
+
+/*
+ * XC13 (design 7.1, 6: "no lock, no shared counter, no other mutable global"), as milestone M3's CA14 sees it in the
+ * memory itself (D90), on sessions with X. Every writable segment of the image that holds the library (the test
+ * program, which links it, with Sylvan's, Lace's and this program's statics) is copied after a warm-up and after the
+ * operation cache is cleared, and the warm-up's operations repeat on its inputs on the session's one worker: MakeEdge on
+ * the pool states' direct builds, BD1 on the same amplitudes, SN on each root and on the root under a random LIM with an
+ * X-part, R4X through glimdd_min_coset_x on each node's high label (NODE) and on each root label (EDGE), NodeStab
+ * (glimdd_node_stab_x) on each node with two live edges and ST4X on one with a zero edge, ST3X at every level from each
+ * node's own up (glimdd_stab_at, which lifts by ST2X), RD1, RD3 and RD4 on each root, and BD2 to BD4. As the cache was
+ * cleared, every cached step runs its body again (R4X past MINCOSET, the lifts past STABEXT, the norms past NORMSQ),
+ * while every lookup of a table is a hit, so no cell or node is made (the tables' counts stay). No word of the segments
+ * may differ: a difference names its address and the symbol before it. Only on macOS, where the test walks its image's
+ * segments (mach-o); elsewhere NOT RUN. The heap is not read: the X counters' blocks and the scratch arenas live there,
+ * per worker, and are what the ThreadSanitizer runs at 8 workers see.
+ */
+#if defined(__APPLE__)
+#define XC13_RANGES 16
+#define XC13_STATES 8
+
+typedef struct {
+    const volatile uint64_t *at[XC13_RANGES];
+    size_t words[XC13_RANGES];
+    unsigned n;
+    size_t total;
+    intptr_t slide;
+} xc13_image_t;
+
+/* The writable segments of the image that holds fn. */
+static int
+xc13_find(const void *fn, xc13_image_t *I)
+{
+    memset(I, 0, sizeof(*I));
+    Dl_info info;
+    test_assert(dladdr(fn, &info) != 0 && info.dli_fbase != NULL);
+    const struct mach_header_64 *mh = (const struct mach_header_64 *)info.dli_fbase;
+    test_assert(mh->magic == MH_MAGIC_64);
+    bool found = false;
+    for (uint32_t i = 0; i < _dyld_image_count() && !found; i++) {
+        if ((const void *)_dyld_get_image_header(i) == (const void *)mh) {
+            I->slide = _dyld_get_image_vmaddr_slide(i);
+            found = true;
+        }
+    }
+    test_assert(found);
+    const uint8_t *lc = (const uint8_t *)(mh + 1);
+    for (uint32_t c = 0; c < mh->ncmds; c++) {
+        const struct load_command *L = (const struct load_command *)(const void *)lc;
+        if (L->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *sg = (const struct segment_command_64 *)(const void *)lc;
+            if ((sg->initprot & VM_PROT_WRITE) != 0 && sg->vmsize >= 8) {
+                test_assert(I->n < XC13_RANGES);
+                I->at[I->n] = (const volatile uint64_t *)(uintptr_t)(sg->vmaddr + (uint64_t)I->slide);
+                I->words[I->n] = (size_t)(sg->vmsize / 8);
+                I->total += I->words[I->n];
+                I->n++;
+            }
+        }
+        lc += L->cmdsize;
+    }
+    test_assert(I->n > 0);
+    return 0;
+}
+
+/* The copy and the comparison read every word as it is, sanitizers' redzones and other threads' data included. */
+#if defined(__clang__)
+#define XC13_RAW __attribute__((no_sanitize("address", "thread", "undefined")))
+#else
+#define XC13_RAW
+#endif
+
+static XC13_RAW void
+xc13_copy(const xc13_image_t *I, uint64_t *to)
+{
+    size_t o = 0;
+    for (unsigned r = 0; r < I->n; r++)
+        for (size_t k = 0; k < I->words[r]; k++) to[o++] = I->at[r][k];
+}
+
+/* The first word that differs from the copy, or NULL. */
+static XC13_RAW const volatile uint64_t *
+xc13_changed(const xc13_image_t *I, const uint64_t *was, uint64_t *before, uint64_t *now)
+{
+    size_t o = 0;
+    for (unsigned r = 0; r < I->n; r++) {
+        for (size_t k = 0; k < I->words[r]; k++, o++) {
+            const uint64_t v = I->at[r][k];
+            if (v != was[o]) {
+                *before = was[o];
+                *now = v;
+                return &I->at[r][k];
+            }
+        }
+    }
+    return NULL;
+}
+
+/* A double's bits, as a word of the operations' sum. */
+static uint64_t
+xc13_bits(double d)
+{
+    uint64_t u;
+    memcpy(&u, &d, sizeof(u));
+    return u;
+}
+
+/* RD1 along every path from the edge x read at level: a sum of the cofactors. */
+static uint64_t
+xc13_cofactors(LIMDD x, uint32_t level)
+{
+    if (level == glimdd_sets_n()) return 0;
+    LIMDD x0 = limdd_zero_edge(), x1 = limdd_zero_edge();
+    glimdd_cofactors(x, level, &x0, &x1);
+    return x0 + 3 * x1 + 5 * xc13_cofactors(x0, level + 1) + 7 * xc13_cofactors(x1, level + 1);
+}
+
+/* The inputs of the warm-up and the burst. */
+typedef struct {
+    uint32_t ns;
+    EVBDD_WGT w[XC13_STATES][32];
+    LIMDD_LIM h[XC13_STATES];
+    BDD f[XC13_STATES];
+    glimdd_term_t tower[8], iqp[8];
+    size_t ntower, niqp;
+    xc_walk_t W;
+} xc13_in_t;
+
+/* The operations, their results summed in *total: equal in the warm-up and the burst. 1 if a walk fails. */
+static int
+xc13_ops(xc13_in_t *I, uint64_t *total)
+{
+    const uint32_t n = glimdd_sets_n(), q = glimdd_session.q;
+    uint64_t sum = 37 * glimdd_tower(I->tower, I->ntower, q, EVBDD_ONE) + 41 * glimdd_iqp_edge(I->iqp, I->niqp, q);
+    *total = 0;
+    for (uint32_t i = 0; i < I->ns; i++) {
+        const LIMDD e = xc_direct(I->w[i], 0, 0, 0, NULL);
+        sum += e + 19 * xc_bd1(I->w[i]) + 43 * glimdd_from_bdd(I->f[i]);
+        if (limdd_edge_is_zero(e)) continue;
+        const LIMDD he = xc_times(I->h[i], e);
+        sum += 3 * glimdd_edge_canonical(0, e) + 5 * glimdd_edge_canonical(0, he);
+        sum += 23 * xc13_cofactors(e, 0) + 29 * xc13_bits(glimdd_norm_squared(e));
+        for (uint32_t j = 0; j < n; j++) sum += 31 * xc13_bits(glimdd_prob_qubit_one(e, j)) + 47 * xc13_bits(glimdd_prob_qubit_one(he, j));
+        const uint64_t h0 = glimdd_stab_at(0, limdd_target(e));
+        sum += 53 * glimdd_min_coset_x(0, limdd_label(e), GLIMDD_STAB_TRIVIAL, h0, LIMDD_COSET_EDGE, NULL);
+        if (xc_walk(e, &I->W)) return 1;
+        for (uint32_t j = 0; j < I->W.n; j++) {
+            const LIMDD_TARG t = I->W.t[j];
+            const uint32_t var = limdd_node_var(t);
+            for (uint32_t l = 0; l <= var; l++) sum += 11 * glimdd_stab_at(l, t);
+            const LIMDD lo = limdd_node_low(t), hi = limdd_node_high(t);
+            if (limdd_edge_is_zero(lo) || limdd_edge_is_zero(hi)) {
+                const bool low_dead = limdd_edge_is_zero(lo);
+                sum += 59 * glimdd_stab_dead_x(var, glimdd_stab_at(var + 1, limdd_target(low_dead ? hi : lo)), low_dead);
+                continue;
+            }
+            const LIMDD_TARG tl = limdd_target(lo), th = limdd_target(hi);
+            const uint64_t s0 = glimdd_stab_at(var + 1, tl), s1 = tl == th ? s0 : glimdd_stab_at(var + 1, th);
+            LIMDD_LIM U = LIMDD_LIM_ZERO;
+            sum += 13 * glimdd_min_coset_x(var, limdd_label(hi), s0, s1, LIMDD_COSET_NODE, &U) + 17 * U;
+            sum += 61 * glimdd_node_stab_x(var, s0, s1, limdd_label(hi), tl == th);
+        }
+    }
+    *total = sum;
+    return 0;
+}
+
+static int
+xc13_session(const lgs_session_t *S)
+{
+    xc_run_t X;
+    xc_run_init(&X, "xc13", S->seed);
+    const uint32_t n = S->n, N = UINT32_C(1) << n;
+    xc13_in_t *I = (xc13_in_t *)calloc(1, sizeof(xc13_in_t));
+    test_assert(I != NULL);
+    I->ns = XC13_STATES;
+    for (uint32_t i = 0; i < I->ns; i++) {
+        xc_amp_t a[32];
+        xc_pool_state(&X, n, i, a);
+        for (uint32_t y = 0; y < N; y++) I->w[i][y] = xc_amp_weight(a[y]);
+        I->h[i] = xc_rand_label(&X, 0, true);
+        I->f[i] = xc_support(I->w[i], n, 0, 0);
+    }
+    I->ntower = xc10_terms(&X, n, S->k + 2, S->q, I->tower);
+    I->niqp = xc10_terms(&X, n, S->k + 1, S->q, I->iqp);
+    /* Once, as a warm-up; then the cache cleared, so that the burst runs every cached step's body again. */
+    uint64_t first = 0, again = 0;
+    if (xc13_ops(I, &first)) return 1;
+    sylvan_clear_cache();
+    xc13_image_t M;
+    if (xc13_find((const void *)glimdd_makeedge, &M)) return 1;
+    uint64_t *was = (uint64_t *)calloc(M.total, sizeof(uint64_t));
+    test_assert(was != NULL);
+    size_t b0 = 0, l0 = 0, c0 = 0, b1 = 0, l1 = 0, c1 = 0;
+    glimdd_table_counts(&b0, &l0, &c0);
+    const size_t n0 = limdd_node_table_count();
+    const glimdd_xstats_t xa = xc_xown();
+    xc13_copy(&M, was);
+    if (xc13_ops(I, &again)) return 1;
+    uint64_t before = 0, now = 0;
+    const volatile uint64_t *at = xc13_changed(&M, was, &before, &now);
+    const glimdd_xstats_t xb = xc_xown();
+    glimdd_table_counts(&b1, &l1, &c1);
+    const size_t n1 = limdd_node_table_count();
+    if (at != NULL) {
+        Dl_info info;
+        const bool named = dladdr((const void *)(uintptr_t)at, &info) != 0 && info.dli_sname != NULL;
+        fprintf(stderr, "xc13: MakeEdge, R4X, NodeStab, ST3X, SN, RD and BD1 to BD4 with X on their warm-up's inputs wrote static storage at %p,"
+                        " image address 0x%" PRIx64 " (%s%s), 0x%016" PRIx64 " where it held 0x%016" PRIx64 "\n",
+                (const void *)(uintptr_t)at, (uint64_t)((uintptr_t)at - (uintptr_t)M.slide), named ? "after " : "", named ? info.dli_sname : "no symbol",
+                now, before);
+        return 1;
+    }
+    test_assert(again == first);
+    if (b1 != b0 || l1 != l0 || c1 != c0 || n1 != n0) {
+        fprintf(stderr, "xc13: the burst made cells or nodes: body %zu -> %zu, LIM %zu -> %zu, stab %zu -> %zu, nodes %zu -> %zu\n", b0, b1, l0, l1, c0,
+                c1, n0, n1);
+        return 1;
+    }
+    /* The burst ran the bodies: R4X past its cache, NodeStab, and the lifts past theirs (each counted on a miss only). */
+    if (xb.r4x_miss == xa.r4x_miss || xb.nodestab_x == xa.nodestab_x || xb.lift_x == xa.lift_x) {
+        fprintf(stderr, "xc13: the burst did not run R4X's, NodeStab's and ST2X's bodies: r4x_miss +%" PRIu64 ", nodestab_x +%" PRIu64 ", lift_x +%" PRIu64 "\n",
+                xb.r4x_miss - xa.r4x_miss, xb.nodestab_x - xa.nodestab_x, xb.lift_x - xa.lift_x);
+        return 1;
+    }
+    printf("xc13: (%u,%u,%u,X) on %s: %u pool states through MakeEdge, BD1, SN, R4X (NODE and EDGE), NodeStab, ST4X, ST3X with ST2X's lifts, RD1,"
+           " RD3 and RD4, and BD4 on their supports, a tower and an IQP edge of %zu and %zu terms, again on one worker after the cache was"
+           " cleared: R4X's, NodeStab's and ST2X's bodies ran, every lookup of a table a hit, and no word of the image's %zu writable ones changed\n",
+           S->n, S->k, S->q, S->backend == QISQ2_MAP ? "exact weights" : "floats", I->ns, I->ntower, I->niqp, M.total);
+    free(was);
+    free(I);
+    return 0;
+}
+#endif
+
+static int
+xc13(void)
+{
+#if defined(__APPLE__)
+    static const xc_cell_t cells[] = { { 3, 1, 4 }, { 3, 1, 3 }, { 4, 0, 2 }, { 3, 0, 8 } };
+    for (size_t i = 0; i < sizeof(cells) / sizeof(cells[0]); i++) {
+        lgs_session_t S = lgs_session_of(cells[i].n, cells[i].k, cells[i].q, xc_backend(cells[i].q), xc13_session);
+        S.x = true;
+        S.workers = 1;
+        S.bdd = true;
+        S.seed = UINT64_C(0x58433133) + i;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "xc13: cell (%u,%u,%u,X)\n", cells[i].n, cells[i].k, cells[i].q);
+            return 1;
+        }
+    }
+#else
+    printf("xc13: the image's writable segments NOT RUN on this system (macOS only)\n");
+#endif
+    return 0;
+}
+
 /* --- xc14: forked children, the refusals of milestone M3 lifted, and full tables (design 7.1) ------------------------ */
 
 #if defined(__SANITIZE_ADDRESS__)
@@ -2772,11 +3398,24 @@ xc14_fork(void (*body)(const void *), const void *arg, int status, const char *t
     return 0;
 }
 
-enum { XC14_SN = 0, XC14_ME_ZERO, XC14_ME_PAIR, XC14_ME_NODE, XC14_BD1, XC14_FULL_LIFT, XC14_FULL_STORE, XC14_FULL_BODY };
+enum {
+    XC14_SN = 0,
+    XC14_ME_ZERO,
+    XC14_ME_PAIR,
+    XC14_ME_NODE,
+    XC14_BD1,
+    XC14_FULL_LIFT,
+    XC14_FULL_STORE,
+    XC14_FULL_BODY,
+    XC14_PROB,                  /* step U7's rows: RD4, BD2, BD3, BD4 */
+    XC14_TOWER,
+    XC14_IQP,
+    XC14_BDD
+};
 
 typedef struct {
     int kind;
-    uint32_t edge;              /* XC14_SN: 0 the zero edge, 1 (I, t), 2 (Z_1, t) */
+    uint32_t edge;              /* XC14_SN: 0 the zero edge, 1 (I, t), 2 (Z_1, t); XC14_PROB: 0 the zero edge, 1 (I, leaf) */
 } xc14_case_t;
 
 /* The amplitudes of a fill: sparse, with random phases of w_q, from a seed. */
@@ -2813,6 +3452,14 @@ xc14_session(const lgs_session_t *S)
     }
     case XC14_ME_ZERO: test_assert(limdd_edge_is_zero(glimdd_makeedge(0, zero, zero))); break;
     case XC14_ME_PAIR: test_assert(glimdd_makeedge(0, one, one) == one); break;
+    case XC14_PROB:
+        /* As milestone M3's ca13, with X: the zero edge gives 0; (I, leaf) read at 0 on 2 qubits is |+>|+>, of squared norm 4, half of
+           it where either qubit reads 1. */
+        for (uint32_t j = 0; j < 2; j++) test_assert(glimdd_prob_qubit_one(c->edge == 0 ? zero : one, j) == (c->edge == 0 ? 0.0 : 2.0));
+        break;
+    case XC14_TOWER: test_assert(glimdd_tower(NULL, 0, 2, EVBDD_ONE) == one); break;         /* |+>|+>: every level a lift */
+    case XC14_IQP: test_assert(glimdd_iqp_edge(NULL, 0, 2) == one); break;                   /* I on the leaf */
+    case XC14_BDD: test_assert(glimdd_from_bdd(sylvan_true) == one); break;                   /* the leaf true */
     case XC14_ME_NODE: {
         /* |0>|1> + |1>|0> on two qubits: (X_1, (I -> |0>, X_1 -> |0>)) or a skip, whichever; the state is the test. */
         const LIMDD_TARG t = limdd_makenode_flags(1, one, zero, glimdd_tflags(1, one, zero));
@@ -2923,6 +3570,20 @@ xc14(void)
     printf("xc14: %u children with X: glimdd_edge_canonical (on the zero edge, a label without digits, one with a digit), glimdd_makeedge (on"
            " two zero edges, two equal edges, a node) and BD1 come back, exit 0 and silent (the inversion of milestone M3's refusals)\n",
            children);
+    /* Step U7's rows: RD4 and BD2 to BD4 on inputs each would answer at once, so that a refusal left first shows. */
+    static const struct {
+        int kind;
+        uint32_t edge;
+        const char *what;
+    } u7[5] = { { XC14_PROB, 0, "glimdd_prob_qubit_one on the zero edge with X" }, { XC14_PROB, 1, "glimdd_prob_qubit_one on (I, leaf) with X" },
+                { XC14_TOWER, 0, "glimdd_tower with no terms with X" }, { XC14_IQP, 0, "glimdd_iqp_edge with no terms with X" },
+                { XC14_BDD, 0, "glimdd_from_bdd on true with X" } };
+    for (uint32_t i = 0; i < 5; i++) {
+        const xc14_case_t c = { u7[i].kind, u7[i].edge };
+        if (xc14_fork(xc14_child, &c, 0, "", u7[i].what)) return 1;
+    }
+    printf("xc14: 5 children with X of step U7: glimdd_prob_qubit_one (on the zero edge and on (I, leaf)), glimdd_tower and glimdd_iqp_edge"
+           " with no terms and glimdd_from_bdd on true come back, exit 0 and silent (the inversion of milestone M3's refusals)\n");
     static const struct {
         int kind;
         const char *what, *text;
@@ -3023,7 +3684,7 @@ main(void)
 {
     if (lgs_main_init("test_limdd_gen_xcanon")) return 1;
     if (xc_env()) return 1;
-    printf("test_limdd_gen_xcanon: parts xc1 to xc9, xc11 and xc14 of design 7.1, step U6\n");
+    printf("test_limdd_gen_xcanon: parts xc1 to xc11, xc13 and xc14 of design 7.1, steps U6 and U7\n");
     uint32_t failed = 0;
     if (lgs_part("xc1") && xc1b()) failed += xc_failed("xc1 (b)");
     if ((lgs_part("xc1") || lgs_part("xc2") || lgs_part("xc3") || lgs_part("xc4")) && xc_stream())
@@ -3033,7 +3694,9 @@ main(void)
     if (lgs_part("xc7") && xc7()) failed += xc_failed("xc7");
     if (lgs_part("xc8") && xc8()) failed += xc_failed("xc8");
     if (lgs_part("xc9") && xc9()) failed += xc_failed("xc9");
+    if (lgs_part("xc10") && xc10()) failed += xc_failed("xc10");
     if (lgs_part("xc11") && xc11()) failed += xc_failed("xc11");
+    if (lgs_part("xc13") && xc13()) failed += xc_failed("xc13");
     if (lgs_part("xc14") && xc14()) failed += xc_failed("xc14");
     const bool f3 = lgs_part("xc3"), f4 = lgs_part("xc4"), f6 = lgs_part("xc6");
     if ((f3 || f4 || f6) && xc_fixtures(f3, f4, f6)) failed += xc_failed("the fixtures' xc3 (a), xc4 (b) and xc6 (b)");

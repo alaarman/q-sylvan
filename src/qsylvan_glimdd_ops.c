@@ -17,7 +17,10 @@
 /*
  * Reading a diagram of the generalised LIMDD, qsylvan_glimdd_ops.h, as step T6 of milestone M3 landed it
  * (design_m3.md 4): the cofactors of an edge (RD1), its squared norm (RD3) and the probability that a qubit
- * reads 1 (RD4). Plain functions: no Lace call, no scratch frame of their own, no state of their own. The norm
+ * reads 1 (RD4). With X in the group the cofactors and the norm are M3's as they stand, and the probability
+ * also reads the label's bit flip at the qubit since milestone M4's step U7 (design_m4.md 4, RD4X), in lines
+ * that run only in a session with X.
+ * Plain functions: no Lace call, no scratch frame of their own, no state of their own. The norm
  * of a node and the probability mass of a qubit below it are kept in Sylvan's operation cache, under
  * CACHE_GLIMDD_NORMSQ, keyed on the node alone: L2 is fixed for a session, and a label changes no modulus but
  * its scalar's. Under ThreadSanitizer each put gives, and each hit takes, the mark of its key, as for M3's other
@@ -29,6 +32,7 @@
 #include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
+#include <string.h>
 
 #include <sylvan_int.h>
 #include <sylvan_platform.h>
@@ -197,10 +201,15 @@ glimdd_norm_squared(LIMDD e)
 static double node_prob_one(LIMDD_TARG t, uint32_t qubit);
 
 /*
- * The mass of the state of e read at var on the basis states whose qubit reads 1. A diagonal label changes no
+ * The mass on the basis states whose qubit reads 1 of e's state, e read at var. A diagonal label changes no
  * modulus, so only its scalar counts and the edge's halves are never formed: a qubit the edge skips holds half
  * of the edge's mass, as each half of |0> + |1> has the same modulus; otherwise the target decides, with the
- * same power of the skipped levels and |lambda|^2 as the norm.
+ * same power of the skipped levels and |lambda|^2 as the norm. With X (milestone M4, design_m4.md 4, RD4X) the
+ * label is lambda D(d) X^x: its bit flip at the qubit sends each basis state of the target's with that qubit 0
+ * to one with it 1 and back, so the target's mass on the other half is what counts, its squared norm less its
+ * own share, both with the node's factor squared. A flip on a qubit the edge skips leaves |0> + |1> as it is,
+ * and one on another qubit moves mass only between basis states that agree on this one. The flip is the
+ * edge's, never the node's: the cached values stay keyed on the node alone.
  */
 static double
 prob_one(LIMDD e, uint32_t var, uint32_t qubit)
@@ -211,7 +220,15 @@ prob_one(LIMDD e, uint32_t var, uint32_t qubit)
     assert(lev >= var && "an edge may skip levels, never climb them");
     /* A skipped qubit, the terminal's case too (its level is n, past every qubit). */
     if (qubit < lev) return 0.5 * norm_sq(e, var);
-    return ops_skipped(lev, var) * ops_scalar_sq(limdd_label(e)) * node_prob_one(t, qubit);
+    const LIMDD_LIM l = limdd_label(e);
+    double p = node_prob_one(t, qubit);
+    if (glimdd_session.x) {
+        glimdd_xmask_t x;
+        memset(&x, 0, sizeof(x));
+        glimdd_lim_xmask(l, &x);
+        if (glimdd_xmask_has(&x, qubit)) p = node_norm_sq(t) - p;
+    }
+    return ops_skipped(lev, var) * ops_scalar_sq(l) * p;
 }
 
 /*
@@ -240,8 +257,7 @@ node_prob_one(LIMDD_TARG t, uint32_t qubit)
 double
 glimdd_prob_qubit_one(LIMDD e, uint32_t qubit)
 {
-    /* Design 0.4: with X the X-part moves mass between the halves, so refused first, before the zero test below. */
-    if (limdd_group->spec.x) glimdd_refuse_x("glimdd_prob_qubit_one");
+    /* With X too, since milestone M4's step U7: prob_one reads the label's bit flip at the qubit (design_m4.md 4, RD4X). */
     assert(qubit < limdd_level(LIMDD_TERMINAL) && "a qubit of the session");
     return prob_one(e, 0, qubit);
 }

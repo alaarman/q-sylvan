@@ -19,7 +19,8 @@
  * (design_m3.md 5): from amplitudes (BD1, step T5), the tower of a phase polynomial (BD2), the IQP
  * state before its last H layer (BD3), the Boolean state of a Sylvan BDD (BD4) and the terms of the
  * QFT's phase polynomial (BD5), all of step T7; and the test hook of step T8 (design 6.3). BD1 takes a
- * session with X since milestone M4's step U6 (design_m4.md 5); the others refuse one until its step U7.
+ * session with X since milestone M4's step U6 (design_m4.md 5), and BD2 to BD4 since its step U7: each
+ * builds through MakeEdge or SN, so nothing else of them changes with X.
  *
  * Its one global, the word glimdd_build_gc_every names, is written by the session's init and by
  * test_limdd_gen_gc between operations only, and read-only while operations run, on a line of its
@@ -240,8 +241,7 @@ lim_times_edge(LIMDD_LIM l, LIMDD c)
 LIMDD
 glimdd_tower(const glimdd_term_t *terms, size_t nterms, uint32_t p, EVBDD_WGT r)
 {
-    /* Design 0.4: refused first; with no terms the build below would run all the same. */
-    if (limdd_group->spec.x) glimdd_refuse_x("glimdd_tower");
+    /* With X too, since milestone M4's step U7 (design_m4.md 5, BD2): the products and MakeEdge take X-parts. */
     const uint32_t n = limdd_level(LIMDD_TERMINAL), q = glimdd_session.q;
     terms_check("glimdd_tower", terms, nterms, p, glimdd_session.k + 2, "of a tower");
     LIMDD edge = limdd_one_edge();
@@ -280,8 +280,7 @@ glimdd_tower(const glimdd_term_t *terms, size_t nterms, uint32_t p, EVBDD_WGT r)
 LIMDD
 glimdd_iqp_edge(const glimdd_term_t *terms, size_t nterms, uint32_t p)
 {
-    /* Design 0.4: refused first, as SN0 would return the edge with no digit at once. */
-    if (limdd_group->spec.x) glimdd_refuse_x("glimdd_iqp_edge");
+    /* With X too, since milestone M4's step U7 (design_m4.md 5, BD3): SN reduces the label with X. */
     const uint32_t n = limdd_level(LIMDD_TERMINAL), q = glimdd_session.q;
     terms_check("glimdd_iqp_edge", terms, nterms, p, glimdd_session.k + 1, "of a label at level 0");
     const glimdd_frame_t f = glimdd_scratch_open();
@@ -367,15 +366,15 @@ bdd_build(bdd_memo_t *M, BDD f, uint32_t n)
 /*
  * BD4: the state sum_y f(y) |y> of the Boolean function f, a Sylvan BDD whose variable j is qubit j, by a
  * recursion on its words: false is the zero edge, true the one edge, and a node at var is MakeEdge of its two
- * cofactors. Every label is I under low normalisation (the note's cor:bool). On the calling worker alone, with
+ * cofactors. Without X every label is I under low normalisation (the note's cor:bool); with X, which it takes
+ * since milestone M4's step U7 (design_m4.md 5), cor:bool does not hold: MakeEdge may put X-parts on labels,
+ * and a coset of a code, from the BDD of its parity checks, takes fewer nodes. On the calling worker alone, with
  * no safepoint: nothing it holds can be collected. sylvan_nodecount writes mark bits into f's nodes, so no other
  * worker may touch them while this runs (the header says what that rules out).
  */
 LIMDD
 glimdd_from_bdd(BDD f)
 {
-    /* Design 0.4: refused first, as the leaves below would return at once. */
-    if (limdd_group->spec.x) glimdd_refuse_x("glimdd_from_bdd");
     const uint32_t n = limdd_level(LIMDD_TERMINAL);
     if (f == sylvan_false) return limdd_zero_edge();
     if (f == sylvan_true) return bdd_edge_at(limdd_one_edge(), f, 0, n);

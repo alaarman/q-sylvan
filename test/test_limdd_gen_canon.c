@@ -5240,10 +5240,10 @@ ca13t5_child(const void *arg)
  * the body, LIM and stab tables (M2's "sylvan: glimdd <name> table is full", matched to there) and the weight table.
  * Last the stab table filled by root cells alone, so that the lookup that meets it is relevel's: at n = 62, k = 0,
  * q = 8, the stores of the 128 basis states on the 7 bottom qubits first, then only their lifts, level by level;
- * in Debug the child's stab lookups are read at its exit, from where the last lift began. Step T6's row:
- * glimdd_prob_qubit_one, on the zero edge (which it would answer at once) and on (I, leaf), exits 1 with the
- * message of the bit-flip family with X and comes back without it. Step T7's rows: glimdd_tower and glimdd_iqp_edge
- * with no terms and glimdd_from_bdd on true, which each would answer at once, likewise; and at k = 0 a tower term of
+ * in Debug the child's stab lookups are read at its exit, from where the last lift began. Step T6's row, inverted
+ * at M4's step U7, which lifts the refusal: glimdd_prob_qubit_one, on the zero edge (which it would answer at once)
+ * and on (I, leaf), comes back with X and without it. Step T7's rows, inverted at U7 likewise: glimdd_tower and
+ * glimdd_iqp_edge with no terms and glimdd_from_bdd on true, which each would answer at once; and at k = 0 a tower term of
  * three qubits and an IQP term of two stop the run with a message naming the term, before anything is built, where
  * the terms one qubit smaller come back (design 5: a tower takes hyperedges of at most k + 2 qubits, an IQP label
  * digits on sets of at most k + 1), and p = 3 at q = 2 stops both. All forked from main with Lace stopped.
@@ -5357,12 +5357,16 @@ ca13(void)
     printf("ca13: 10 children of step T5: glimdd_makeedge (two zero edges, two equal edges) and glimdd_from_amps come back, exit 0 and"
            " silent, with X (milestone M4, U6) and without it; glimdd_from_amps stops on 63 and 64 qubits before any leaf and reaches its first"
            " leaf on 62; q = 3 on exact weights stops at init\n");
-    /* The refusal of step T6: glimdd_prob_qubit_one, on the zero edge, which it would answer at once, and on the edge (I, leaf). */
+    /* Step T6's row, a refusal until milestone M4's step U7, which lifts it: glimdd_prob_qubit_one on the zero edge and on (I, leaf). */
     for (uint32_t edge = 0; edge < 2; edge++) {
         char name[128];
         ca13t5_case_t c = { CA13_PROB, true, edge };
         snprintf(name, sizeof(name), "ca13: glimdd_prob_qubit_one on %s with X", edge == 0 ? "the zero edge" : "(I, leaf)");
-        if (ca9_fork(ca13t5_child, &c, 1, "glimdd: glimdd_prob_qubit_one: the bit-flip family comes with milestone M4", name)) return 1;
+        if (ca9_fork(ca13t5_child, &c, 0, "", name)) return 1;
+        if (ca9_child_said[0] != '\0') {
+            fprintf(stderr, "%s: the child exited 0 but said:\n%s\n", name, ca9_child_said);
+            return 1;
+        }
         c.x = false;
         snprintf(name, sizeof(name), "ca13: glimdd_prob_qubit_one on %s without X", edge == 0 ? "the zero edge" : "(I, leaf)");
         if (ca9_fork(ca13t5_child, &c, 0, "", name)) return 1;
@@ -5371,26 +5375,31 @@ ca13(void)
             return 1;
         }
     }
-    printf("ca13: 4 children of step T6: glimdd_prob_qubit_one, on the zero edge and on (I, leaf), exits 1 with the message of the bit-flip"
-           " family with X, and comes back, exit 0 and silent, without it\n");
+    printf("ca13: 4 children of step T6: glimdd_prob_qubit_one, on the zero edge and on (I, leaf), comes back, exit 0 and silent, with X"
+           " (milestone M4, U7) and without it\n");
     /*
-     * The refusals of step T7: the builders BD2 to BD4 on inputs they would answer at once, and the stops of BD2 and BD3
-     * before they build: a term one qubit too large (and the term below it, which fits, comes back), and p = 3 at q = 2.
+     * The rows of step T7, refusals until milestone M4's step U7, which lifts them: BD2 to BD4 on inputs they would answer at once
+     * come back with X and without it; and the stops of BD2 and BD3 before they build: a term one qubit too large (and the term
+     * below it, which fits, comes back), and p = 3 at q = 2.
      */
     static const struct {
         int kind;
-        const char *what, *text;
+        const char *what;
     } builder[3] = {
-        { CA13_TOWER, "glimdd_tower with no terms", "glimdd: glimdd_tower: the bit-flip family comes with milestone M4" },
-        { CA13_IQP, "glimdd_iqp_edge with no terms", "glimdd: glimdd_iqp_edge: the bit-flip family comes with milestone M4" },
-        { CA13_BDD, "glimdd_from_bdd on true", "glimdd: glimdd_from_bdd: the bit-flip family comes with milestone M4" },
+        { CA13_TOWER, "glimdd_tower with no terms" },
+        { CA13_IQP, "glimdd_iqp_edge with no terms" },
+        { CA13_BDD, "glimdd_from_bdd on true" },
     };
     uint32_t t7 = 0;
     for (int i = 0; i < 3; i++) {
         char name[128];
         ca13t5_case_t c = { builder[i].kind, true, 0 };
         snprintf(name, sizeof(name), "ca13: %s with X", builder[i].what);
-        if (ca9_fork(ca13t5_child, &c, 1, builder[i].text, name)) return 1;
+        if (ca9_fork(ca13t5_child, &c, 0, "", name)) return 1;
+        if (ca9_child_said[0] != '\0') {
+            fprintf(stderr, "%s: the child exited 0 but said:\n%s\n", name, ca9_child_said);
+            return 1;
+        }
         c.x = false;
         snprintf(name, sizeof(name), "ca13: %s without X", builder[i].what);
         if (ca9_fork(ca13t5_child, &c, 0, "", name)) return 1;
@@ -5427,8 +5436,8 @@ ca13(void)
             t7++;
         }
     }
-    printf("ca13: %u children of step T7: glimdd_tower and glimdd_iqp_edge with no terms and glimdd_from_bdd on true exit 1 with the"
-           " message of the bit-flip family with X, and come back, exit 0 and silent, without it; a tower term of k + 3 qubits and an IQP"
+    printf("ca13: %u children of step T7: glimdd_tower and glimdd_iqp_edge with no terms and glimdd_from_bdd on true come back, exit 0"
+           " and silent, with X (milestone M4, U7) and without it; a tower term of k + 3 qubits and an IQP"
            " term of k + 2 stop the run naming the term, and the terms one qubit smaller come back; p = 3 at q = 2 stops both\n",
            t7);
     printf("ca13: tables of 4096 buckets filled through MakeEdge, each stopped with its message: the node table after %" PRIu64 " states, the body"
