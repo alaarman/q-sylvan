@@ -199,7 +199,9 @@
  *        TBX's words; min_coset's EDGE mode is step U6's.
  *   xs9  design 7.8's flag row: glimdd_stab_at of a node with KT_0 and rho at its own level computes no store
  *        (nodestab_x and the three tables' counts unmoved, flag_trivial_x moved by one) and is the trivial group; one
- *        level up it is not (lem:tlift).
+ *        level up it is not (lem:tlift). And its lift row (step U8): a lift by ST2X at k = 0 makes one root cell, one
+ *        list cell and one body cell, level by level from the leaf's trivial group in a fresh session, and at most
+ *        those, the rows shared, on the stores of the k = 0 fixture lists' nodes.
  *   xs10 the refusals of milestone M3's ST1 and ST3 lifted (design 7.1's XS10): in forked children, glimdd_node_stab and
  *        glimdd_stab_at with X come back, silent, with the stores of design fix/logs/probe_ca13.log.
  * XS0 and XS1 make no node. XS2 and XS3 compare the library's stores with brute-force stores of states the
@@ -6084,6 +6086,179 @@ xs9_u6(void)
     return 0;
 }
 
+/*
+ * design 7.8's lift row (step U8; D199 and D209 had left it to a later step): in a fresh session at k = 0, one worker, the
+ * leaf's trivial group lifted by ST2X one level at a time from level n down to level 0. Each lift makes exactly one root
+ * cell and one list cell in the stab table (the fibre element of X_level at the head of the fibre list, whose tail is the
+ * list of the store it lifts, and the rows, none here, shared) and one body cell (the X cell of X_level), moves lift_x on
+ * this worker's block by one and the LIM table not at all; the store it gives has no rows and the t = n - level fibres
+ * X_level, ..., X_(n - 1), each its own element (lem:tlift). A second lift of the same store finds the handle again and
+ * makes no cell (lift_x moves by at most one, as STABEXT is a lossy cache, D165). Then the stores of the nodes of every
+ * fixture list at k = 0 (built as 7.11 rule 1 says), most of them with rows, lifted the same way from each node's var down
+ * to level 0: at k = 0 a lift keeps the rows, so the lifted store has the same row list (the same word0) and X_level's
+ * fibre element at the head of its fibre list, whose tail is the fibre list of the store it lifts, and t one more. So a
+ * lift makes at most one root cell, one list cell and one body cell, each of which another store's lift may have made
+ * already (stores and lifts share cells), the LIM table not at all, and moves lift_x by at most one, and by one where it
+ * made a cell; over the part some lift of a store with rows makes both stab cells.
+ */
+typedef struct {
+    xs_run_t *X;
+    uint64_t lifts;
+    uint32_t cell;
+    uint64_t node_lifts, row_lifts, row_new;
+} xs9lift_ctx_t;
+
+static int
+xs9_lift_session(const lgs_session_t *S)
+{
+    xs9lift_ctx_t *ctx = (xs9lift_ctx_t *)S->ctx;
+    xs_run_t *X = ctx->X;
+    test_assert(glimdd_session.x && S->k == 0);
+    uint64_t h = GLIMDD_STAB_TRIVIAL;
+    for (uint32_t l = S->n; l-- > 0;) {
+        snprintf(X->where, sizeof(X->where), "(%u,0,%u,X) the lift row, the lift to level %u", S->n, S->q, l);
+        size_t b0 = 0, l0 = 0, s0 = 0, b1 = 0, l1 = 0, s1 = 0, b2 = 0, l2 = 0, s2 = 0;
+        const uint64_t c0 = XS_OWN(lift_x);
+        glimdd_table_counts(&b0, &l0, &s0);
+        const uint64_t g = glimdd_stab_lift1_x(h, l);
+        glimdd_table_counts(&b1, &l1, &s1);
+        const uint64_t c1 = XS_OWN(lift_x);
+        xs_check(X, s1 == s0 + 2 && b1 == b0 + 1 && l1 == l0, "a lift at k = 0 did not make one root cell, one list cell and one body cell");
+        xs_check(X, c1 == c0 + 1, "lift_x did not move by one");
+        const glimdd_frame_t f = glimdd_scratch_open();
+        const glimdd_xdata_t D = glimdd_xdata_load(g, l);
+        bool form = D.L.nrows == 0 && D.t == S->n - l;
+        for (uint32_t i = 0; form && i < D.t; i++) {
+            glimdd_xmask_t want;
+            memset(&want, 0, sizeof(want));
+            glimdd_xmask_flip(&want, l + i);
+            form = glimdd_xmask_cmp(&D.R[i], &want) == 0 && glimdd_xmask_cmp(&D.th[i].x, &want) == 0 && D.th[i].p == 0;
+            for (uint32_t c = 0; form && c < glimdd_level_M(l); c++) form = D.th[i].d[c] == 0;
+        }
+        glimdd_scratch_close(f);
+        xs_check(X, form, "the lifted store is not <X_level, ..., X_(n - 1)> with no rows");
+        const uint64_t g2 = glimdd_stab_lift1_x(h, l);
+        glimdd_table_counts(&b2, &l2, &s2);
+        xs_check(X, g2 == g && s2 == s1 && b2 == b1 && l2 == l1 && XS_OWN(lift_x) <= c1 + 1, "a second lift of the same store made a cell or another handle");
+        h = g;
+        ctx->lifts++;
+    }
+    return 0;
+}
+
+/* The lift row on the stores of a fixture list's nodes at k = 0, each lifted level by level from its var down to 0. */
+static int
+xs9_lift_rows_session(const lgs_session_t *S)
+{
+    xs9lift_ctx_t *ctx = (xs9lift_ctx_t *)S->ctx;
+    xs_run_t *X = ctx->X;
+    const lgm4_cell_t *c = &lgm4_cell[ctx->cell];
+    test_assert(glimdd_session.x && S->k == 0 && c->k == 0 && c->nnode <= XS_FIX_MAX_NODES);
+    xs_fix_list_t *C = (xs_fix_list_t *)calloc(1, sizeof(xs_fix_list_t));
+    test_assert(C != NULL);
+    C->part = "xs9";
+    C->n = c->n;
+    C->k = c->k;
+    C->q = c->q;
+    C->nnode = c->nnode;
+    C->rec = &lgm4_node[c->node];
+    xs_fix_build_checked(X, C);
+    for (uint32_t i = 0; i < C->nnode; i++) {
+        if (!C->built[i]) continue;
+        const uint32_t var = limdd_node_var(C->t[i]);
+        uint64_t h = glimdd_node_stab(C->t[i]);
+        for (uint32_t l = var; l-- > 0;) {
+            snprintf(X->where, sizeof(X->where), "(%u,0,%u,X) the lift row, node record %u (var %u) lifted to level %u", c->n, c->q, i, var, l);
+            uint64_t h0 = 0, h1 = 0, g0 = 0, g1 = 0, f0 = 0, f1 = 0;
+            if (h != GLIMDD_STAB_TRIVIAL) glimdd_stab_cell(h, &h0, &h1);
+            size_t b0 = 0, l0 = 0, s0 = 0, b1 = 0, l1 = 0, s1 = 0;
+            const uint64_t c0 = XS_OWN(lift_x);
+            glimdd_table_counts(&b0, &l0, &s0);
+            const uint64_t g = glimdd_stab_lift1_x(h, l);
+            glimdd_table_counts(&b1, &l1, &s1);
+            const uint64_t c1 = XS_OWN(lift_x);
+            const bool made = s1 != s0 || b1 != b0;
+            xs_check(X, s1 <= s0 + 2 && b1 <= b0 + 1 && l1 == l0, "a lift at k = 0 made more than one root cell, one list cell and one body cell, or a label");
+            xs_check(X, c1 <= c0 + 1 && (!made || c1 == c0 + 1), "lift_x moved by more than one, or not at all where the lift made a cell");
+            bool form = g > GLIMDD_STAB_TRIVIAL;
+            if (form) {
+                glimdd_stab_cell(g, &g0, &g1);
+                glimdd_stab_cell(g1 & GLIMDD_INDEX_MASK, &f0, &f1);
+                form = g0 == h0 && ((g1 >> 55) & 0xff) == l && ((g1 >> 47) & 0xff) == ((h1 >> 47) & 0xff) + 1 &&
+                       (g1 & GLIMDD_INDEX_MASK) != 0 && f1 == (h1 & GLIMDD_INDEX_MASK);
+            }
+            if (form) {
+                const glimdd_frame_t f = glimdd_scratch_open();
+                const glimdd_xdata_t D = glimdd_xdata_load(g, l);
+                glimdd_xmask_t want;
+                memset(&want, 0, sizeof(want));
+                glimdd_xmask_flip(&want, l);
+                form = D.t > 0 && glimdd_xmask_cmp(&D.R[0], &want) == 0 && glimdd_xmask_cmp(&D.th[0].x, &want) == 0 && D.th[0].p == 0;
+                for (uint32_t m = 0; form && m < glimdd_level_M(l); m++) form = D.th[0].d[m] == 0;
+                glimdd_scratch_close(f);
+            }
+            xs_check(X, form, "the lift does not share the store's row list, or its fibre list is not X_level over the store's");
+            ctx->node_lifts++;
+            if ((h0 >> 40) > 0) {
+                ctx->row_lifts++;
+                if (s1 == s0 + 2) ctx->row_new++;
+            }
+            h = g;
+        }
+    }
+    free(C);
+    return 0;
+}
+
+static int
+xs9_lift(void)
+{
+    xs_run_t X;
+    memset(&X, 0, sizeof(X));
+    X.part = "xs9";
+    xs9lift_ctx_t ctx = { &X, 0, 0, 0, 0, 0 };
+    uint64_t checks = 0, fails = 0;
+    /* q = 2 exact and q = 3 on floats; at two words a session whose levels lie on both sides of qubit 64 too. */
+    static const xs_cell_t lc[] = { { 8, 0, 2 }, { 8, 0, 3 }, { 70, 0, 2 } };
+    uint32_t sessions = 0;
+    for (uint32_t c = 0; c < sizeof(lc) / sizeof(lc[0]); c++) {
+        if (lc[c].n > 64 * LIMDD_PAULI_WORDS) continue;
+        lgs_session_t S = lgs_session_of(lc[c].n, lc[c].k, lc[c].q, 8 % lc[c].q == 0 ? QISQ2_MAP : COMP_HASHMAP, xs9_lift_session);
+        S.x = true;
+        S.workers = 1;
+        S.ctx = &ctx;
+        if (lgs_session_run(&S)) return 1;
+        sessions++;
+    }
+    uint32_t cells = 0;
+    for (uint32_t c = 0; c < LGM4_N_CELL; c++) {
+        const lgm4_cell_t *cl = &lgm4_cell[c];
+        if (cl->k != 0 || cl->nnode == 0) continue;
+        ctx.cell = c;
+        lgs_session_t S = lgs_session_of(cl->n, 0, cl->q, 8 % cl->q == 0 ? QISQ2_MAP : COMP_HASHMAP, xs9_lift_rows_session);
+        S.x = true;
+        S.workers = 1;
+        S.ctx = &ctx;
+        if (lgs_session_run(&S)) {
+            fprintf(stderr, "xs9: the lift row on fixture cell (%u,0,%u,X) failed\n", cl->n, cl->q);
+            return 1;
+        }
+        cells++;
+    }
+    char line[800];
+    snprintf(line, sizeof(line),
+             "xs9: design 7.8's lift row in %u fresh sessions of one worker at k = 0: %" PRIu64 " lifts by ST2X from the leaf's trivial group"
+             " level by level, each one root cell, one list cell and one body cell, lift_x moved by one, the store <X_level, ...,"
+             " X_(n - 1)>; a second lift of each the same handle and no cell. In %u more, the k = 0 fixture lists: %" PRIu64 " lifts of"
+             " their nodes' stores level by level (%" PRIu64 " of stores with rows, %" PRIu64 " of those making both stab cells), each at"
+             " most one root cell, one list cell and one body cell, the rows shared and X_level over the store's fibre list",
+             sessions, ctx.lifts, cells, ctx.node_lifts, ctx.row_lifts, ctx.row_new);
+    xs_line(&X, &checks, &fails, line);
+    test_assert(ctx.lifts > 0 && ctx.row_lifts > 0 && ctx.row_new > 0);
+    test_assert(X.fails == 0);
+    return 0;
+}
+
 static int
 xs9(void)
 {
@@ -6111,12 +6286,13 @@ xs9(void)
     snprintf(line, sizeof(line),
              "xs9: the flag row of design 7.8 on %" PRIu64 " nodes with KT_0 and rho of %" PRIu64 " cells' lists: read at their"
              " own level, the trivial group with nodestab_x and the three tables' counts unmoved and flag_trivial_x moved by"
-             " one; %" PRIu64 " of them read one level up, not trivial (ST2X). The SN0 and swap rows follow (U6); the lift row is left to U9",
+             " one; %" PRIu64 " of them read one level up, not trivial (ST2X). The SN0 and swap rows follow (U6), then the lift row (U8)",
              K.flagged, K.cells, K.lifted);
     xs_line(&X, &checks, &fails, line);
     test_assert(K.flagged > 0 && K.lifted > 0);
     test_assert(X.fails == 0);
-    return xs9_u6();
+    if (xs9_u6()) return 1;
+    return xs9_lift();
 }
 
 /* --- XS10: the refusals lifted ---------------------------------------------------------------------- */

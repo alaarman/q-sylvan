@@ -26,7 +26,8 @@
  *         X-parts, in both orders and with one target: the node's high label is the least of the brute-force class
  *         of its own children with its high label, the twisted coset with it (lgo_class_brute); (b) the paper
  *         issues' regressions of design 1.9 and 7.6, built by hand below the top call: exa:prop14-fails (b) and (c),
- *         exa:omega2q (a) and (c) (exact at q = 2; floats at q = 4 and q = 8), issue 9, and ME2's dead low branch.
+ *         exa:omega2q (a) and (c) (exact at q = 2; floats at q = 4 and q = 8; in (c) the second state over the same
+ *         child, L1 = w_4q^3 X, reaches the first state's target by the twisted run), issue 9, and ME2's dead low branch.
  *   xc2   on xc1's stream: a call skips iff its state is skippable (lgo_skippable); the edge denotes the input
  *         (prop:deposit, on dense vectors); with one target the twisted route rebuilt by hand, X_var (I (x) B) on
  *         MakeEdge of (I, B^-1 A), gives the same edge (lem:noswap, rem:makeedge (6)).
@@ -62,8 +63,9 @@
  *         SN, RD and BD1 to BD4 on sessions with X write no word of the image's writable segments (D90).
  *   xc14  forked children: glimdd_edge_canonical, glimdd_makeedge and BD1 (U6), glimdd_prob_qubit_one, glimdd_tower,
  *         glimdd_iqp_edge and glimdd_from_bdd (U7) in sessions with X come back, exit 0 and silent (the inversion of
- *         milestone M3's refusals); the stab table filled by lifts alone and by NodeStab's stores, the body table by
- *         fibre bodies, one worker and 4096 buckets each: exit 1 with M2's message.
+ *         milestone M3's refusals); the stab table filled by lifts alone (of basis states; and of products of |0> and
+ *         |+>, each lift's fibre list walked) and by NodeStab's stores, the body table by fibre bodies, one worker and
+ *         4096 buckets each: exit 1 with M2's message.
  * XC12 is a later step's (U8).
  *
  * R2'S NODE ORDER (design 7.11). R2 orients a node with two node children by their indices, which follow creation
@@ -1700,8 +1702,12 @@ xc1b_session(const lgs_session_t *S)
         break;
     }
     case 3: {
-        /* exa:omega2q (c) at k = 0 with X: the child |0> + 2|1>, the edge (2 X_1, n0) over n0 = |0> + |1>/2, and the high
-         * label w_4q X_1: the untwisted candidate w_4q X_1 wins. */
+        /*
+         * exa:omega2q (c) at k = 0 with X: the child |0> + 2|1>, the edge (2 X_1, n0) over n0 = |0> + |1>/2, and the high
+         * label w_4q X_1: the untwisted candidate w_4q X_1 wins. Then the second state over the same child, L1 = w_4q^3 X_1
+         * (D255, D257): its untwisted candidate w_4q^3 X_1 loses to the twisted one, w_4q^-3 X_1 = w_4q X_1 modulo <w_q>, so
+         * the twisted run takes it to the first state's target, the union issue 2 is about. One target, no R2 decision.
+         */
         const uint32_t q = glimdd_session.q;
         snprintf(X->where, sizeof(X->where), "exa:omega2q (c) at (0,%u,X)", q);
         const LIMDD_TARG n0 = limdd_makenode_flags(1, one, limdd_bundle(glimdd_lim_scalar(xc_w(1, 0, 2)), LIMDD_TERMINAL), 0x1);
@@ -1716,6 +1722,18 @@ xc1b_session(const lgs_session_t *S)
                  "the node is not 1.9's (I -> n0, w_4q X_1 -> n0), KT_0");
         xc_check(X, live && limdd_label(e) == a, "the root is not 2 X_1");
         xc_check(X, live && glimdd_node_stab(limdd_target(e)) == GLIMDD_STAB_TRIVIAL, "the node's store is not trivial");
+        const LIMDD lo2 = limdd_bundle(a, n0), hi2 = limdd_bundle(glimdd_lim_scalar(xc_root_weight(two, 4 * q, 3)), n0);
+        const LIMDD e2 = xc_makeedge(0, lo2, hi2, &c2);
+        const bool live2 = !limdd_edge_is_zero(e2);
+        xc_check(X, live && live2 && limdd_target(e2) == limdd_target(e),
+                 "the second state, L1 = w_4q^3 X_1, reaches another target than the first (issue 2's union)");
+        xc_check(X, c2 == LGM4_ME_TWIST, "the second state's call does not end with the twisted candidate taken");
+        lgo_cx in2[4], got2[4];
+        xc_state(lo2, 1, in2);
+        xc_state(hi2, 1, in2 + 2);
+        xc_state(e2, 0, got2);
+        xc_check(X, xc_veq(got2, in2, 4), "the second state's edge does not denote its state");
+        xc_check(X, live2 && xc_root_least(e2), "the second state's root is not the least of its coset under the node's store (def:snf)");
         break;
     }
     case 4: {
@@ -1771,7 +1789,8 @@ xc1b(void)
     char line[600];
     snprintf(line, sizeof(line), "xc1 (b): the regressions of design 1.9 and 7.6, %" PRIu64 " rows built by hand below the top call:"
              " exa:prop14-fails (b) one edge, (c) one target with roots I and X_1 (issue 1); exa:omega2q (a) one target and Z_C = <w_4>,"
-             " each root the least of its coset by brute force; (c) the untwisted w_4q X_1 at q = 2 exact, 4 and 8 on floats (issue 2);"
+             " each root the least of its coset by brute force; (c) the untwisted w_4q X_1 at q = 2 exact, 4 and 8 on floats, and"
+             " w_4q^3 X_1 over the same child to the same target by the twisted run (issue 2);"
              " issue 9; ME2's dead low branch",
              ctx.rows);
     xc_line(&X, &c, &f, line);
@@ -3410,7 +3429,8 @@ enum {
     XC14_PROB,                  /* step U7's rows: RD4, BD2, BD3, BD4 */
     XC14_TOWER,
     XC14_IQP,
-    XC14_BDD
+    XC14_BDD,
+    XC14_FULL_FIBRE             /* the stab table filled through fibre lists, every lift walked (D254, D257) */
 };
 
 typedef struct {
@@ -3431,6 +3451,48 @@ xc14_fill_fn(uint64_t y, void *ctx)
     uint64_t r = F->seed ^ (y * UINT64_C(0x9E3779B97F4A7C15));
     r = lgs_mix(r);
     return r % 3 != 0 ? EVBDD_ZERO : glimdd_phase((uint32_t)((r >> 8) % F->q));
+}
+
+/*
+ * The walk of a store h that a lift made at level (design 6's two kinds of cell, qsylvan_glimdd_module.h): a root cell at
+ * that level with at least one fibre (a lift with X adds X at its level), whose fibre list holds its t cells, each a
+ * list cell with a body, and ends at 0. 0 if so; 1 with *why saying what is wrong. It reads cells and changes nothing.
+ */
+static int
+xc14_fibre_walk(uint64_t h, uint32_t level, const char **why)
+{
+    *why = "";
+    const uint64_t size = llmsset_get_size(glimdd_session.stab);
+    if (h < 2 || h >= size) {
+        *why = "the handle is no bucket of the stab table";
+        return 1;
+    }
+    uint64_t w0 = 0, w1 = 0;
+    glimdd_stab_cell(h, &w0, &w1);
+    const uint64_t t = (w1 >> 47) & 0xff;
+    if (((w1 >> 46) & 1) != 1 || ((w1 >> 55) & 0xff) != level || t == 0) {
+        *why = "the handle is no root cell at the level with a fibre";
+        return 1;
+    }
+    uint64_t i = w1 & GLIMDD_INDEX_MASK;
+    for (uint64_t c = 0; c < t; c++) {
+        if (i < 2 || i >= size) {
+            *why = "the fibre list ends before its t cells";
+            return 1;
+        }
+        uint64_t a = 0, b = 0;
+        glimdd_stab_cell(i, &a, &b);
+        if (b >= (UINT64_C(1) << 40) || (a & GLIMDD_INDEX_MASK) == 0) {
+            *why = "a cell of the fibre list is no list cell with a body";
+            return 1;
+        }
+        i = b;
+    }
+    if (i != 0) {
+        *why = "the fibre list does not end at 0 after its t cells";
+        return 1;
+    }
+    return 0;
 }
 
 static int
@@ -3500,6 +3562,38 @@ xc14_session(const lgs_session_t *S)
             for (uint32_t s = 0; s < 128; s++) h[s] = glimdd_stab_extend_x(h[s], l, l + 1);
         break;
     }
+    case XC14_FULL_FIBRE: {
+        /*
+         * 4 stores first (|0> on qubit l, l = 0 .. 3, each a node over the leaf), then those of the 128 products of |0> and
+         * |+> on the 7 bottom qubits (|+> where s has a bit), each with a fibre list of its own, so that every lift makes a
+         * fibre head and then a root cell; then only their lifts, level by level, each walked, until the table is full.
+         * Without the walk a fibre list's lookup at the full table left unchecked goes unseen (D254).
+         */
+        const uint32_t n = S->n, b = n - 7;
+        for (uint32_t l = 0; l < 4; l++) (void)glimdd_node_stab(limdd_makenode_flags(l, one, zero, glimdd_tflags(l, one, zero)));
+        uint64_t h[128] = { 0 };
+        for (uint32_t s = 0; s < 128; s++) {
+            LIMDD e = one;
+            for (uint32_t l = n; l-- > b;) {
+                const LIMDD hi = ((s >> (n - 1 - l)) & 1u) != 0 ? e : zero;
+                e = limdd_bundle(LIMDD_LIM_IDENTITY, limdd_makenode_flags(l, e, hi, glimdd_tflags(l, e, hi)));
+            }
+            h[s] = glimdd_node_stab(limdd_target(e));
+        }
+        size_t bc = 0, lc = 0, sc = 0;
+        glimdd_table_counts(&bc, &lc, &sc);
+        fprintf(stderr, "xc14: lifts begin after %zu stab cells\n", sc);
+        for (uint32_t l = b; l-- > 0;)
+            for (uint32_t s = 0; s < 128; s++) {
+                h[s] = glimdd_stab_extend_x(h[s], l, l + 1);
+                const char *why = "";
+                if (xc14_fibre_walk(h[s], l, &why) != 0) {
+                    fprintf(stderr, "xc14: the lift of product %u to level %u gave the store %" PRIu64 ": %s\n", s, l, h[s], why);
+                    return 1;
+                }
+            }
+        break;
+    }
     default: {
         /* States built by BD1 and the stores of every node they reach, until the table named fills. */
         xc14_fill_t F = { 1, S->q };
@@ -3525,6 +3619,7 @@ xc14_child(const void *arg)
     switch (c.kind) {
     case XC14_BD1: S = lgs_session_of(6, 0, 4, QISQ2_MAP, xc14_session); break;
     case XC14_FULL_LIFT:
+    case XC14_FULL_FIBRE:
         S = lgs_session_of(62, 0, 8, QISQ2_MAP, xc14_session);
         S.stab_t = 4096;
         break;
@@ -3587,19 +3682,22 @@ xc14(void)
     static const struct {
         int kind;
         const char *what, *text;
-    } full[3] = { { XC14_FULL_LIFT, "the stab table filled by lifts alone", "sylvan: glimdd stab table is full" },
+    } full[4] = { { XC14_FULL_LIFT, "the stab table filled by lifts alone", "sylvan: glimdd stab table is full" },
+                  { XC14_FULL_FIBRE, "the stab table filled by lifts of products of |0> and |+>, each lift's fibre list walked",
+                    "sylvan: glimdd stab table is full" },
                   { XC14_FULL_STORE, "the stab table filled by NodeStab's stores", "sylvan: glimdd stab table is full" },
                   { XC14_FULL_BODY, "the body table filled through BD1 and NodeStab's fibres", "sylvan: glimdd body table is full" } };
-    for (uint32_t i = 0; i < 3; i++) {
+    for (uint32_t i = 0; i < 4; i++) {
         const xc14_case_t c = { full[i].kind, 0 };
         if (xc14_fork(xc14_child, &c, 1, full[i].text, full[i].what)) return 1;
-        if (full[i].kind == XC14_FULL_LIFT && strstr(xc14_said, "xc14: lifts begin") == NULL) {
+        if ((full[i].kind == XC14_FULL_LIFT || full[i].kind == XC14_FULL_FIBRE) && strstr(xc14_said, "xc14: lifts begin") == NULL) {
             fprintf(stderr, "xc14: %s: the table filled before the lifts began:\n%s\n", full[i].what, xc14_said);
             return 1;
         }
     }
-    printf("xc14: 3 children of one worker and tables of 4096 buckets with X, each stopped with M2's message: the stab table by lifts alone"
-           " (ST2X, after the stores of 128 basis states), by NodeStab's stores, and the body table through BD1 and NodeStab\n");
+    printf("xc14: 4 children of one worker and tables of 4096 buckets with X, each stopped with M2's message: the stab table by lifts alone"
+           " (ST2X, after the stores of 128 basis states; and after 4 stores and those of 128 products of |0> and |+>, each lift's fibre"
+           " list walked), by NodeStab's stores, and the body table through BD1 and NodeStab\n");
     return 0;
 }
 
