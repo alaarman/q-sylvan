@@ -403,6 +403,38 @@ sylvan_test_warnings(test_limdd_gen_xgc)
 
 add_test(NAME test_limdd_gen_xgc COMMAND test_limdd_gen_xgc)
 
+# Milestone M5 of the generalised LIMDD, gates and operations (design_m5.md 6): the gates and
+# operations of qsylvan_glimdd_gates.h and _arith.h against dense vectors and the canonical builds
+# of their results (limdd_gen_oracle_m5.h). Each with ctest's default timeout made explicit.
+add_executable(test_limdd_gen_ops)
+target_sources(test_limdd_gen_ops PRIVATE test_limdd_gen_ops.c)
+target_link_libraries(test_limdd_gen_ops PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_gen_ops PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_gen_ops)
+
+add_test(NAME test_limdd_gen_ops COMMAND test_limdd_gen_ops)
+set_tests_properties(test_limdd_gen_ops PROPERTIES TIMEOUT 1500)
+
+# Random circuits: the Pauli LIMDD at (0,2,X), the EVDD at q = 1, monotonicity and worker counts.
+add_executable(test_limdd_gen_circ)
+target_sources(test_limdd_gen_circ PRIVATE test_limdd_gen_circ.c)
+target_link_libraries(test_limdd_gen_circ PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_gen_circ PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_gen_circ)
+
+add_test(NAME test_limdd_gen_circ COMMAND test_limdd_gen_circ)
+set_tests_properties(test_limdd_gen_circ PROPERTIES TIMEOUT 1500)
+
+# Collections inside the gates and operations, worker counts and full tables.
+add_executable(test_limdd_gen_opsgc)
+target_sources(test_limdd_gen_opsgc PRIVATE test_limdd_gen_opsgc.c)
+target_link_libraries(test_limdd_gen_opsgc PRIVATE qsylvan::sylvan)
+target_compile_features(test_limdd_gen_opsgc PRIVATE c_std_11)
+sylvan_test_warnings(test_limdd_gen_opsgc)
+
+add_test(NAME test_limdd_gen_opsgc COMMAND test_limdd_gen_opsgc)
+set_tests_properties(test_limdd_gen_opsgc PROPERTIES TIMEOUT 1500)
+
 # ── Q-Sylvan QMDD tests ──────────────────────────────────────────────────────
 
 foreach(_qmdd_test

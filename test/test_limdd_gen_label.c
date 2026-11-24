@@ -3196,7 +3196,7 @@ table_check(const session_t *S)
     test_assert(g->ctl_at == glimdd_lim_ctl_at && g->apply_basis == glimdd_lim_apply_basis);
     test_assert(g->flip_at == (S->x ? glimdd_lim_flip_at : NULL));
     test_assert(g->stab_of_node != NULL && g->stab_extend != NULL && g->min_coset != NULL);
-    test_assert(g->gate_label == NULL && g->split_gate == NULL && g->cofactors == NULL);
+    test_assert(g->gate_label != NULL && g->split_gate != NULL && g->cofactors == NULL);
     /* The collector's eight entries, all M2's since step S8 (design 4.3), and the floors as init leaves them. */
     test_assert(g->gc_mark_lim == glimdd_lim_mark && g->gc_mark_stab == glimdd_stab_mark);
     test_assert(g->gc_remap_weights == glimdd_label_remap_weights);

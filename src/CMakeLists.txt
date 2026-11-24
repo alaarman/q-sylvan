@@ -83,6 +83,9 @@ target_sources(qsylvan
     qsylvan_glimdd_gf2.c
     qsylvan_glimdd_xstab.c
     qsylvan_glimdd_r4x.c
+    # Milestone M5: gates and operations.
+    qsylvan_glimdd_gates.c
+    qsylvan_glimdd_arith.c
     qsylvan_bqd.c
     qsylvan_bqd_ops.c
     qsylvan_bqd_gates.c
@@ -159,6 +162,8 @@ target_sources(qsylvan
       qsylvan_glimdd_gf2.h
       qsylvan_glimdd_xstab.h
       qsylvan_glimdd_r4x.h
+      qsylvan_glimdd_gates.h
+      qsylvan_glimdd_arith.h
       "${CMAKE_CURRENT_BINARY_DIR}/sylvan_config.h"
 )
 

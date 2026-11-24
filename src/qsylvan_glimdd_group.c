@@ -26,6 +26,7 @@
 #include <string.h>
 
 #include "qsylvan_glimdd_canon.h"
+#include "qsylvan_glimdd_gates.h"
 #include "qsylvan_glimdd_group.h"
 #include "qsylvan_glimdd_label.h"
 #include "qsylvan_glimdd_module.h"
@@ -127,6 +128,8 @@ glimdd_init(size_t nqubits, size_t body_tablesize, size_t lim_tablesize, size_t 
     glimdd_canon_session_init();
     /* Milestone M4's part, after it: its session block, for X in the group; no cell, no allocation. */
     glimdd_x_session_init();
+    /* Milestone M5's part, after M4's: the gates' test hook off; no cell, no allocation. */
+    glimdd_gates_session_init();
 }
 
 static void
@@ -136,6 +139,8 @@ glimdd_quit(void)
     glimdd_canon_session_quit();
     /* Then milestone M4's: every worker's X counter block. */
     glimdd_x_session_quit();
+    /* Then milestone M5's: every worker's gate counter block. */
+    glimdd_gates_session_quit();
     glimdd_label_quit();
     glimdd_sets_quit();
 }
@@ -337,7 +342,8 @@ glimdd_group(limdd_group_spec_t spec)
     g->stab_extend       = spec.x ? glimdd_stab_extend_x : glimdd_stab_extend_diag;
     g->min_coset         = spec.x ? glimdd_min_coset_x : glimdd_min_coset_diag;
 
-    /* gate_label, split_gate, cofactors (M5). */
+    g->gate_label        = glimdd_gate_label;
+    g->split_gate        = glimdd_split_gate;
     return g;
 }
 
