@@ -20,11 +20,15 @@
  * every other function of the file as a stub that names the step replacing it (design 0.5) and stops
  * the run; no function of milestones M1 to M4 calls one of them. Step V1 replaces the stubs of the
  * group's two entries, the gate codes, the phase of a gate id and the angle snap; step V2 the update
- * of a root label by a gate of the group.
+ * of a root label by a gate of the group; step V3 the diagonal recursion and the public phase gate;
+ * step V4 the recursion of a one-qubit gate at its target, with no control; step V5, which leaves no
+ * stub, the recursion with controls above the target, the controls below it by projections and sums,
+ * the swap, and the public gate calls with their dispatch.
  *
  * The only mutable state is the counter blocks, one per worker behind a thread-local pointer, and the
  * hook's word, on a line of its own, which the session's init and the tests (test_limdd_gen_opsgc, and
- * op0 of test_limdd_gen_ops) write between operations only. No lock.
+ * op0 and op13 of test_limdd_gen_ops) write between operations only. No lock. The recursions share results
+ * through Sylvan's operation cache only, keyed on protected edges and integers (design 0.4, 5.3).
  */
 
 #include <assert.h>
@@ -41,8 +45,10 @@
 #include <sylvan_platform.h>
 
 #include "qsylvan_gates.h"
+#include "qsylvan_glimdd_arith.h"
 #include "qsylvan_glimdd_gates.h"
 #include "qsylvan_glimdd_label.h"
+#include "qsylvan_glimdd_ops.h"
 #include "qsylvan_glimdd_scratch.h"
 #include "qsylvan_glimdd_sets.h"
 #include "qsylvan_limdd_gc.h"
@@ -50,14 +56,6 @@
 
 /* M5 makes cells only through M1's makenode and M2's interning routines, as M3 (design 5.7). */
 #pragma GCC poison llmsset_lookup llmsset_index_to_ptr glimdd_lookup
-
-/* A function of this file before its step: says so and stops the run. */
-static SYLVAN_NORETURN void
-gates_not_landed(const char *what, const char *step)
-{
-    fprintf(stderr, "glimdd: %s: %s of milestone M5 has not landed\n", what, step);
-    exit(1);
-}
 
 /* --- Argument checks (design 1.1) ------------------------------------------------------------ */
 
@@ -468,86 +466,590 @@ glimdd_apply_label(LIMDD e, LIMDD_LIM U)
 
 /* --- The recursions: steps V3, V4 and V5 ----------------------------------------------------- */
 
-TASK_IMPL_3(LIMDD, glimdd_diag_task, LIMDD, e, uint64_t, A, uint64_t, code)
+/*
+ * The first lines of each of M5's tasks (design 5.1, 5.4): a safepoint, where the task joins a collection
+ * that another worker has opened; the test hook while its word is set; and in Debug builds no scratch frame
+ * open, as qsylvan_glimdd_scratch.h lets a task assert at its entry. The task's only live values there are
+ * its arguments, which its caller keeps on the refs.
+ */
+#define GATES_TASK_ENTRY()                                                                         \
+    do {                                                                                           \
+        sylvan_gc_test();                                                                          \
+        if (glimdd_gates_gc_line.every != 0) CALL(glimdd_gates_gc_hook);                           \
+        assert(glimdd_scratch_depth() == 0);                                                       \
+    } while (0)
+
+/*
+ * ThreadSanitizer builds only (D284): Lace's hand-off of a spawned task to a thief, and of its result back,
+ * which TSan does not see (D82 (b)), shown on M3's hashed marks (canon.h) under two ids that no cache uses.
+ * The owner gives the spawn mark of the spawned task's arguments before SPAWN and takes their done mark
+ * after SYNC; each task takes the spawn mark of its own arguments first and gives their done mark before it
+ * returns. Other builds compile none of it.
+ */
+#define GLIMDD_MARK_DG_SPAWN (UINT64_MAX - 1)
+#define GLIMDD_MARK_DG_DONE (UINT64_MAX - 2)
+
+/* The qubits of a list, ascending, into q; returns how many there are (0 to 4). */
+static uint32_t
+qlist_unpack(uint64_t A, uint32_t q[4])
 {
+    uint32_t nq = 0;
+    while (A != 0 && nq < 4) {
+        q[nq++] = glimdd_qlist_first(A);
+        A = glimdd_qlist_rest(A);
+    }
+    return nq;
+}
+
+/*
+ * The label l applied to the state of the edge c, on c's target: the zero edge for a zero c, and for a
+ * product that the weight table merges with 0, since a live target carries no zero label.
+ */
+static LIMDD
+label_times_edge(LIMDD_LIM l, LIMDD c)
+{
+    if (limdd_edge_is_zero(c)) return limdd_zero_edge();
+    if (l == LIMDD_LIM_IDENTITY) return c;
+    const LIMDD_LIM m = glimdd_lim_mul(l, limdd_label(c));
+    return m == LIMDD_LIM_ZERO ? limdd_zero_edge() : limdd_bundle(m, limdd_target(c));
+}
+
+/* The least qubit a label acts on, from the summary of its bucket (no cell read): 255 for an empty body. */
+static uint32_t
+label_top(LIMDD_LIM l)
+{
+    uint32_t top = 255, nnz = 0;
+    bool has_x = false, has_low = false;
+    glimdd_lim_summary(l, &top, &has_x, &has_low, &nnz);
+    return top;
+}
+
+/* A result of glimdd_diag_task as it leaves the task: under ThreadSanitizer the done mark of its arguments first. */
+static inline LIMDD
+dg_done(LIMDD e, uint64_t A, uint64_t code, LIMDD res)
+{
+    GLIMDD_MARK_GIVE(GLIMDD_MARK_DG_DONE, e, A, code, 0);
     (void)e;
     (void)A;
     (void)code;
-    gates_not_landed("glimdd_diag_task", "V3");
+    return res;
 }
 
-TASK_IMPL_3(LIMDD, glimdd_gate_task, LIMDD, e, uint64_t, code, uint32_t, target)
+/*
+ * DG (design 2.3; the note's lem:recurse and cor:recurse-canon (i)). The diagonal gate named by code on the
+ * qubits of the list A, applied to e, which is read at a level at or above A's first qubit: on the basis
+ * states where the qubits of A but its last all read 1, it multiplies by w0 where the last reads 0 and by
+ * w1 where it reads 1, (w0, w1) the code's two weights; elsewhere it changes nothing. So the controlled
+ * phase whose target applies w_m^j has the weights 1 and w_m^j, the projector P_b on one qubit 1 - b and b,
+ * and a diagonal gate id the two diagonal entries of its matrix.
+ *   DG1  SG for a diagonal gate (lem:hoist): outer, made of every digit, the X-part off A and on exact
+ *        weights the scalar, commutes with the gate, so the task works on (inner, t), inner = outer^-1 l,
+ *        and multiplies outer back. outer stays on the refs inside the edge (outer, t) across that call.
+ *   DG2  var, the level of this step: the least of the target's level, the first qubit inner acts on, and
+ *        A's first qubit; nothing acts above var (lem:recurse (i)). For a diagonal gate inner is a scalar
+ *        times flips on A, so its first qubit is never above A's; the general rule is the one V4 and V5
+ *        share. var follows from the key, which so needs no level.
+ *   DG3  the cache, keyed on (e, A, code): within a table epoch e's handle names its label and its target,
+ *        and A and the code are integers, so the key holds no weight index (design 5.3).
+ *   DG4  e's two halves at var (lem:split; lem:recurse (ii)): at a node its two edges, exchanged by the
+ *        label's flip there; at a level e skips, both from e's own target.
+ *   DG5  var is A's last qubit: the halves times w0 and w1, read from the code here, where they are used
+ *        (lem:recurse (iii)(d)); a weight 0, as a projector has, makes the zero half, which MakeEdge turns
+ *        into a dead branch.
+ *   DG6  var is a control: the 0-half stays as it is, and the 1-half recurses on A without var, by CALL
+ *        ((iii)(b)).
+ *   DG7  var lies above A: both halves recurse on A, the high one spawned and the low one called ((iii)(a)).
+ *   DG8  MakeEdge at var on the two new halves: every node it returns is a fully reduced one, and the
+ *        result is in skip normal form at var (cor:recurse-canon (i)); the caller multiplies its outer in,
+ *        and the public functions put the root in skip normal form at level 0.
+ * Counts diag_miss for each entry it computes, and hoist through SG. Across each Lace call what is live is
+ * on the refs: the cofactors, the low result before the SYNC, and outer inside (outer, t); no weight is held
+ * across one.
+ */
+TASK_IMPL_3(LIMDD, glimdd_diag_task, LIMDD, e, uint64_t, A, uint64_t, code)
 {
+    GLIMDD_MARK_TAKE(GLIMDD_MARK_DG_SPAWN, e, A, code, 0);
+    GATES_TASK_ENTRY();
+    if (limdd_edge_is_zero(e) || A == 0) return dg_done(e, A, code, e);
+    uint32_t q[4] = { 0, 0, 0, 0 };
+    const uint32_t nq = qlist_unpack(A, q);
+    LIMDD_LIM inner = LIMDD_LIM_IDENTITY;
+    const LIMDD_LIM outer = glimdd_split_gate(limdd_label(e), q, nq, true, &inner);
+    const LIMDD_TARG t = limdd_target(e);
+    if (outer != LIMDD_LIM_IDENTITY) {
+        /* DG1: the hoisted part commutes with the gate; it goes back on the result. */
+        limdd_refs_push(limdd_bundle(outer, t));
+        const LIMDD ie = limdd_refs_push(limdd_bundle(inner, t));
+        const LIMDD r = CALL(glimdd_diag_task, ie, A, code);
+        const LIMDD res = label_times_edge(outer, r);
+        limdd_refs_pop(2);
+        return dg_done(e, A, code, res);
+    }
+
+    /* DG2 */
+    const uint32_t lev = limdd_level(t), top = label_top(inner);
+    uint32_t var = lev < q[0] ? lev : q[0];
+    if (top < var) var = top;
+
+    /* DG3 */
+    const uint64_t opid = GLIMDD_CODE_KIND(code) == 2 ? CACHE_GLIMDD_PROJECT : CACHE_GLIMDD_PHASE;
+    LIMDD res = limdd_zero_edge();
+    if (cache_get6(opid, e, A, code, 0, 0, &res, NULL)) {
+        GLIMDD_MARK_TAKE(opid, e, A, code, 0);
+        return dg_done(e, A, code, res);
+    }
+    GLIMDD_GCOUNT(diag_miss);
+
+    /* DG4 */
+    LIMDD lo = limdd_zero_edge(), hi = limdd_zero_edge();
+    glimdd_cofactors(e, var, &lo, &hi);
+    limdd_refs_push(lo);
+    limdd_refs_push(hi);
+    LIMDD nlo = lo, nhi = hi;
+    if (var == q[0] && nq == 1) {
+        /* DG5: the gate's last qubit. */
+        EVBDD_WGT w0 = EVBDD_ZERO, w1 = EVBDD_ZERO;
+        glimdd_dcode_weights(code, &w0, &w1);
+        nlo = glimdd_scale(lo, w0);
+        nhi = glimdd_scale(hi, w1);
+    } else if (var == q[0]) {
+        /* DG6: a control; the gate acts where it reads 1, on the qubits after it. */
+        nhi = CALL(glimdd_diag_task, hi, glimdd_qlist_rest(A), code);
+    } else {
+        /* DG7: a level above the gate's qubits. */
+        GLIMDD_MARK_GIVE(GLIMDD_MARK_DG_SPAWN, hi, A, code, 0);
+        limdd_refs_spawn(SPAWN(glimdd_diag_task, hi, A, code));
+        nlo = limdd_refs_push(CALL(glimdd_diag_task, lo, A, code));
+        nhi = limdd_refs_sync(SYNC(glimdd_diag_task));
+        GLIMDD_MARK_TAKE(GLIMDD_MARK_DG_DONE, hi, A, code, 0);
+        limdd_refs_pop(1);
+    }
+
+    /* DG8 */
+    limdd_refs_push(nlo);
+    limdd_refs_push(nhi);
+    res = glimdd_makeedge(var, nlo, nhi);
+    limdd_refs_pop(4);
+    GLIMDD_MARK_GIVE(opid, e, A, code, 0);
+    cache_put6(opid, e, A, code, 0, 0, res, 0);
+    return dg_done(e, A, code, res);
+}
+
+/* ThreadSanitizer builds only (D293): the hand-offs of glimdd_gate_task's spawn and of its result, as DG's (D284). */
+#define GLIMDD_MARK_CG_SPAWN (UINT64_MAX - 5)
+#define GLIMDD_MARK_CG_DONE (UINT64_MAX - 6)
+
+/* A result of glimdd_gate_task as it leaves the task: under ThreadSanitizer the done mark of its arguments first. */
+static inline LIMDD
+cg_done(LIMDD e, uint64_t code, uint32_t target, LIMDD res)
+{
+    GLIMDD_MARK_GIVE(GLIMDD_MARK_CG_DONE, e, code, target, 0);
     (void)e;
     (void)code;
     (void)target;
-    gates_not_landed("glimdd_gate_task", "V4");
+    return res;
 }
 
-TASK_IMPL_4(LIMDD, glimdd_cgate_task, LIMDD, e, uint64_t, code, uint64_t, controls, uint32_t, target)
+/*
+ * CG with no control (design 2.4; the note's lem:recurse and cor:recurse-canon (i)). The one-qubit map u named by code
+ * on the qubit target, applied to e, which is read at a level at or above target. u is a gate id's four entries or, for
+ * the restriction of design 3.3, the matrix whose two rows both read 1 - b, then b; it need not be unitary, nor invertible.
+ *   CG1  SG for a gate that is not diagonal (lem:hoist): outer, made of the digits on sets without target, the X-part
+ *        off target and on exact weights the scalar, commutes with u, so the task works on (inner, t), inner = outer^-1 l,
+ *        and multiplies outer back; outer stays on the refs inside the edge (outer, t) across that call.
+ *   CG2  var, the level of this step: the least of the target's level, the first qubit inner acts on, and target. For a
+ *        gate that is not diagonal inner keeps the digits on sets that hold target, and such a set may hold qubits above
+ *        it (the note's exa:var-top), so var can lie above target; nothing acts above var (lem:recurse (i)). var follows
+ *        from the key.
+ *   CG3  the cache, keyed on (e, code, target): GATE for a gate id, RESTRICT for a restriction; no weight index.
+ *   CG4  e's two halves at var (lem:split; lem:recurse (ii)): at a node its two edges, exchanged by the label's flip
+ *        there; at a level e skips, both from e's own target.
+ *   CG6  var is target: u's entries, read here, make the half b of the result u_b0 lo + u_b1 hi (lem:recurse (iii)(c),
+ *        which mixes the halves): four scaled edges and two sums by glimdd_plus_task at var + 1, the high one spawned. A
+ *        zero entry scales to the zero edge, which plus answers with the other operand, so X and Y need no sum.
+ *   CG7  var lies above target: both halves recurse with the same gate, the high one spawned and the low one called
+ *        ((iii)(a)).
+ *   CG8  MakeEdge at var on the two new halves: every node it returns is a fully reduced one (cor:recurse-canon (i),
+ *        with plus within its contract, design 3.1); the caller multiplies its outer in, and the public functions put
+ *        the root in skip normal form at level 0.
+ * Counts gate_miss for each entry it computes, and hoist through SG. Across each Lace call what is live is on the refs:
+ * the cofactors, the four scaled edges, the low result before the SYNC, and outer inside (outer, t); u's entries are
+ * read after the cofactors and used before the first SPAWN, so no weight is held across a call.
+ */
+TASK_IMPL_3(LIMDD, glimdd_gate_task, LIMDD, e, uint64_t, code, uint32_t, target)
 {
+    GLIMDD_MARK_TAKE(GLIMDD_MARK_CG_SPAWN, e, code, target, 0);
+    GATES_TASK_ENTRY();
+    if (limdd_edge_is_zero(e)) return cg_done(e, code, target, e);
+    LIMDD_LIM inner = LIMDD_LIM_IDENTITY;
+    const LIMDD_LIM outer = glimdd_split_gate(limdd_label(e), &target, 1, false, &inner);
+    const LIMDD_TARG t = limdd_target(e);
+    if (outer != LIMDD_LIM_IDENTITY) {
+        /* CG1: the hoisted part commutes with u; it goes back on the result. */
+        limdd_refs_push(limdd_bundle(outer, t));
+        const LIMDD ie = limdd_refs_push(limdd_bundle(inner, t));
+        const LIMDD r = CALL(glimdd_gate_task, ie, code, target);
+        const LIMDD res = label_times_edge(outer, r);
+        limdd_refs_pop(2);
+        return cg_done(e, code, target, res);
+    }
+
+    /* CG2 */
+    const uint32_t lev = limdd_level(t), top = label_top(inner);
+    uint32_t var = lev < target ? lev : target;
+    if (top < var) var = top;
+
+    /* CG3 */
+    const uint64_t opid = GLIMDD_CODE_KIND(code) == 1 ? CACHE_GLIMDD_RESTRICT : CACHE_GLIMDD_GATE;
+    LIMDD res = limdd_zero_edge();
+    if (cache_get6(opid, e, code, target, 0, 0, &res, NULL)) {
+        GLIMDD_MARK_TAKE(opid, e, code, target, 0);
+        return cg_done(e, code, target, res);
+    }
+    GLIMDD_GCOUNT(gate_miss);
+
+    /* CG4 */
+    LIMDD lo = limdd_zero_edge(), hi = limdd_zero_edge();
+    glimdd_cofactors(e, var, &lo, &hi);
+    limdd_refs_push(lo);
+    limdd_refs_push(hi);
+    long pushed = 2;
+    LIMDD nlo = lo, nhi = hi;
+    if (var == target) {
+        /* CG6: the gate's qubit; its entries read here, where they are used. */
+        EVBDD_WGT u[4] = { EVBDD_ZERO, EVBDD_ZERO, EVBDD_ZERO, EVBDD_ZERO };
+        glimdd_ucode_weights(code, u);
+        const LIMDD a = limdd_refs_push(glimdd_scale(lo, u[0]));
+        const LIMDD b = limdd_refs_push(glimdd_scale(hi, u[1]));
+        const LIMDD c = limdd_refs_push(glimdd_scale(lo, u[2]));
+        const LIMDD d = limdd_refs_push(glimdd_scale(hi, u[3]));
+        GLIMDD_MARK_GIVE(GLIMDD_MARK_PL_SPAWN, c, d, var + 1, 0);
+        limdd_refs_spawn(SPAWN(glimdd_plus_task, c, d, var + 1));
+        nlo = limdd_refs_push(CALL(glimdd_plus_task, a, b, var + 1));
+        nhi = limdd_refs_sync(SYNC(glimdd_plus_task));
+        GLIMDD_MARK_TAKE(GLIMDD_MARK_PL_DONE, c, d, var + 1, 0);
+        pushed += 5;
+    } else {
+        /* CG7: a level above the gate's qubit. */
+        GLIMDD_MARK_GIVE(GLIMDD_MARK_CG_SPAWN, hi, code, target, 0);
+        limdd_refs_spawn(SPAWN(glimdd_gate_task, hi, code, target));
+        nlo = limdd_refs_push(CALL(glimdd_gate_task, lo, code, target));
+        nhi = limdd_refs_sync(SYNC(glimdd_gate_task));
+        GLIMDD_MARK_TAKE(GLIMDD_MARK_CG_DONE, hi, code, target, 0);
+        pushed += 1;
+    }
+
+    /* CG8 */
+    limdd_refs_push(nlo);
+    limdd_refs_push(nhi);
+    res = glimdd_makeedge(var, nlo, nhi);
+    limdd_refs_pop(pushed + 2);
+    GLIMDD_MARK_GIVE(opid, e, code, target, 0);
+    cache_put6(opid, e, code, target, 0, 0, res, 0);
+    return cg_done(e, code, target, res);
+}
+
+/* ThreadSanitizer builds only (D284, D293; V5): the hand-offs of glimdd_cgate_task's spawn and of its result, as DG's. */
+#define GLIMDD_MARK_CC_SPAWN (UINT64_MAX - 7)
+#define GLIMDD_MARK_CC_DONE (UINT64_MAX - 8)
+
+/* A result of glimdd_cgate_task as it leaves the task: under ThreadSanitizer the done mark of its arguments first. */
+static inline LIMDD
+cc_done(LIMDD e, uint64_t code, uint64_t controls, uint32_t target, LIMDD res)
+{
+    GLIMDD_MARK_GIVE(GLIMDD_MARK_CC_DONE, e, code, controls, target);
     (void)e;
     (void)code;
     (void)controls;
     (void)target;
-    gates_not_landed("glimdd_cgate_task", "V5");
+    return res;
+}
+
+/*
+ * CG with controls (design 2.4; the note's lem:recurse and cor:recurse-canon (i)). The one-qubit map u named by code on
+ * the qubit target, where every qubit of the list controls reads 1, applied to e, which is read at a level at or above
+ * the first control; every control lies above target (a control below it is design 2.5's, glimdd_cgate). The case of
+ * no control is glimdd_gate_task's, with its own cache id, and this task hands it over.
+ *   CC1  SG on the controls and target, for a gate that is not diagonal (lem:hoist): outer, made of the digits on sets
+ *        that hold none of those qubits, the X-part off them and on exact weights the scalar, commutes with the
+ *        controlled map, so the task works on (inner, t), inner = outer^-1 l, and multiplies outer back; outer stays on
+ *        the refs inside the edge (outer, t) across that call.
+ *   CC2  var, the level of this step: the least of the target's level, the first qubit inner acts on, and the first
+ *        control (lem:recurse (i)); inner may act above the controls (a digit whose set holds one of them and a qubit
+ *        above it), as in CG2. var follows from the key.
+ *   CC3  the cache, keyed on (e, code, controls, target) under CGATE: within a table epoch e's handle names its label
+ *        and its target, and the rest are integers, so the key holds no weight index (design 5.3).
+ *   CC4  e's two halves at var (lem:split; lem:recurse (ii)), at a node or at a level e skips alike.
+ *   CC5  var is the first control: the 0-half stays as it is, and the 1-half takes the map with the other controls
+ *        ((iii)(b)), by CALL: this task on the rest of the list, or glimdd_gate_task where none is left.
+ *   CC7  var lies above the first control: both halves recurse with the same map, the high one spawned and the low one
+ *        called ((iii)(a)).
+ *   CC8  MakeEdge at var on the two new halves (cor:recurse-canon (i)); the caller multiplies its outer in, and the
+ *        public functions put the root in skip normal form at level 0.
+ * (No step at the target: below the last control the map is glimdd_gate_task's CG6.) Counts cgate_miss for each entry
+ * it computes, and hoist through SG. Across each Lace call what is live is on the refs: the cofactors, the low result
+ * before the SYNC, and outer inside (outer, t).
+ */
+TASK_IMPL_4(LIMDD, glimdd_cgate_task, LIMDD, e, uint64_t, code, uint64_t, controls, uint32_t, target)
+{
+    GLIMDD_MARK_TAKE(GLIMDD_MARK_CC_SPAWN, e, code, controls, target);
+    GATES_TASK_ENTRY();
+    if (limdd_edge_is_zero(e)) return cc_done(e, code, controls, target, e);
+    if (controls == 0) return cc_done(e, code, controls, target, CALL(glimdd_gate_task, e, code, target));
+    uint32_t q[4] = { 0, 0, 0, 0 };
+    const uint32_t nc = qlist_unpack(controls, q);
+    assert(nc >= 1 && nc <= 3 && q[nc - 1] < target);
+    q[nc] = target;
+    LIMDD_LIM inner = LIMDD_LIM_IDENTITY;
+    const LIMDD_LIM outer = glimdd_split_gate(limdd_label(e), q, nc + 1, false, &inner);
+    const LIMDD_TARG t = limdd_target(e);
+    if (outer != LIMDD_LIM_IDENTITY) {
+        /* CC1: the hoisted part commutes with the controlled map; it goes back on the result. */
+        limdd_refs_push(limdd_bundle(outer, t));
+        const LIMDD ie = limdd_refs_push(limdd_bundle(inner, t));
+        const LIMDD r = CALL(glimdd_cgate_task, ie, code, controls, target);
+        const LIMDD res = label_times_edge(outer, r);
+        limdd_refs_pop(2);
+        return cc_done(e, code, controls, target, res);
+    }
+
+    /* CC2 */
+    const uint32_t lev = limdd_level(t), top = label_top(inner);
+    uint32_t var = lev < q[0] ? lev : q[0];
+    if (top < var) var = top;
+
+    /* CC3 */
+    LIMDD res = limdd_zero_edge();
+    if (cache_get6(CACHE_GLIMDD_CGATE, e, code, controls, target, 0, &res, NULL)) {
+        GLIMDD_MARK_TAKE(CACHE_GLIMDD_CGATE, e, code, controls, target);
+        return cc_done(e, code, controls, target, res);
+    }
+    GLIMDD_GCOUNT(cgate_miss);
+
+    /* CC4 */
+    LIMDD lo = limdd_zero_edge(), hi = limdd_zero_edge();
+    glimdd_cofactors(e, var, &lo, &hi);
+    limdd_refs_push(lo);
+    limdd_refs_push(hi);
+    long pushed = 2;
+    LIMDD nlo = lo, nhi = hi;
+    if (var == q[0]) {
+        /* CC5: the first control; the map acts where it reads 1, with the controls after it. */
+        const uint64_t rest = glimdd_qlist_rest(controls);
+        nhi = rest == 0 ? CALL(glimdd_gate_task, hi, code, target) : CALL(glimdd_cgate_task, hi, code, rest, target);
+    } else {
+        /* CC7: a level above the map's qubits. */
+        GLIMDD_MARK_GIVE(GLIMDD_MARK_CC_SPAWN, hi, code, controls, target);
+        limdd_refs_spawn(SPAWN(glimdd_cgate_task, hi, code, controls, target));
+        nlo = limdd_refs_push(CALL(glimdd_cgate_task, lo, code, controls, target));
+        nhi = limdd_refs_sync(SYNC(glimdd_cgate_task));
+        GLIMDD_MARK_TAKE(GLIMDD_MARK_CC_DONE, hi, code, controls, target);
+        pushed += 1;
+    }
+
+    /* CC8 */
+    limdd_refs_push(nlo);
+    limdd_refs_push(nhi);
+    res = glimdd_makeedge(var, nlo, nhi);
+    limdd_refs_pop(pushed + 2);
+    GLIMDD_MARK_GIVE(CACHE_GLIMDD_CGATE, e, code, controls, target);
+    cache_put6(CACHE_GLIMDD_CGATE, e, code, controls, target, 0, res, 0);
+    return cc_done(e, code, controls, target, res);
 }
 
 /* --- The public gate calls: steps V3 and V5 -------------------------------------------------- */
 
+/*
+ * The phase (R_m)^j on the nq qubits, controlled by all of them but one (design 2.8). GL first: a phase that
+ * is a label of the group goes to the root (RL; the note's cor:member and cor:gate-root), which makes no
+ * node; any other goes to DG by its phase code, (m, j) reduced, and DG's result to skip normal form at level
+ * 0 (lem:recurse, cor:recurse-canon (i)). The qubits may come in any order. GL stops the run on a bad list of
+ * qubits or m = 0 (design 1.1), and DG5 on a phase that is not exact on qisq2 weights (design 4.1). e is
+ * read at level 0 and kept by the caller; from a worker the recursion runs on the calling worker's frame.
+ */
 LIMDD
 glimdd_phase_gate(LIMDD e, const uint32_t *qubits, uint32_t nq, uint32_t m, uint32_t j)
 {
-    (void)e;
-    (void)qubits;
-    (void)nq;
-    (void)m;
-    (void)j;
-    gates_not_landed("glimdd_phase_gate", "V3");
+    limdd_gate_desc_t d;
+    memset(&d, 0, sizeof(d));
+    d.kind = LIMDD_GATE_PHASE;
+    d.nq = nq;
+    for (uint32_t i = 0; i < nq && i < 4; i++) d.qubits[i] = qubits[i];
+    d.m = m;
+    d.j = j;
+    const LIMDD_LIM L = glimdd_gate_label(&d);
+    if (L != 0) return glimdd_apply_label(e, L);
+    const uint64_t A = glimdd_qlist(qubits, nq);
+    const uint64_t code = glimdd_dcode_phase(m, j);
+    return glimdd_edge_canonical(0, RUN(glimdd_diag_task, e, A, code));
 }
 
+/*
+ * The arguments of a public gate call (D299): nqubits must be the session's, the gate id one of the gate table's rows,
+ * the gate's qubits 1 to 4 (the controls and the target), none named twice and each one of the session's. Stops the run
+ * with a message otherwise, before anything is read or counted.
+ */
+static void
+gate_call_check(uint32_t gateid, const uint32_t *controls, uint32_t nc, uint32_t target, uint32_t nqubits)
+{
+    if (nqubits != glimdd_session.n) {
+        fprintf(stderr, "glimdd: a gate call names %u qubits, and the session has %u\n", nqubits, glimdd_session.n);
+        exit(1);
+    }
+    if (gateid >= num_static_gates) gates_bad_argument("glimdd: gate id %u is not a row of the gate table", gateid);
+    if (nc > 3) gates_bad_argument("glimdd: a gate on more than 4 qubits (%u named)", nc + 1);
+    uint32_t all[4] = { 0, 0, 0, 0 }, sorted[4] = { 0, 0, 0, 0 };
+    for (uint32_t i = 0; i < nc; i++) all[i] = controls[i];
+    all[nc] = target;
+    gate_qubits_sorted(all, nc + 1, sorted);
+    for (uint32_t i = 0; i <= nc; i++) gate_qubit_check(sorted[i]);
+}
+
+/*
+ * Design 2.5 (the note's cor:recurse-canon (ii)): the gate id's one-qubit map u on target, controlled by the qubits above
+ * it (na of them, ascending, maybe none) and by those below it (nb >= 1, ascending b_1 < ... < b_r), applied to e, which
+ * is read at level 0 and kept by the caller. With P0, P1 the projections of a qubit on 0 and 1, Ca the controls above
+ * and U_t the map u on target,
+ *   C u e = sum_{i=1..r} P1(b_1) ... P1(b_{i-1}) P0(b_i) e + C_{Ca} U_t (P1(b_1) ... P1(b_r) e),
+ * r + 1 terms whose supports are disjoint (they differ in the first control below target that reads 0), so no sum adds
+ * two nonzero amplitudes and none can leave noise on floats. The projections are DG's (design 3.3's map, without the
+ * public projection's count or normal form, which (ii) does not need); the last term is CG with the controls above, or,
+ * with none above, the root label of u where u is a label of the group (X, and Y where q is even, with X in it), and
+ * glimdd_gate_task otherwise; the sums are taken as (ii) nests them, term_r first and term_1 last, each by
+ * glimdd_plus_task within the sum contract of design 3.1; and skip normal form at level 0 after the last one. GL's label
+ * is made after the projections, just before its use, so that no label is held across a Lace call. Every edge made here
+ * stays on the refs until the result is made. Counts below.
+ */
+static LIMDD
+gate_below(LIMDD e, uint32_t gateid, const uint32_t *above, uint32_t na, const uint32_t *below, uint32_t nb, uint32_t target)
+{
+    GLIMDD_GCOUNT(below);
+    const uint64_t code = glimdd_ucode_gateid(gateid);
+    LIMDD terms[3] = { limdd_zero_edge(), limdd_zero_edge(), limdd_zero_edge() };
+    LIMDD cur = e;
+    for (uint32_t i = 0; i < nb; i++) {
+        const uint64_t B = glimdd_qlist(&below[i], 1);
+        terms[i] = limdd_refs_push(RUN(glimdd_diag_task, cur, B, glimdd_dcode_proj(0)));
+        cur = limdd_refs_push(RUN(glimdd_diag_task, cur, B, glimdd_dcode_proj(1)));
+    }
+    LIMDD res = limdd_zero_edge();
+    if (na > 0) {
+        res = RUN(glimdd_cgate_task, cur, code, glimdd_qlist(above, na), target);
+    } else {
+        LIMDD_LIM L = 0;
+        if (gateid == GATEID_X || gateid == GATEID_Y) {
+            limdd_gate_desc_t d;
+            memset(&d, 0, sizeof(d));
+            d.kind = gateid == GATEID_X ? LIMDD_GATE_X : LIMDD_GATE_Y;
+            d.nq = 1;
+            d.qubits[0] = target;
+            L = glimdd_gate_label(&d);
+        }
+        res = L != 0 ? glimdd_apply_label(cur, L) : RUN(glimdd_gate_task, cur, code, target);
+    }
+    limdd_refs_push(res);
+    for (uint32_t i = nb; i-- > 0;) res = limdd_refs_push(RUN(glimdd_plus_task, terms[i], res, 0));
+    res = glimdd_edge_canonical(0, res);
+    limdd_refs_pop((long)(3 * nb + 1));
+    return res;
+}
+
+/*
+ * The dispatch of design 2.8 for a gate id, its arguments checked (gate_call_check): the map gates[gateid] on target,
+ * controlled by the nc controls, in any position. The gate is classified from its id and its entries, read here before
+ * any Lace call and read again at their use (design 5.3):
+ *   X, Y   with no control: GL first, and a label of the group goes to the root (RL; cor:member, cor:gate-root);
+ *   phase  an id glimdd_gateid_phase knows: glimdd_phase_gate on all its qubits, as a phase is symmetric in them (GL,
+ *          or DG by its phase code);
+ *   none   on qisq2 an id whose four entries are all 0, as the gate table leaves R_k for k > 3 there: the run stops;
+ *   diag   off-diagonal entries 0: with no control, or with u00 = 1 (then symmetric in its qubits), DG by its gate-id
+ *          code on all its qubits sorted, which multiplies by u00 and u11 and needs no scale first (design 2.8's rz);
+ *   else   CG: no control, glimdd_gate_task; every control above target, glimdd_cgate_task; a control below, design
+ *          2.5 (gate_below). A controlled diagonal map with u00 != 1 (a controlled dynamic rz) comes here too.
+ * Every path but the root label's and gate_below's ends in skip normal form at level 0 here; those end in it already.
+ * Plain function calls but the tasks' RUNs, which run on the calling worker's frame; e is kept by the caller.
+ */
+static LIMDD
+gate_dispatch(LIMDD e, uint32_t gateid, const uint32_t *controls, uint32_t nc, uint32_t target)
+{
+    if (nc == 0 && (gateid == GATEID_X || gateid == GATEID_Y)) {
+        limdd_gate_desc_t d;
+        memset(&d, 0, sizeof(d));
+        d.kind = gateid == GATEID_X ? LIMDD_GATE_X : LIMDD_GATE_Y;
+        d.nq = 1;
+        d.qubits[0] = target;
+        const LIMDD_LIM L = glimdd_gate_label(&d);
+        if (L != 0) return glimdd_apply_label(e, L);
+    }
+    uint32_t all[4] = { 0, 0, 0, 0 };
+    for (uint32_t i = 0; i < nc; i++) all[i] = controls[i];
+    all[nc] = target;
+    uint32_t m = 0, j = 0;
+    if (glimdd_gateid_phase(gateid, &m, &j)) return glimdd_phase_gate(e, all, nc + 1, m, j);
+    if (glimdd_session.exact && gates[gateid][0] == EVBDD_ZERO && gates[gateid][1] == EVBDD_ZERO && gates[gateid][2] == EVBDD_ZERO &&
+        gates[gateid][3] == EVBDD_ZERO)
+        gates_bad_argument("glimdd: gate %u has no entries on qisq2 weights", gateid);
+    if (gates[gateid][1] == EVBDD_ZERO && gates[gateid][2] == EVBDD_ZERO && (nc == 0 || gates[gateid][0] == EVBDD_ONE))
+        return glimdd_edge_canonical(0, RUN(glimdd_diag_task, e, glimdd_qlist(all, nc + 1), glimdd_dcode_gateid(gateid)));
+    const uint64_t code = glimdd_ucode_gateid(gateid);
+    if (nc == 0) return glimdd_edge_canonical(0, RUN(glimdd_gate_task, e, code, target));
+    uint32_t above[3] = { 0, 0, 0 }, below[3] = { 0, 0, 0 }, sorted[4] = { 0, 0, 0, 0 }, na = 0, nb = 0;
+    gate_qubits_sorted(controls, nc, sorted);
+    for (uint32_t i = 0; i < nc; i++) {
+        if (sorted[i] < target) above[na++] = sorted[i];
+        else below[nb++] = sorted[i];
+    }
+    if (nb == 0) return glimdd_edge_canonical(0, RUN(glimdd_cgate_task, e, code, glimdd_qlist(above, na), target));
+    return gate_below(e, gateid, above, na, below, nb, target);
+}
+
+/* The gate id on target (design 2.8, 3.6): a root label, DG or CG by the dispatch's classification. */
 LIMDD
 glimdd_gate(LIMDD e, uint32_t gateid, uint32_t target, uint32_t nqubits)
 {
-    (void)e;
-    (void)gateid;
-    (void)target;
-    (void)nqubits;
-    gates_not_landed("glimdd_gate", "V5");
+    gate_call_check(gateid, NULL, 0, target, nqubits);
+    return gate_dispatch(e, gateid, NULL, 0, target);
 }
 
+/* The gate id on target controlled by the nc controls, each above or below it (design 2.4, 2.5, 2.8). */
 LIMDD
 glimdd_cgate(LIMDD e, uint32_t gateid, const uint32_t *controls, uint32_t nc, uint32_t target, uint32_t nqubits)
 {
-    (void)e;
-    (void)gateid;
-    (void)controls;
-    (void)nc;
-    (void)target;
-    (void)nqubits;
-    gates_not_landed("glimdd_cgate", "V5");
+    gate_call_check(gateid, controls, nc, target, nqubits);
+    return gate_dispatch(e, gateid, controls, nc, target);
 }
 
+/*
+ * One control in either position (design 3.6): a control below the target needs no identity that reorders the qubits,
+ * as design 2.5 serves it, so *ok is always set true.
+ */
 LIMDD
 glimdd_cgate_either(LIMDD e, uint32_t gateid, uint32_t control, uint32_t target, uint32_t nqubits, bool *ok)
 {
-    (void)e;
-    (void)gateid;
-    (void)control;
-    (void)target;
-    (void)nqubits;
-    (void)ok;
-    gates_not_landed("glimdd_cgate_either", "V5");
+    const LIMDD r = glimdd_cgate(e, gateid, &control, 1, target, nqubits);
+    *ok = true;
+    return r;
 }
 
+/*
+ * The swap of qubits a and b (design 2.6) as three controlled X, for a < b: CX(a -> b), CX(b -> a), CX(a -> b), the middle
+ * one with its control below its target (design 2.5), so that every group has what it needs. a = b returns e in skip
+ * normal form at level 0, which is e itself for an e in that form, with nothing counted (D299, D309). Counts swap. Each
+ * intermediate edge stays on the refs while the next gate runs.
+ */
 LIMDD
 glimdd_swap(LIMDD e, uint32_t a, uint32_t b, uint32_t nqubits)
 {
-    (void)e;
-    (void)a;
-    (void)b;
-    (void)nqubits;
-    gates_not_landed("glimdd_swap", "V5");
+    gate_call_check(GATEID_X, &a, 0, a, nqubits);
+    gate_call_check(GATEID_X, &b, 0, b, nqubits);
+    if (a == b) return glimdd_edge_canonical(0, e);
+    const uint32_t lo = a < b ? a : b, hi = a < b ? b : a;
+    GLIMDD_GCOUNT(swap);
+    const LIMDD e1 = limdd_refs_push(gate_dispatch(e, GATEID_X, &lo, 1, hi));
+    const LIMDD e2 = limdd_refs_push(gate_dispatch(e1, GATEID_X, &hi, 1, lo));
+    const LIMDD r = gate_dispatch(e2, GATEID_X, &lo, 1, hi);
+    limdd_refs_pop(2);
+    return r;
 }
 
 /* --- Counters: step V0 ----------------------------------------------------------------------- */

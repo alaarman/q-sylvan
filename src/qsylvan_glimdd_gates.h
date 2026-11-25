@@ -26,7 +26,7 @@
  * Milestone M5 lands this file in steps (design 7): V0 the counters, the hook and the session's
  * start and end, with every other function a stub that names its step and stops the run; V1 the
  * entries, the codes and the angle snap; V2 the root label; V3 the diagonal recursion; V4 the
- * recursion at a target; V5 the controls and the public calls.
+ * recursion at a target (with no control); V5 the controls and the public calls.
  *
  * COUNTERS (design 5.1, 6.8). Each worker counts in a block of its own, made at its first increment
  * (GLIMDD_GCOUNT) by sylvan_alloc_padded, so that it starts on a SYLVAN_SHARING_PAD boundary and
@@ -38,7 +38,8 @@
  * glimdd_gates_gc_hook at its entry, where its only live values are its protected arguments; the hook
  * counts the call in the worker's block and collects at every every-th call of that worker. The word
  * is 0 from the session's init on, and only the tests set it otherwise, between operations:
- * test_limdd_gen_opsgc, and the part op0 of test_limdd_gen_ops for the word and the hook alone; it
+ * test_limdd_gen_opsgc, and in test_limdd_gen_ops the part op0 for the word and the hook alone and the
+ * part op13 for its gates with the hook at every task entry; it
  * has a line of its own.
  */
 
@@ -142,6 +143,14 @@ TASK_DECL_3(LIMDD, glimdd_diag_task, LIMDD, uint64_t, uint64_t)             /* e
 TASK_DECL_3(LIMDD, glimdd_gate_task, LIMDD, uint64_t, uint32_t)             /* e, ucode, target (V4)             */
 TASK_DECL_4(LIMDD, glimdd_cgate_task, LIMDD, uint64_t, uint64_t, uint32_t)  /* e, ucode, controls above, target (V5) */
 
+/*
+ * ThreadSanitizer builds only (D284, D293): the ids under which a spawn of glimdd_plus_task (from plus itself and from
+ * the recursion at a target, in the two files) and its result are handed over, on M3's hashed marks keyed by plus's
+ * three arguments. No cache uses them.
+ */
+#define GLIMDD_MARK_PL_SPAWN (UINT64_MAX - 3)
+#define GLIMDD_MARK_PL_DONE (UINT64_MAX - 4)
+
 /* --- The public gate calls (design 2.8, 3.6; steps V3 and V5) ------------------------------- */
 
 /*
@@ -231,7 +240,7 @@ void glimdd_gates_session_quit(void);
 
 /* --- The test hook (design 5.4) ---------------------------------------------------------------- */
 
-/** The hook's word on a line of its own: 0 but in the tests (opsgc, ops's op0), which set it between operations. */
+/** The hook's word on a line of its own: 0 but in the tests (opsgc, ops's op0 and op13), which set it between operations. */
 typedef struct SYLVAN_ALIGN(SYLVAN_SHARING_PAD) {
     uint64_t every;
 } glimdd_gates_gc_line_t;

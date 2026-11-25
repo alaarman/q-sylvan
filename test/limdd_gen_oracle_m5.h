@@ -43,6 +43,9 @@
  * - THE CORPUS (lgo5_state_cx, lgo5_state_wgt, step V2): design 6.2's states per (group, n), as doubles
  *   and as weights of the session's table (exact on qisq2), both from one set of seeded draws, so that a
  *   test builds a state and keeps its dense reference beside it.
+ * - RANDOM CIRCUITS (lgo5_circuit, step V5): OP4's circuits of 4n gates, from the Clifford+T set or from
+ *   design 6.1's generic set, each gate a row of the catalogue with its qubits and, for the gates that take
+ *   angles, angles of its own.
  *
  * A gate's own qubits are numbered 0 to nq - 1 in the order a placement names them, and bit i of a
  * row or column index of its matrix is its qubit i. For a controlled gate the target is the last of
@@ -773,6 +776,60 @@ lgo5_state_wgt(lgo5_state_t s, uint32_t n, uint32_t q, uint64_t seed, EVBDD_WGT 
     default: break;
     }
     return true;
+}
+
+/* --- Random circuits (step V5; design 6.1's OP4) -------------------------------------------------- */
+
+/** The most gates of a circuit: 4n at n <= LGO5_STATE_MAX_N. */
+#define LGO5_CIRC_MAX (4 * LGO5_STATE_MAX_N)
+
+/** One gate of a random circuit: a row of the catalogue, its angles drawn where it takes any, on its qubits. */
+typedef struct {
+    lgo5_gate_t g;
+    uint32_t qs[4];
+} lgo5_cstep_t;
+
+/**
+ * A random circuit of 4n gates on n qubits (2 <= n <= LGO5_STATE_MAX_N), as design 6.1's OP4 draws them, into steps:
+ * with generic false from Clifford+T gates (cx, h, s, t, the Paulis, sdg, tdg, cz and swap, eleven rows); with
+ * generic true from design 6.1's generic set (the catalogue's rows of its names, crz at the angle 2 pi 3/8). Each gate is
+ * drawn uniformly from the names of the set that fit n qubits, then its qubits uniformly among the ordered placements of
+ * distinct ones; rx, ry, u and cu draw their angles uniformly in [-pi, pi), so that the dynamic gate's entries change
+ * from one such gate to the next (design 7.4, R6). Returns how many gates (4n).
+ */
+static inline uint32_t
+lgo5_circuit(bool generic, uint32_t n, uint64_t seed, lgo5_cstep_t *steps)
+{
+    static const char *const cliff[] = { "cx", "h", "s", "t", "x", "sdg", "tdg", "y", "z", "cz", "swap" };
+    static const char *const gen[] = { "x", "y", "h", "t", "ct", "cx", "cz", "ccx", "ccz", "cccz", "swap", "rx", "ry", "u", "cu", "p(3,1)", "crz(8,3)" };
+    const char *const *names = generic ? gen : cliff;
+    const uint32_t nnames = generic ? (uint32_t)(sizeof(gen) / sizeof(gen[0])) : (uint32_t)(sizeof(cliff) / sizeof(cliff[0]));
+    const lgo5_gate_t *fit[32];
+    uint32_t nfit = 0;
+    for (uint32_t i = 0; i < nnames; i++) {
+        const lgo5_gate_t *g = lgo5_gate_named(names[i]);
+        if (g != NULL && g->nq <= n) fit[nfit++] = g;
+    }
+    lgo5_rng_t rng = lgo5_rng(seed);
+    const uint32_t len = 4 * n;
+    for (uint32_t s = 0; s < len; s++) {
+        lgo5_cstep_t *st = &steps[s];
+        memset(st, 0, sizeof(*st));
+        st->g = *fit[lgo5_below(&rng, nfit)];
+        for (uint32_t i = 0; i < st->g.nq; i++) {
+            uint32_t a;
+            bool fresh;
+            do {
+                a = lgo5_below(&rng, n);
+                fresh = true;
+                for (uint32_t k = 0; k < i; k++) fresh = fresh && st->qs[k] != a;
+            } while (!fresh);
+            st->qs[i] = a;
+        }
+        if (st->g.kind == LGO5_CU && st->g.ufrom != LGO5_U_ID)
+            for (int k = 0; k < 3; k++) st->g.angle[k] = (2.0 * lgo5_uniform(&rng) - 1.0) * M_PI;
+    }
+    return len;
 }
 
 #endif // LIMDD_GEN_ORACLE_M5_H
