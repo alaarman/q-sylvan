@@ -21,7 +21,7 @@
  * of the results (limdd_gen_oracle_m5.h, 6.3).
  *
  * The parts are design 6.1's OP0 to OP13; they join at steps V1 to V7 (design 7), and each part's
- * header names the statements of the note's sec:gates it asserts (6.1's map). Steps V1 to V5 have:
+ * header names the statements of the note's sec:gates it asserts (6.1's map). Steps V1 to V7 have:
  *   op0   the group's table and M5's counter blocks (no statement of the note);
  *   op1   GL against the decoder of each gate's matrix, the snap, the phases of the gate ids, the codes,
  *         and SG against dense matrices (lem:member, cor:member, lem:hoist, exa:components);
@@ -33,9 +33,20 @@
  *         the dispatch, and (the fix of workflow 2, D308) the gate table's projector ids by their gate ids, with and
  *         without controls (lem:recurse, cor:recurse-canon (i) and, with a control below the target, (ii));
  *   op4   (V5) random circuits checked after every gate (cor:recurse-canon, lem:recurse, cor:gate-root);
+ *   op6   (V7) growth: prop:growth's bounds at every level of the runs of op3 and op4 that recursed on a phase or on x without
+ *         X (op3_row and op4_session hand their counts to op6_check, D322), and of its own runs on design 2.7's pinned X-orbit
+ *         witnesses; exa:growth's literal rows and lem:l23's T|+> row (lem:l23, prop:growth, exa:growth);
+ *   op7   (V7) Theorem 25: |sum^n> on floats, its counts, and stored(n) = quasi(n) = 2^(n-1) after the swap (prop:thm25);
  *   op5   (V2) its scale rows (cor:gate-root's scalar case) and its basis-state rows; (V3) its project
  *         rows and (V4) its restrict rows (lem:recurse, cor:recurse-canon (i)); (V4) its plus rows and its plus
- *         contract rows (the sum contract that cor:recurse-canon requires of every sum);
+ *         contract rows (the sum contract that cor:recurse-canon requires of every sum); (V6) its measure rows, whose
+ *         results are projections (lem:recurse, cor:recurse-canon (i)), and its rows of sampling, of the walk's
+ *         probability, of the chi^2 test, of the coin rule's boundaries and of the norm and probability after gates
+ *         (design 3.4; no statement of the note);
+ *   opf   (V7) OP8's float rows where edges are compared (design 4.5): q in {1, 2}, amplitudes in {0, 1, -1, i, -i}, the gates
+ *         x, y, z, s, sdg, cz, cx, cy, swap, ccz and ccx, no L2, behind the part's own guard (no statement beyond op3's);
+ *   op8   (V7) OP8's summary lines: per float part the largest drift ratio of design 4.5 and the results whose counts differ
+ *         from the dense build's, after "float info:" (no statement of the note);
  *   op9   (V5) swap as three controlled X, glimdd_cgate_either and the dispatch's stops, and (D309) the swap of a qubit
  *         with itself on relabelled inputs (lem:recurse, cor:recurse-canon (i) and (ii), D313);
  *   op10  design 1.3's rows, a session each: the Y row (V1; cor:member (iii)), and at V2 the T row's and
@@ -44,7 +55,7 @@
  *         rz row and the hoisting row; at V4 the var row (exa:var-top); at V5 the crz row (cor:member (ii),
  *         cor:gate-root), and every row through the dispatch;
  *   op11  (V3 to V5) the refs stacks' depths kept by every operation (no statement of the note);
- *   op12  (V5) coverage: every counter of M5 but samples reached (no statement of the note);
+ *   op12  (V5) coverage: every counter of M5 reached, (V6) samples too (no statement of the note);
  *   op13  (V5, builds with two words only) gates on qubits at and above 64 (lem:recurse, by amplitudes).
  * Every row of op2, op3, op5 and op10 runs on qisq2 where q divides 8 (the gates flagged exact), on complex
  * weights and on complex weights with L2 at n <= 4, its result through the canonicity oracle of its
@@ -62,12 +73,14 @@
  *
  * Comparisons (design 6.3): edges and labels are compared by handle only within one session, with no
  * collection in it (no part collects but op0's hook rows and op13's hook pass, which compare nothing but
- * amplitudes across them; every session of op1 to op5, op9 and op10 asserts limdd_lim_generation()
+ * amplitudes across them; every session of op1 to op7, opf, op9 and op10 asserts limdd_lim_generation()
  * unchanged across its rows), and a label on floats
  * only by its group part's handle and its scalar's value (ops_lim_same); on qisq2 a result is compared by
  * edge with glimdd_from_amps of its dense vector; on floats, with
  * and without L2, by amplitudes against the double reference (design 4.5's rule) and by counts, besides
- * the result's own amplitudes rebuilt in its session and skip normal form at level 0. Everything else is
+ * the result's own amplitudes rebuilt in its session and skip normal form at level 0; and (V7) in opf alone, on the rows
+ * where design 4.5 lets it, a float result by edge with glimdd_from_amps of its dense vector, after the part's own guard
+ * has found 4.5's conditions met. Everything else is
  * dense matrices of doubles, read from labels within their session, and counts. Nothing is compared
  * across sessions or worker counts but what the parts print, which is counts; the float oracle's
  * informational numbers (the largest drift ratio, the rows whose counts differ from the dense build's,
@@ -75,10 +88,13 @@
  * after "float info:", and the counts that follow the lossy operation cache and the workers' interleaving
  * (M5's misses and hoists, the MakeEdge calls of a recursion) after "counts info:", as do, with X, the counts
  * that follow the state of a node drawn at random (R2's per-session order, rem:order; op5's contract rows and
- * op9's relabelled inputs, D309, D310); op10's canonical counts are printed after "canonical:" (D312).
+ * op9's relabelled inputs, D309, D310); op10's canonical counts are printed after "canonical:" (D312). (V7) op6 prints its
+ * findings on the float arms (the bounds that failed there, the growth seen) after "float info:", as their counts follow the
+ * merging too, and op8 the summary of every float part's drift ratios; op6's findings on qisq2 are canonical counts, compared.
  *
- * GLIMDD_TEST_WORKERS (1 to 8), GLIMDD_TEST_PARTS (op0, op1, op2, op3, op4, op5, op9, op10, op11, op12, op13) and
- * GLIMDD_TEST_SCALE=full (op2, op3 and op5 up to n = 8) as design 6's conventions say.
+ * GLIMDD_TEST_WORKERS (1 to 8), GLIMDD_TEST_PARTS (op0, op1, op2, op3, op4, op6, op7, op5, opf, op9, op10, op11, op12, op13,
+ * op8, run in this order; op6 reads the runs of op3 and op4 where they ran) and GLIMDD_TEST_SCALE=full (op2, op3 and op5 up to
+ * n = 8, op7 up to n = 8) as design 6's conventions say.
  */
 
 #include <inttypes.h>
@@ -1984,6 +2000,33 @@ typedef struct {
 } ops_oracle_t;
 
 /*
+ * V7 (OP8's summary lines, design 4.5 and 6.1's OP8; D322 (d)): per part, the results of its float arms that went through a drift
+ * check, the largest drift ratio of design 4.5 among them, and how many had counts unlike the dense build's. main names the part
+ * it runs (ops_run), ops_oracle and OP7's own check note into its row, and op8 prints the rows last. Written by the session's
+ * thread only, between and inside the parts' sessions; read by op8 off Lace.
+ */
+#define OPS_SUMMARY_PARTS 16
+
+typedef struct {
+    const char *name;
+    uint64_t rows, dense_other;
+    double ratio;
+} ops_summary_t;
+
+static ops_summary_t ops_summary[OPS_SUMMARY_PARTS];
+static int ops_nsummary, ops_part_now = -1;
+
+static void
+ops_summary_note(double ratio, bool dense_other)
+{
+    if (ops_part_now < 0) return;
+    ops_summary_t *s = &ops_summary[ops_part_now];
+    s->rows++;
+    s->dense_other += dense_other;
+    if (ratio > s->ratio) s->ratio = ratio;
+}
+
+/*
  * The canonicity oracle of design 6.3 (OP8's helper, step V2), in r's session with no collection since r was
  * made: r is the result of g operations on a state whose dense reference is v (2^n doubles) and, on qisq2, w
  * (the same as exact weights of the session), both in the library's order.
@@ -2036,7 +2079,9 @@ ops_oracle(const lgs_session_t *S, LIMDD r, uint32_t g, lgo_cx *v, EVBDD_WGT *w,
     OPS_CHECK(glimdd_edge_canonical(0, r) == r, "%s: skip normal form at level 0 moves the result", what);
     const LIMDD d = glimdd_from_amps(ops_amp_cx, v);
     ops_counts(d, n, st1, qu1);
-    if (!ops_counts_eq(st0, qu0, st1, qu1)) o->dense_other++;
+    const bool other = !ops_counts_eq(st0, qu0, st1, qu1);
+    if (other) o->dense_other++;
+    ops_summary_note(worst, other); /* V7 (D322 (d)): OP8's summary */
 }
 
 /* The float oracle's informational numbers, after "float info:" (they follow the weight table's merging). */
@@ -2885,6 +2930,12 @@ typedef struct {
     /* recursion-fix (D311): OP5's plus rows of two nonzero distinct edges, and those whose second order missed its entry on the
      * calling worker */
     uint64_t plus_pairs2, plus_unshared;
+    /* V6 (D318 (c)): OP5's measure rows (those on a qubit the root edge skips), boundary rows of the coin rule, probability
+     * rows (those whose walk meets a skipped level), samples against the walk on the dense reference (those through a skipped
+     * level, and the decisions too near a coin's boundary to compare), chi^2 rows with the largest chi^2 over its limit, and
+     * the rows of the norm and probability after gates, their gates and the largest ratio to their bound */
+    uint64_t meas_rows, meas_skip, bd_rows, sp_rows, sp_skip, smp_rows, smp_skip, smp_ties, chi_rows, ag_rows, ag_gates;
+    double chi_ratio, ag_ratio;
 } ops_tally_t;
 
 /*
@@ -3093,6 +3144,210 @@ op2(void)
 }
 
 /* ======================================================================================================
+ * OP6's checker (step V7; design 6.1's OP6, 2.7; D322 (c)): the note's prop:growth on one run of a gate, from the per-level
+ * counts before and after it. OP3's rows and OP4's circuits hand it the runs they already make, and OP6's own sessions the
+ * runs on design 2.7's pinned witnesses; it records what it finds per (source, group, arm), and op6 asserts or prints it.
+ * ====================================================================================================== */
+
+/* The sources of OP6's runs. */
+enum { OP6_OP3, OP6_OP4, OP6_WIT, OP6_SOURCES };
+
+static const char *const op6_source_names[OP6_SOURCES] = { "op3's runs", "op4's runs", "the pinned witnesses" };
+
+/* What OP6 finds on the runs of one (source, group, arm). */
+typedef struct {
+    uint64_t runs, xruns, pairs, checks, bad;
+    uint64_t below_c;          /* (run, level) pairs where c*_i < c_i */
+    uint64_t lower, off_gate;  /* pairs where each flip-conjugate is U_B or its inverse up to a LIM; pairs off the gate's qubits */
+    uint64_t phase_x, cmax_eq; /* phase runs in a group with X, and those whose largest c_i is 2^|A| */
+    uint64_t paper;            /* pairs above the paper's bound: 1 for X, 3 with X, 2 without (open question 12) */
+    size_t gin[LGO5_GATES], gout[LGO5_GATES]; /* per catalogue gate, the level counts of its largest growth quasi_out / quasi_in */
+    char first[480];           /* the first bound that failed, with its gate, level and counts */
+} op6_acc_t;
+
+static op6_acc_t op6_acc[OP6_SOURCES][OPS_GRID][OPS_ARMS];
+
+/* The index of a session's group in design 6.2's grid, or -1. */
+static int
+ops_grid_index(const lgs_session_t *S)
+{
+    for (size_t i = 0; i < OPS_GRID; i++)
+        if (ops_grid[i].k == S->k && ops_grid[i].q == S->q && ops_grid[i].x == S->x) return (int)i;
+    return -1;
+}
+
+static int
+ops_arm_index(const lgs_session_t *S)
+{
+    return S->backend == QISQ2_MAP ? OPS_ARM_QISQ2 : S->l2 ? OPS_ARM_L2 : OPS_ARM_COMPLEX;
+}
+
+/*
+ * c*_i (lgo5_growth_cstar) remembered per (group, reduced phase, |B|, above), as design 2.7 computes it once per (group, gate,
+ * |B|, above): an open-addressed table of the session's thread, cleared never (its entries are pure functions of the key).
+ */
+#define OP6_MEMO 4096
+
+typedef struct {
+    uint64_t key; /* 0: empty */
+    uint32_t cstar;
+    bool lower;
+} op6_memo_t;
+
+static op6_memo_t op6_memo[OP6_MEMO];
+
+static uint32_t
+op6_cstar(uint32_t k, uint32_t q, bool X, uint32_t m, uint32_t j, uint32_t nb, bool above, bool *lower)
+{
+    uint32_t r = j % m, g = m, b = r;
+    while (b != 0) {
+        const uint32_t t = g % b;
+        g = b;
+        b = t;
+    }
+    const uint32_t mr = r == 0 ? 1 : m / g, jr = r == 0 ? 0 : r / g;
+    test_assert(k < 256 && q < 256 && mr < (UINT32_C(1) << 19) && nb <= 4); /* jr < mr: the two fields of the key do not meet */
+    const uint64_t key = UINT64_C(1) << 63 | (uint64_t)k << 52 | (uint64_t)q << 44 | (uint64_t)X << 43 | (uint64_t)nb << 40 | (uint64_t)above << 39 |
+                         (uint64_t)mr << 19 | jr;
+    for (uint64_t h = lgs_mix(key) % OP6_MEMO, probes = 0; probes < OP6_MEMO; h = (h + 1) % OP6_MEMO, probes++) {
+        op6_memo_t *e = &op6_memo[h];
+        if (e->key == key) {
+            *lower = e->lower;
+            return e->cstar;
+        }
+        if (e->key == 0) {
+            e->cstar = lgo5_growth_cstar(k, q, X, mr, jr, nb, above, &e->lower);
+            e->key = key;
+            *lower = e->lower;
+            return e->cstar;
+        }
+    }
+    test_assert(false);
+    return 0;
+}
+
+/* Whether a gate of the catalogue is x on one qubit, OP6's X_a. */
+static bool
+op6_is_x(const lgo5_gate_t *g)
+{
+    return g->nq == 1 && ops_v5_is_xy(g) && g->gateid == GATEID_X;
+}
+
+/*
+ * Whether OP6 reads a row: the gate recursed (no root label, by ops_v5_expect's classification, roots) and is a phase of the
+ * catalogue taken by its phase (byid false: on floats a phase by GATEID_Phase takes DG on a gate-id code, D322 (c)) or x in a
+ * group without X. crz (two phases in one row), rz (a phase times a scalar) and the other gates are not prop:growth's.
+ */
+static bool
+op6_reads(const lgs_session_t *S, const lgo5_gate_t *g, bool byid, uint32_t roots)
+{
+    if (roots != 0 || byid) return false;
+    return g->kind == LGO5_PHASE || (op6_is_x(g) && !S->x);
+}
+
+/* The index of a catalogue row by its name (OP4's circuits hold copies of the rows), or LGO5_GATES. */
+static uint32_t
+op6_gate_index(const lgo5_gate_t *g)
+{
+    for (uint32_t i = 0; i < LGO5_GATES; i++)
+        if (strcmp(lgo5_gate(i)->name, g->name) == 0) return i;
+    return LGO5_GATES;
+}
+
+/* A bound of OP6 at one run: counted, and the first that fails kept with its run's name, level and counts. */
+#define OP6_BOUND(a, cond, ...)                                                                                  \
+    do {                                                                                                         \
+        (a)->checks++;                                                                                           \
+        if (!(cond)) {                                                                                           \
+            if ((a)->bad++ == 0) {                                                                               \
+                const int len_ = snprintf((a)->first, sizeof((a)->first), "%s: ", what);                         \
+                if (len_ >= 0 && (size_t)len_ < sizeof((a)->first))                                               \
+                    snprintf((a)->first + len_, sizeof((a)->first) - (size_t)len_, __VA_ARGS__);                 \
+            }                                                                                                    \
+        }                                                                                                        \
+    } while (0)
+
+/*
+ * The note's prop:growth on one run of a gate in S's session: a multiply controlled phase on the qubits qs (w_m^j where all of
+ * them read 1), or x on qs[0] in a group without X; from the per-level counts of the input (st0, qu0) and of the result (st1,
+ * qu1), OPS_MAX_N entries each for the levels 0 to n - 1, into a. At each level i, with B those of the gate's qubits numbered i or more (nb of
+ * them) and above telling whether one lies above i: (i) c*_i <= c_i, and the quasi count of the result at i at most c*_i times
+ * the input's, and at most 2^|A| times it (the constant over all levels); where each flip-conjugate is U_B or its inverse up to
+ * a LIM, c*_i <= 2 + above (the note's text after prop:growth); (ii) at a level that is none of the gate's qubits the stored
+ * count of the result at most c*_i times the input's, and for x neither count moving at any level; (iii) with c the largest
+ * c_i, c <= 2^|A|, and the result's stored total at most c (|A| + 1) times the input's plus c |A|. Also counted: the levels with
+ * c*_i < c_i, the pairs above the paper's bound, and per gate the largest ratio of the result's quasi count to the input's at a
+ * level. For x, V_i has one member, so c*_i = c_i = 1.
+ */
+static void
+op6_check(const lgs_session_t *S, op6_acc_t *a, const lgo5_gate_t *gate, const uint32_t *qs, const size_t *st0, const size_t *qu0, const size_t *st1,
+          const size_t *qu1, const char *what)
+{
+    const uint32_t n = S->n, nA = gate->nq, cap = UINT32_C(1) << gate->nq, gi = op6_gate_index(gate);
+    const bool xgate = op6_is_x(gate);
+    a->runs++;
+    a->xruns += xgate;
+    uint32_t cmax = 0;
+    size_t si = 0, so = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        uint32_t nb = 0;
+        bool above = false, at = false;
+        for (uint32_t t = 0; t < nA; t++) {
+            if (qs[t] >= i) nb++;
+            else above = true;
+            if (qs[t] == i) at = true;
+        }
+        const uint32_t c = lgo5_growth_c(xgate, S->x, nb, above);
+        bool lower = false;
+        const uint32_t cs = xgate ? 1 : op6_cstar(S->k, S->q, S->x, gate->m, gate->j, nb, above, &lower);
+        if (c > cmax) cmax = c;
+        si += st0[i];
+        so += st1[i];
+        a->pairs++;
+        a->below_c += cs < c;
+        OP6_BOUND(a, cs <= c, "level %u: c*_%u = %u above c_%u = %u", i, i, cs, i, c);
+        OP6_BOUND(a, qu1[i] <= (size_t)cs * qu0[i], "(i) at level %u: quasi %zu -> %zu, above c*_%u = %u times (c_%u = %u)", i, qu0[i], qu1[i], i, cs,
+                  i, c);
+        OP6_BOUND(a, qu1[i] <= (size_t)cap * qu0[i], "level %u: quasi %zu -> %zu, above 2^|A| = %u times", i, qu0[i], qu1[i], cap);
+        if (lower && nb > 0) {
+            a->lower++;
+            OP6_BOUND(a, cs <= 2 + (above ? 1u : 0u), "level %u: each flip-conjugate U_B or its inverse up to a LIM, and c*_%u = %u above 2 + above", i, i, cs);
+        }
+        if (!xgate && !at) {
+            a->off_gate++;
+            OP6_BOUND(a, st1[i] <= (size_t)cs * st0[i], "(ii) at level %u, outside the gate: stored %zu -> %zu, above c*_%u = %u times", i, st0[i], st1[i], i,
+                      cs);
+        }
+        if (xgate) OP6_BOUND(a, qu1[i] == qu0[i] && st1[i] == st0[i], "(ii) at level %u: x moved the counts, quasi %zu -> %zu and stored %zu -> %zu", i, qu0[i],
+                             qu1[i], st0[i], st1[i]);
+        const size_t paper = xgate ? 1 : S->x ? 3 : 2;
+        a->paper += qu1[i] > paper * qu0[i];
+        if (gi < LGO5_GATES && qu0[i] > 0 && (a->gin[gi] == 0 || qu1[i] * a->gin[gi] > a->gout[gi] * qu0[i])) {
+            a->gin[gi] = qu0[i];
+            a->gout[gi] = qu1[i];
+        }
+    }
+    OP6_BOUND(a, cmax <= cap, "(iii): the largest c_i is %u, above 2^|A| = %u", cmax, cap);
+    OP6_BOUND(a, so <= (size_t)cmax * (nA + 1) * si + (size_t)cmax * nA, "(iii): the stored total %zu -> %zu, above c (|A| + 1) %zu + c |A| with c = %u", si, so,
+              si, cmax);
+    if (S->x && !xgate) {
+        a->phase_x++;
+        a->cmax_eq += cmax == cap;
+    }
+}
+
+/* op6_check on a run of OP3 or OP4 (src): the result r's counts are read here, the input's are given; a run of a session outside the grid is not OP6's. */
+static void
+op6_note(const lgs_session_t *S, int src, const lgo5_gate_t *gate, const uint32_t *qs, const size_t *st0, const size_t *qu0, LIMDD r, const char *what)
+{
+    const int gi = ops_grid_index(S);
+    if (gi < 0) return;
+    size_t st1[OPS_MAX_N], qu1[OPS_MAX_N];
+    ops_counts(r, S->n, st1, qu1);
+    op6_check(S, &op6_acc[src][gi][ops_arm_index(S)], gate, qs, st0, qu0, st1, qu1, what);
+}
+
+/* ======================================================================================================
  * OP3 (steps V3 to V5; design 6.1, 2.3). Step V3 lands its diagonal rows. They assert the note's lem:recurse
  * (the dense comparison after every recursion) and cor:recurse-canon (i) (the canonicity oracle after every
  * gate).
@@ -3109,7 +3364,9 @@ op2(void)
  *          rows, and its sessions count diag_miss (both required nonzero).
  *   zero   each diagonal gate at its first placement on the zero edge: the zero edge, nothing counted (op3_zero_rows).
  *   stop   (D286) glimdd_phase_gate of p(3,1) on qisq2, in a forked child with a session of its own: DG5 stops
- *          the run with design 4.1's message.
+ *          the run with design 4.1's message; and (V6, D320) GL's stops met through glimdd_phase_gate, each so: a phase
+ *          on no qubit, on five, on a qubit twice, on a qubit outside the session (a label of the group) and with m = 0,
+ *          and the phase code's on the reduced order 2^24 (op3_stop_pg_fn). Design 1.1's checks (no statement of the note).
  * Step V4 adds the one-qubit rows, which assert lem:recurse (its case (iii)(c), the dense comparison) and
  * cor:recurse-canon (i) (the oracle), with plus making CG6's sums:
  *   1q     in the same sessions, every one-qubit gate of the catalogue that is not diagonal (x, y, h, sx, and on
@@ -3130,6 +3387,8 @@ op2(void)
  *          path too, the same edge on qisq2 and counts on floats (D301). Each (group, arm) has controlled rows, swap
  *          rows, rows by design 2.5's path, direct rows and a nonzero cgate_miss; and each gate on the zero edge at its
  *          first placement and that placement reversed gives the zero edge with no entry of DG, CG or plus.
+ * Step V7 (D322 (c)) hands op6 the counts of every row that recursed on a phase of the catalogue (by its phase, not by
+ * GATEID_Phase) or on x in a group without X, before and after (op6_note); the row's own checks are as they were.
  * The fix of workflow 2 (D308) adds rows of the gate table's two projector ids, which the catalogue lacks and which take the
  * dispatch's DG on a gate-id code on every backend (proj0 with its controls too, as u00 = 1), so that a dispatch leaving out
  * its last skip normal form there fails the oracle (6.7's no_snf_root); they assert lem:recurse and cor:recurse-canon (i)
@@ -3238,6 +3497,8 @@ op3_row(const lgs_session_t *S, op3_tally_t *t, LIMDD e, const size_t *st0, cons
     ops_own(&me1, &gr1);
     ops_v5_own(c1);
     ops_depths_same(d0, what);
+    /* V7 (D322 (c)): OP6 reads the rows that recursed on a phase of the catalogue, or on x in a group without X */
+    if (op6_reads(S, gate, byid, x.roots)) op6_note(S, OP6_OP3, gate, qs, st0, qu0, r, what);
     bool root_only = false;
     if (ops_is_diag(gate)) {
         t->rows++;
@@ -3605,6 +3866,33 @@ op3_stop_inexact_fn(const lgs_session_t *S)
     return 0;
 }
 
+/*
+ * V6 (D320): GL's stops met through glimdd_phase_gate (design 1.1, D262), and the phase code's after GL refuses, each in a forked
+ * child with a session of its own on |+>|+> (n = 2, (0,2,X), qisq2): a phase on no qubit, on five, on qubit 1 twice, Z on qubit 2
+ * of 2 (a label of the group, so that GL's own check stops it), m = 0, and the reduced order 2^24.
+ */
+static int op3_stop_arg;
+
+static int
+op3_stop_pg_fn(const lgs_session_t *S)
+{
+    (void)S;
+    EVBDD_WGT plus[4] = { EVBDD_ONE, EVBDD_ONE, EVBDD_ONE, EVBDD_ONE };
+    LIMDD e = glimdd_from_amps(ops_amp_wgt, plus);
+    limdd_refs_pushptr(&e);
+    static const uint32_t five[5] = { 0, 1, 0, 1, 0 }, twice[2] = { 1, 1 }, out[1] = { 2 };
+    switch (op3_stop_arg) {
+    case 0: (void)glimdd_phase_gate(e, five, 0, 2, 1); break;
+    case 1: (void)glimdd_phase_gate(e, five, 5, 2, 1); break;
+    case 2: (void)glimdd_phase_gate(e, twice, 2, 2, 1); break;
+    case 3: (void)glimdd_phase_gate(e, out, 1, 2, 1); break;
+    case 4: (void)glimdd_phase_gate(e, five, 1, 0, 1); break;
+    default: (void)glimdd_phase_gate(e, five, 1, UINT32_C(1) << 24, 1); break;
+    }
+    limdd_refs_popptr(1);
+    return 0;
+}
+
 static int
 op3(void)
 {
@@ -3613,7 +3901,24 @@ op3(void)
     if (child_stops(ops_child_session, &c, "glimdd: w_m^j is not exact on qisq2 weights (m' must divide 8; here m' = 3)",
                     "op3: glimdd_phase_gate of p(3,1) on qisq2"))
         return 1;
-    printf("op3: stop: glimdd_phase_gate of p(3,1) on qisq2 in a child, exit 1 with design 4.1's message; %" PRIu64 " checks, %" PRIu64 " failed\n",
+    /* V6 (D320): GL's stops through glimdd_phase_gate. */
+    static const struct {
+        const char *text, *what;
+    } pg_stops[6] = {
+        { "glimdd: a gate on no qubit (0 qubits named)", "op3: glimdd_phase_gate on no qubit" },
+        { "glimdd: a gate on more than 4 qubits (5 named)", "op3: glimdd_phase_gate on five qubits" },
+        { "glimdd: a gate names qubit 1 twice", "op3: glimdd_phase_gate on qubit 1 twice" },
+        { "glimdd: a gate names qubit 2 of a session of 2 qubits", "op3: glimdd_phase_gate of Z on qubit 2 of 2" },
+        { "glimdd: a phase (R_m)^j needs m >= 1, not m = 0", "op3: glimdd_phase_gate with m = 0" },
+        { "glimdd: a phase whose reduced order 16777216 is not below 2^24", "op3: glimdd_phase_gate of the order 2^24" },
+    };
+    const ops_child_t cp = { 2, OPS_GX(0, 2), QISQ2_MAP, op3_stop_pg_fn };
+    for (int i = 0; i < 6; i++) {
+        op3_stop_arg = i;
+        if (child_stops(ops_child_session, &cp, pg_stops[i].text, pg_stops[i].what)) return 1;
+    }
+    printf("op3: stops: glimdd_phase_gate of p(3,1) on qisq2, and (D320) glimdd_phase_gate on no qubit, on five, on a qubit twice, on a qubit outside the session,"
+           " with m = 0 and of the reduced order 2^24, each in a child, exit 1 with its message; %" PRIu64 " checks, %" PRIu64 " failed\n",
            ops_checks, ops_failed);
     int bad = ops_failed != 0;
     const uint32_t nmax = ops_full_scale() ? OPS_MAX_N : 5;
@@ -3644,7 +3949,8 @@ op3(void)
  *   since the circuit's start) against the dense vector the same gates were applied to (doubles, and on qisq2 exact
  *   weights). Arms (OP8): qisq2 runs the Clifford+T circuits (the generic set's angles are not exact there), complex all,
  *   complex with L2 those at n <= 4. A session per (group, arm, n) runs that n's circuits, with no collection in it
- *   (asserted per circuit).
+ *   (asserted per circuit). Step V7 (D322 (c)): before each gate that will recurse on a phase or on x in a group without X, the
+ *   state's counts are read, and with the result's handed to op6 (op6_note); the gate's own checks are as they were.
  * ====================================================================================================== */
 
 #define OP4_CIRCUITS 40
@@ -3690,12 +3996,22 @@ op4_session(const lgs_session_t *S)
             snprintf(what, sizeof(what), "op4 (%u,%u%s) %s n=%u: circuit %u, gate %u, %s on %s", S->k, S->q, S->x ? ",X" : "", ops_arm_of(S), n, s, i, gate->name, at);
             size_t d0[3];
             ops_depths(d0);
+            /* V7 (D322 (c)): before a gate that OP6 reads (one that will recurse on a phase, or on x without X), the state's counts */
+            bool grow = false;
+            size_t gst0[OPS_MAX_N] = { 0 }, gqu0[OPS_MAX_N] = { 0 };
+            if (gate->kind == LGO5_PHASE || op6_is_x(gate)) {
+                ops_v5_expect_t x;
+                ops_v5_expect(S, gate, steps[i].qs, false, B->v0, &x);
+                grow = op6_reads(S, gate, false, x.roots);
+                if (grow) ops_counts(e, n, gst0, gqu0);
+            }
             uint64_t me0 = 0, gr0 = 0, me1 = 0, gr1 = 0;
             ops_own(&me0, &gr0);
             uint32_t calls = 0;
             const LIMDD r = ops_v5_gate(S, e, gate, steps[i].qs, false, &calls);
             ops_own(&me1, &gr1);
             ops_depths_same(d0, what);
+            if (grow) op6_note(S, OP6_OP4, gate, steps[i].qs, gst0, gqu0, r, what);
             e = r;
             g += calls;
             t->gates++;
@@ -3767,6 +4083,22 @@ op4(void)
  *             (op5_contract_rows, op5_contract_check). The part requires, over the groups of each arm, pairs whose label
  *             acts on a qubit above both targets, inputs relabelled to another label, pairs read below the root, and on
  *             qisq2 zero sums of two nonzero edges.
+ * Step V6 adds its measure rows, which assert lem:recurse (case (iii)(d)) and cor:recurse-canon (i) through their results,
+ * the projections on the outcomes (the paragraph Operations); its rows of sampling, of the walk's probability, of the chi^2
+ * test, of the coin rule's boundaries and of the norm and probability after gates assert design 3.4 and M3's reads (no
+ * statement of the note); D319's stops and the chi^2 thresholds:
+ *   measure   every corpus state, every qubit, a coin in the middle of each likely outcome's interval: the outcome, its
+ *             probability against dense, the post-state's norm, the result through the oracle (op5_measure_rows).
+ *   prob      every corpus state, every basis state y: glimdd_sample_prob against |a_y|^2 / norm^2 within 1e-12
+ *             (op5_sample_prob_rows).
+ *   sample    every corpus state, 64 walks with seeded coins, each the bits the test's own walk on the dense reference
+ *             draws (op5_sample_rows, op5_replica); at n = 4, 4096 walks of each of three states, chi^2 below the 1e-6
+ *             quantile (df 15 and 7; op5_chi2_rows); walks through skipped levels counted and required.
+ *   boundary  every basis state with the coins 0 and just below 1 (sample and measure), |+>^n and GHZ with 0.5, 0 and
+ *             just below 1 (op5_boundary_basis_rows, op5_tie_rows): the bits and outcomes design 3.4's strict < gives.
+ *   gates     every corpus state through five gates of the dispatch, M3's norm and probability of every qubit after each
+ *             against dense, the gate's result through the oracle (op5_after_gate_rows).
+ *   stops     D319's, each in a forked child.
  * ====================================================================================================== */
 
 /*
@@ -4307,6 +4639,548 @@ op5_basis_row(const lgs_session_t *S, ops_tally_t *t, uint64_t basis, ops_batch_
     return ops_batch_hold(b, &h);
 }
 
+/* ======================================================================================================
+ * OP5's rows of step V6 (design 3.4, 6.1): measurement, sampling and the walk's probability, D319, D321.
+ * ====================================================================================================== */
+
+/* The coin just below 1: the largest double under 1. */
+#define OP5_COIN_TOP 0x1.fffffffffffffp-1
+
+/* The squared moduli P[y] = |v_y|^2 of a dense vector of 2^n doubles, and their sum. */
+static double
+op5_dense_probs(const lgo_cx *v, uint32_t n, double *P)
+{
+    double sum = 0;
+    for (uint64_t y = 0; y < (UINT64_C(1) << n); y++) {
+        P[y] = v[y].re * v[y].re + v[y].im * v[y].im;
+        sum += P[y];
+    }
+    return sum;
+}
+
+/* What the calling worker's own block counted of projects and samples, 0 before a block exists. */
+static void
+op5_own_ps(uint64_t *projects, uint64_t *samples)
+{
+    const glimdd_gblock_t *gb = glimdd_gtls_block;
+    *projects = gb != NULL ? gb->stats.projects : 0;
+    *samples = gb != NULL ? gb->stats.samples : 0;
+}
+
+/* The workers' sums of projects and samples since s0 (a TOGETHER read, between operations) against what the rows expect. */
+static void
+op5_ps_sums(const glimdd_gstats_t *s0, uint64_t projects, uint64_t samples, uint64_t gen0, const char *what)
+{
+    glimdd_gstats_t s1;
+    memset(&s1, 0, sizeof(s1));
+    glimdd_gstats_read(&s1);
+    OPS_CHECK(s1.projects - s0->projects == projects && s1.samples - s0->samples == samples,
+              "%s: the workers counted %" PRIu64 " projections and %" PRIu64 " samples, the rows %" PRIu64 " and %" PRIu64, what,
+              s1.projects - s0->projects, s1.samples - s0->samples, projects, samples);
+    OPS_CHECK(limdd_lim_generation() == gen0, "%s: a collection ran inside the rows", what);
+}
+
+/*
+ * The test's own reading of design 3.4's rule on a dense vector's squared moduli P: at level j the masses m0 and m1 of
+ * the basis states that agree with the bits so far and read 0 and 1 on qubit j, and the bit 0 iff coins[j] (m0 + m1) <
+ * m0. Compared with the library's bits lib level by level: 0 if they agree, else the first level that differs plus 1.
+ * A decision whose coin lies within 1e-9 (m0 + m1) of m0 is one the library's rounding may take either way (its norms
+ * are not the dense masses bit for bit): it is counted in *ties and the library's bit is followed there. A prefix of
+ * mass 0 differs at once (the library walked into a half of norm 0).
+ */
+static uint32_t
+op5_replica(const double *P, uint32_t n, const double *coins, const bool *lib, uint64_t *ties)
+{
+    uint64_t pre = 0;
+    for (uint32_t j = 0; j < n; j++) {
+        const uint64_t mask = (UINT64_C(1) << j) - 1;
+        double m0 = 0, m1 = 0;
+        for (uint64_t y = 0; y < (UINT64_C(1) << n); y++) {
+            if ((y & mask) != pre) continue;
+            if ((y >> j) & 1) m1 += P[y];
+            else m0 += P[y];
+        }
+        if (!(m0 + m1 > 0)) return j + 1;
+        const double x = coins[j] * (m0 + m1);
+        bool b = lib[j];
+        if (fabs(x - m0) <= 1e-9 * (m0 + m1)) (*ties)++;
+        else b = !(x < m0);
+        if (b != lib[j]) return j + 1;
+        pre |= (uint64_t)b << j;
+    }
+    return 0;
+}
+
+/* Whether the library's walk along bits meets a level that its edge there skips (lem:split's skipped case). */
+static bool
+op5_walk_skips(LIMDD e, uint32_t n, const bool *bits)
+{
+    LIMDD cur = e;
+    for (uint32_t j = 0; j < n; j++) {
+        if (limdd_edge_is_zero(cur)) return false;
+        if (limdd_level(limdd_target(cur)) > j) return true;
+        LIMDD lo = limdd_zero_edge(), hi = limdd_zero_edge();
+        glimdd_cofactors(cur, j, &lo, &hi);
+        cur = bits[j] ? hi : lo;
+    }
+    return false;
+}
+
+/*
+ * OP5's measure rows (step V6; design 3.4, 6.1): e, a corpus state with its dense reference in B->v0 (B->w0 on qisq2), is
+ * measured on every qubit a by glimdd_measure with, for each outcome of dense probability above 1e-6, the coin in the middle
+ * of that outcome's interval of the dense p1 ([0, 1 - p1) for 0, [1 - p1, 1) for 1): the outcome the coin names; its
+ * probability against the dense one (1e-12 on qisq2, design 4.5's tau with g = 0 on floats); on the row's worker projects up by
+ * one and samples by none, and the refs stacks' depths kept; the result, the projection on the outcome and not normalised
+ * (open question 10), not the zero edge, through the dense comparison and the canonicity oracle (g = 1), and its squared norm
+ * against the dense projection's and against prob times e's. The rows on a qubit that e's root edge skips are counted.
+ * Returns the number of measurements made.
+ */
+static uint64_t
+op5_measure_rows(const lgs_session_t *S, ops_tally_t *t, LIMDD e, ops_bufs_t *B, const char *sname)
+{
+    const uint32_t n = S->n;
+    const uint64_t N = UINT64_C(1) << n;
+    const bool exact = S->backend == QISQ2_MAP;
+    double P[OPS_DIM];
+    memset(P, 0, sizeof(P));
+    const double mass = op5_dense_probs(B->v0, n, P);
+    if (!(mass > 0)) return 0;
+    const double tol = exact ? 1e-12 : 1e-9 * (double)n;
+    const double norm_e = glimdd_norm_squared(e);
+    uint64_t made = 0;
+    for (uint32_t a = 0; a < n; a++) {
+        double m1 = 0;
+        for (uint64_t y = 0; y < N; y++)
+            if ((y >> a) & 1) m1 += P[y];
+        const double p1 = m1 / mass;
+        for (int o = 0; o < 2; o++) {
+            const double po = o ? p1 : 1.0 - p1;
+            if (!(po > 1e-6)) continue;
+            const double coin = o ? (1.0 - p1) + p1 / 2.0 : (1.0 - p1) / 2.0;
+            char what[192];
+            snprintf(what, sizeof(what), "op5 (%u,%u%s) %s n=%u: the measurement of qubit %u of %s with the coin %.6f", S->k, S->q, S->x ? ",X" : "",
+                     ops_arm_of(S), n, a, sname, coin);
+            size_t d0[3];
+            ops_depths(d0);
+            uint64_t pj0 = 0, sm0 = 0, pj1 = 0, sm1 = 0;
+            op5_own_ps(&pj0, &sm0);
+            int outcome = -1;
+            double prob = -1;
+            const LIMDD r = glimdd_measure(e, a, coin, &outcome, &prob);
+            op5_own_ps(&pj1, &sm1);
+            ops_depths_same(d0, what);
+            (void)limdd_refs_push(r);
+            made++;
+            t->meas_rows++;
+            t->meas_skip += limdd_level(limdd_target(e)) > a;
+            OPS_CHECK(outcome == o, "%s: outcome %d, where the coin names %d", what, outcome, o);
+            OPS_CHECK(fabs(prob - po) <= tol, "%s: the probability %.17g, the dense one %.17g", what, prob, po);
+            OPS_CHECK(pj1 - pj0 == 1 && sm1 == sm0, "%s: on the row's worker projects counted %" PRIu64 " and samples %" PRIu64, what, pj1 - pj0, sm1 - sm0);
+            double pm = 0;
+            for (uint64_t y = 0; y < N; y++) {
+                const bool keep = (int)((y >> a) & 1) == o;
+                B->v1[y] = keep ? B->v0[y] : lgo_c(0, 0);
+                B->w1[y] = keep && exact ? B->w0[y] : EVBDD_ZERO;
+                if (keep) pm += P[y];
+            }
+            OPS_CHECK(!limdd_edge_is_zero(r), "%s: the zero edge for an outcome of probability %.3g", what, po);
+            const double nr = glimdd_norm_squared(r);
+            OPS_CHECK(fabs(nr - pm) <= tol * fmax(1.0, pm), "%s: the post-state's squared norm %.17g, the dense projection's %.17g", what, nr, pm);
+            OPS_CHECK(fabs(nr - prob * norm_e) <= tol * fmax(1.0, nr), "%s: the post-state's squared norm %.17g is not prob times the state's, %.17g", what, nr,
+                      prob * norm_e);
+            ops_oracle(S, r, 1, B->v1, B->w1, &t->o, what);
+            limdd_refs_pop(1);
+        }
+    }
+    return made;
+}
+
+/*
+ * OP5's probability rows (step V6; design 3.4, 6.1): glimdd_sample_prob(e, y) for every basis state y against |a_y|^2 / the sum
+ * of |a|^2, a the amplitudes of e itself (limdd_eval), within 1e-12 on every arm; on qisq2 those amplitudes are the exact
+ * dense reference B->w0 (asserted), so there the comparison is with the dense vector. samples counted by none on the row's
+ * worker. The rows whose walk meets a level its edge skips are counted.
+ */
+static int
+op5_sample_prob_rows(const lgs_session_t *S, ops_tally_t *t, LIMDD e, ops_bufs_t *B, const char *sname)
+{
+    const uint32_t n = S->n;
+    const uint64_t N = UINT64_C(1) << n;
+    const bool exact = S->backend == QISQ2_MAP;
+    char what[192];
+    snprintf(what, sizeof(what), "op5 (%u,%u%s) %s n=%u: the sample probabilities of %s", S->k, S->q, S->x ? ",X" : "", ops_arm_of(S), n, sname);
+    EVBDD_WGT amp[OPS_DIM];
+    memset(amp, 0, sizeof(amp));
+    ops_amps(e, n, amp);
+    double P[OPS_DIM];
+    memset(P, 0, sizeof(P));
+    double sum = 0;
+    uint64_t other = 0;
+    for (uint64_t y = 0; y < N; y++) {
+        const complex_t c = weight_as_complex(amp[y]);
+        P[y] = (double)c.r * (double)c.r + (double)c.i * (double)c.i;
+        sum += P[y];
+        if (exact) other += amp[y] != B->w0[y];
+    }
+    if (exact) OPS_CHECK(other == 0, "%s: %" PRIu64 " amplitudes are not the dense reference's", what, other);
+    if (!(sum > 0)) return 0;
+    uint64_t pj0 = 0, sm0 = 0, pj1 = 0, sm1 = 0;
+    op5_own_ps(&pj0, &sm0);
+    for (uint64_t y = 0; y < N; y++) {
+        bool bits[64 * LIMDD_PAULI_WORDS] = { 0 };
+        for (uint32_t j = 0; j < n; j++) bits[j] = (y >> j) & 1;
+        const double p = glimdd_sample_prob(e, bits);
+        t->sp_rows++;
+        t->sp_skip += op5_walk_skips(e, n, bits);
+        OPS_CHECK(fabs(p - P[y] / sum) <= 1e-12, "%s: at the basis state %#" PRIx64 " the walk's probability %.17g, |amplitude|^2 / norm^2 %.17g", what, y, p,
+                  P[y] / sum);
+    }
+    op5_own_ps(&pj1, &sm1);
+    OPS_CHECK(pj1 == pj0 && sm1 == sm0, "%s: glimdd_sample_prob counted %" PRIu64 " projections and %" PRIu64 " samples on the row's worker", what, pj1 - pj0,
+              sm1 - sm0);
+    return 0;
+}
+
+/*
+ * OP5's sample rows (step V6; design 3.4, 6.1): ns walks of glimdd_sample on e with the coins drawn by rng (splitmix64), each
+ * against the test's reading of the walk on the dense reference's squared moduli P (op5_replica): the same bits but where a
+ * coin lies within 1e-9 of its boundary (counted); samples up by one on the row's worker per call; the walks that meet a
+ * skipped level counted, into *skips too. With counts not NULL the outcomes are tallied there (the chi^2 rows).
+ */
+static void
+op5_sample_rows(const lgs_session_t *S, ops_tally_t *t, LIMDD e, const double *P, lgo5_rng_t *rng, uint32_t ns, uint32_t *counts, uint64_t *skips,
+                const char *what)
+{
+    const uint32_t n = S->n;
+    uint64_t pj0 = 0, sm0 = 0, pj1 = 0, sm1 = 0, wrong = 0;
+    op5_own_ps(&pj0, &sm0);
+    for (uint32_t s = 0; s < ns; s++) {
+        double coins[64 * LIMDD_PAULI_WORDS];
+        memset(coins, 0, sizeof(coins));
+        for (uint32_t j = 0; j < n; j++) coins[j] = lgo5_uniform(rng);
+        bool bits[64 * LIMDD_PAULI_WORDS] = { 0 };
+        glimdd_sample(e, coins, bits);
+        t->smp_rows++;
+        const uint32_t at = op5_replica(P, n, coins, bits, &t->smp_ties);
+        if (at != 0 && wrong++ == 0) OPS_CHECK(false, "%s: sample %u differs at qubit %u from the bit design 3.4's rule draws on the dense reference", what, s, at - 1);
+        const bool sk = op5_walk_skips(e, n, bits);
+        t->smp_skip += sk;
+        *skips += sk;
+        if (counts != NULL) {
+            uint64_t y = 0;
+            for (uint32_t j = 0; j < n; j++) y |= (uint64_t)bits[j] << j;
+            counts[y]++;
+        }
+    }
+    op5_own_ps(&pj1, &sm1);
+    OPS_CHECK(wrong == 0, "%s: %" PRIu64 " of %u samples differ from the walk on the dense reference", what, wrong, ns);
+    OPS_CHECK(sm1 - sm0 == ns && pj1 == pj0, "%s: on the row's worker samples counted %" PRIu64 " for %u calls, projects %" PRIu64, what, sm1 - sm0, ns, pj1 - pj0);
+}
+
+/* The rows of the coin rule's boundaries on the session's |+>^n and GHZ, from op5_v6_state_rows. */
+static uint64_t op5_tie_rows(const lgs_session_t *S, ops_tally_t *t, LIMDD e, ops_bufs_t *B, lgo5_state_t st, const char *sname, uint64_t *nsamples);
+
+/*
+ * OP5's rows of the norm and the probability after gates (step V6; design 6.1, "norm and probability (M3's) after gates"): from
+ * e, a corpus state, h on qubit 0, cx from qubit 0 to qubit n - 1, t on qubit n - 1, cx from n - 1 to 0 (its control below its
+ * target) and y on qubit 0, each through the dispatch (ops_v5_gate; the two cx at n >= 2), the dense vector beside them; after
+ * each gate M3's glimdd_norm_squared and glimdd_prob_qubit_one of every qubit against the dense vector's (within 1e-12 of
+ * max(1, the dense value) on qisq2, design 4.5's tau(g, n) on floats, the largest ratio to that bound kept), and the gate's
+ * result through the canonicity oracle. Every intermediate edge is held on the refs; no collection runs over the rows (the
+ * oracle compares by handle on qisq2, D276).
+ */
+typedef struct {
+    lgo_cx v[OPS_DIM];
+    EVBDD_WGT w[OPS_DIM];
+} op5_ag_bufs_t;
+
+static int
+op5_after_gate_rows(const lgs_session_t *S, ops_tally_t *t, LIMDD e, ops_bufs_t *B, const char *sname)
+{
+    const uint32_t n = S->n;
+    const uint64_t N = UINT64_C(1) << n;
+    const bool exact = S->backend == QISQ2_MAP;
+    op5_ag_bufs_t *D = (op5_ag_bufs_t *)calloc(1, sizeof(op5_ag_bufs_t));
+    test_assert(D != NULL);
+    memcpy(D->v, B->v0, (size_t)N * sizeof(lgo_cx));
+    memcpy(D->w, B->w0, (size_t)N * sizeof(EVBDD_WGT));
+    static const struct {
+        const char *name;
+        int a, b; /* qubits: 0 the first, 1 the last */
+    } steps[5] = { { "h", 0, 0 }, { "cx", 0, 1 }, { "t", 1, 1 }, { "cx", 1, 0 }, { "y", 0, 0 } };
+    LIMDD cur = e;
+    long held = 0;
+    uint32_t g = 0;
+    const uint64_t gen0 = limdd_lim_generation();
+    for (int i = 0; i < 5; i++) {
+        const lgo5_gate_t *gate = lgo5_gate_named(steps[i].name);
+        test_assert(gate != NULL);
+        if (gate->nq > n || (exact && !gate->exact)) continue;
+        uint32_t qs[4] = { 0, 0, 0, 0 };
+        qs[0] = steps[i].a ? n - 1 : 0;
+        qs[1] = steps[i].b ? n - 1 : 0;
+        char at[32], what[192];
+        op1_placement_str(qs, gate->nq, at, sizeof(at));
+        snprintf(what, sizeof(what), "op5 (%u,%u%s) %s n=%u: %s, then %s on %s", S->k, S->q, S->x ? ",X" : "", ops_arm_of(S), n, sname, gate->name, at);
+        uint32_t calls = 0;
+        cur = limdd_refs_push(ops_v5_gate(S, cur, gate, qs, false, &calls));
+        held++;
+        g += calls;
+        test_assert(lgo5_apply_cx(gate, qs, n, D->v));
+        if (exact) test_assert(lgo5_apply_wgt(gate, qs, n, D->w));
+        t->ag_gates++;
+        const double bound = exact ? 1e-12 : 1e-9 * (double)(g + 1) * (double)n;
+        double dn = 0, dm[OPS_MAX_N];
+        memset(dm, 0, sizeof(dm));
+        for (uint64_t y = 0; y < N; y++) {
+            const double p = D->v[y].re * D->v[y].re + D->v[y].im * D->v[y].im;
+            dn += p;
+            for (uint32_t a = 0; a < n; a++)
+                if ((y >> a) & 1) dm[a] += p;
+        }
+        const double nr = glimdd_norm_squared(cur);
+        double worst = fabs(nr - dn) / (bound * fmax(1.0, dn));
+        OPS_CHECK(worst <= 1.0, "%s: the squared norm %.17g, the dense one %.17g", what, nr, dn);
+        for (uint32_t a = 0; a < n; a++) {
+            const double pa = glimdd_prob_qubit_one(cur, a);
+            const double ra = fabs(pa - dm[a]) / (bound * fmax(1.0, dm[a]));
+            worst = fmax(worst, ra);
+            OPS_CHECK(ra <= 1.0, "%s: the mass of qubit %u reading 1 is %.17g, the dense one %.17g", what, a, pa, dm[a]);
+        }
+        t->ag_rows++;
+        t->ag_ratio = fmax(t->ag_ratio, worst);
+        memcpy(B->v1, D->v, (size_t)N * sizeof(lgo_cx));
+        memcpy(B->w1, D->w, (size_t)N * sizeof(EVBDD_WGT));
+        ops_oracle(S, cur, g, B->v1, B->w1, &t->o, what);
+    }
+    OPS_CHECK(limdd_lim_generation() == gen0, "op5 (%u,%u%s) %s n=%u: a collection ran inside the rows after gates of %s", S->k, S->q, S->x ? ",X" : "",
+              ops_arm_of(S), n, sname);
+    limdd_refs_pop(held);
+    free(D);
+    return 0;
+}
+
+/* How many walks OP5's sample rows draw on each corpus state. */
+#define OP5_SAMPLES 64
+
+/*
+ * OP5's rows of step V6 on a corpus state e (its dense reference in B->v0, B->w0): the measure rows, the probability rows, the
+ * sample rows (OP5_SAMPLES walks), the boundary rows of |+>^n and GHZ, and the norm and probability after gates; over them the
+ * workers' sums of projects and samples move by exactly the rows' calls, and no collection runs.
+ */
+static int
+op5_v6_state_rows(const lgs_session_t *S, ops_tally_t *t, LIMDD e, ops_bufs_t *B, lgo5_state_t st, const char *sname)
+{
+    const uint32_t n = S->n;
+    char what[192];
+    snprintf(what, sizeof(what), "op5 (%u,%u%s) %s n=%u: the measurements and samples of %s", S->k, S->q, S->x ? ",X" : "", ops_arm_of(S), n, sname);
+    const uint64_t gen0 = limdd_lim_generation();
+    glimdd_gstats_t s0;
+    memset(&s0, 0, sizeof(s0));
+    glimdd_gstats_read(&s0);
+    double P[OPS_DIM];
+    memset(P, 0, sizeof(P));
+    (void)op5_dense_probs(B->v0, n, P);
+    const uint64_t measures = op5_measure_rows(S, t, e, B, sname);
+    if (op5_sample_prob_rows(S, t, e, B, sname)) return 1;
+    lgo5_rng_t rng = lgo5_rng(S->seed ^ ops_state_seed(S, (uint32_t)st) ^ UINT64_C(0x73616d706c657336));
+    uint64_t skips = 0, tie_samples = 0;
+    op5_sample_rows(S, t, e, P, &rng, OP5_SAMPLES, NULL, &skips, what);
+    const uint64_t tie_measures = op5_tie_rows(S, t, e, B, st, sname, &tie_samples);
+    op5_ps_sums(&s0, measures + tie_measures, OP5_SAMPLES + tie_samples, gen0, what);
+    return op5_after_gate_rows(S, t, e, B, sname);
+}
+
+/*
+ * OP5's boundary rows of design 3.4's coin rule on |+>^n and GHZ (step V6), whose halves have equal norms, p0 = p1 exactly, at
+ * every level of |+>^n (it skips them all) and at level 0 of GHZ: glimdd_measure with the coin 0.5 gives 1 with probability
+ * exactly 0.5 on every qubit of |+>^n and on qubit 0 of GHZ, the result through the oracle; glimdd_sample with every coin 0.5
+ * draws all ones on both (below level 0 GHZ's halves have p0 = 0 or p1 = 0), with every coin 0 all zeros, and with every coin
+ * just below 1 all ones. A coin compared by <= for < fails the coin 0.5. Returns the measurements made; *nsamples gets the
+ * samples.
+ */
+static uint64_t
+op5_tie_rows(const lgs_session_t *S, ops_tally_t *t, LIMDD e, ops_bufs_t *B, lgo5_state_t st, const char *sname, uint64_t *nsamples)
+{
+    if (st != LGO5_ST_PLUS && st != LGO5_ST_GHZ) return 0;
+    const uint32_t n = S->n;
+    const uint64_t N = UINT64_C(1) << n;
+    const bool exact = S->backend == QISQ2_MAP;
+    uint64_t made = 0;
+    const uint32_t qubits = st == LGO5_ST_PLUS ? n : 1;
+    for (uint32_t a = 0; a < qubits; a++) {
+        char what[192];
+        snprintf(what, sizeof(what), "op5 (%u,%u%s) %s n=%u: the measurement of qubit %u of %s with the coin 0.5 (p0 = p1)", S->k, S->q, S->x ? ",X" : "",
+                 ops_arm_of(S), n, a, sname);
+        int outcome = -1;
+        double prob = -1;
+        const LIMDD r = limdd_refs_push(glimdd_measure(e, a, 0.5, &outcome, &prob));
+        made++;
+        t->bd_rows++;
+        OPS_CHECK(outcome == 1 && prob == 0.5, "%s: outcome %d with the probability %.17g, not 1 with 0.5", what, outcome, prob);
+        for (uint64_t y = 0; y < N; y++) {
+            const bool keep = ((y >> a) & 1) == 1;
+            B->v1[y] = keep ? B->v0[y] : lgo_c(0, 0);
+            B->w1[y] = keep && exact ? B->w0[y] : EVBDD_ZERO;
+        }
+        ops_oracle(S, r, 1, B->v1, B->w1, &t->o, what);
+        limdd_refs_pop(1);
+    }
+    static const double cs[3] = { 0.5, 0.0, OP5_COIN_TOP };
+    for (int c = 0; c < 3; c++) {
+        double coins[64 * LIMDD_PAULI_WORDS];
+        memset(coins, 0, sizeof(coins));
+        for (uint32_t j = 0; j < n; j++) coins[j] = cs[c];
+        bool bits[64 * LIMDD_PAULI_WORDS] = { 0 };
+        glimdd_sample(e, coins, bits);
+        (*nsamples)++;
+        t->bd_rows++;
+        const bool want = c != 1;
+        uint32_t bad = 0;
+        for (uint32_t j = 0; j < n; j++) bad += bits[j] != want;
+        OPS_CHECK(bad == 0, "op5 (%u,%u%s) %s n=%u: a sample of %s with every coin %.17g has %u bits other than %d", S->k, S->q, S->x ? ",X" : "", ops_arm_of(S), n,
+                  sname, cs[c], bad, (int)want);
+    }
+    return made;
+}
+
+/*
+ * OP5's boundary rows of design 3.4's coin rule on every basis state |b> of the session (step V6), built by glimdd_basis_state:
+ * glimdd_sample with every coin 0 and with every coin just below 1 draws b (at a level with p0 = 0 a coin of 0 must give 1, and
+ * at one with p1 = 0 a coin just below 1 must give 0), and glimdd_measure of every qubit a with the coin 0 and the coin just
+ * below 1 gives b_a with probability exactly 1 (where p1 = 1 a coin of 0 must give 1); the result is |b> itself, by handle on
+ * qisq2 (one session, no collection) and through the oracle on floats. Over the rows the workers' sums of projects and samples
+ * move by the rows' calls.
+ */
+static int
+op5_boundary_basis_rows(const lgs_session_t *S, ops_tally_t *t, ops_bufs_t *B)
+{
+    const uint32_t n = S->n;
+    const uint64_t N = UINT64_C(1) << n;
+    const bool exact = S->backend == QISQ2_MAP;
+    char what[192];
+    snprintf(what, sizeof(what), "op5 (%u,%u%s) %s n=%u: the coin rule's boundaries on the basis states", S->k, S->q, S->x ? ",X" : "", ops_arm_of(S), n);
+    const uint64_t gen0 = limdd_lim_generation();
+    glimdd_gstats_t s0;
+    memset(&s0, 0, sizeof(s0));
+    glimdd_gstats_read(&s0);
+    uint64_t measures = 0, samples = 0;
+    static const double cs[2] = { 0.0, OP5_COIN_TOP };
+    for (uint64_t basis = 0; basis < N; basis++) {
+        bool bits[64 * LIMDD_PAULI_WORDS] = { 0 };
+        for (uint32_t j = 0; j < n; j++) bits[j] = (basis >> j) & 1;
+        const LIMDD e = limdd_refs_push(glimdd_basis_state(bits));
+        for (uint64_t y = 0; y < N; y++) {
+            B->v1[y] = lgo_c(y == basis ? 1 : 0, 0);
+            B->w1[y] = y == basis ? EVBDD_ONE : EVBDD_ZERO;
+        }
+        for (int c = 0; c < 2; c++) {
+            double coins[64 * LIMDD_PAULI_WORDS];
+            memset(coins, 0, sizeof(coins));
+            for (uint32_t j = 0; j < n; j++) coins[j] = cs[c];
+            bool out[64 * LIMDD_PAULI_WORDS] = { 0 };
+            glimdd_sample(e, coins, out);
+            samples++;
+            t->bd_rows++;
+            uint64_t got = 0;
+            for (uint32_t j = 0; j < n; j++) got |= (uint64_t)out[j] << j;
+            OPS_CHECK(got == basis, "%s: a sample of the basis state %#" PRIx64 " with every coin %.17g drew %#" PRIx64, what, basis, cs[c], got);
+            for (uint32_t a = 0; a < n; a++) {
+                char wr[320];
+                snprintf(wr, sizeof(wr), "%s: the measurement of qubit %u of %#" PRIx64 " with the coin %.17g", what, a, basis, cs[c]);
+                int outcome = -1;
+                double prob = -1;
+                const LIMDD r = limdd_refs_push(glimdd_measure(e, a, cs[c], &outcome, &prob));
+                measures++;
+                t->bd_rows++;
+                OPS_CHECK(outcome == (int)bits[a] && prob == 1.0, "%s: outcome %d with the probability %.17g, not %d with 1", wr, outcome, prob, (int)bits[a]);
+                if (exact) OPS_CHECK(r == e, "%s: the projection of a basis state on its own value is another edge", wr);
+                else ops_oracle(S, r, 1, B->v1, B->w1, &t->o, wr);
+                limdd_refs_pop(1);
+            }
+        }
+        limdd_refs_pop(1);
+    }
+    op5_ps_sums(&s0, measures, samples, gen0, what);
+    return 0;
+}
+
+/*
+ * OP5's chi^2 rows (step V6; design 6.1): at n = 4, three states built from their amplitudes by glimdd_from_amps (exact on
+ * qisq2), each sampled OP5_CHI2_SAMPLES times by op5_sample_rows with coins from a seeded splitmix64: ramp, a_y = (y + 1)
+ * w_8^y, every outcome possible (df 15); half, a_y = (y + 1) w_8^(3y) where qubit 1 reads 0 and 0 where it reads 1, 8 outcomes
+ * (df 7), so that the walk meets a half of norm 0 at qubit 1; flat2, a_y = 1 + y with qubit 2 cleared in y, whose amplitudes
+ * do not depend on qubit 2, so that every walk skips level 2 (df 15). Over the outcomes of nonzero dense probability p_y,
+ * chi^2 = sum (c_y - N p_y)^2 / (N p_y), N the samples, must lie below the 1e-6 quantile lgo5_chi2_limit(df, 1e-6), df one less
+ * than those outcomes; an outcome of probability 0 is never drawn. The largest ratio of chi^2 to its limit is kept. This is
+ * design 6.1's test of the distribution, and at 4096 samples it sees only a gross bias (claims-fix: a sampler that favours one
+ * value of qubit 0 by 20% passes about three rows in five, by 10% every row); what holds the walk to design 3.4's rule decision by
+ * decision is op5_replica, which every sample here also goes through (D321 (b)).
+ */
+#define OP5_CHI2_SAMPLES 4096
+#define OP5_CHI2_N 4
+
+static int
+op5_chi2_rows(const lgs_session_t *S, ops_tally_t *t, ops_bufs_t *B)
+{
+    if (S->n != OP5_CHI2_N) return 0;
+    const uint64_t N = UINT64_C(1) << OP5_CHI2_N;
+    const bool exact = S->backend == QISQ2_MAP;
+    static const char *const names[3] = { "ramp", "half", "flat2" };
+    static const uint32_t outcomes[3] = { 16, 8, 16 };
+    LIMDD e = limdd_zero_edge();
+    limdd_refs_pushptr(&e);
+    const uint64_t gen0 = limdd_lim_generation();
+    glimdd_gstats_t s0;
+    memset(&s0, 0, sizeof(s0));
+    glimdd_gstats_read(&s0);
+    for (int k = 0; k < 3; k++) {
+        for (uint64_t y = 0; y < N; y++) {
+            const bool nz = k != 1 || ((y >> 1) & 1) == 0;
+            const long mag = k == 2 ? 1 + (long)(y & ~UINT64_C(4)) : (long)y + 1;
+            const uint32_t ph = k == 0 ? (uint32_t)(y % 8) : k == 1 ? (uint32_t)((3 * y) % 8) : 0;
+            B->v0[y] = nz ? lgo_cmul(lgo_c((double)mag, 0), lgo_omega(8, (long)ph)) : lgo_c(0, 0);
+            B->w0[y] = nz && exact ? wgt_mul(qisq2_lookup(mag, 1, 0, 1, 0, 1, 0, 1), lgo5_omega8_wgt(ph)) : EVBDD_ZERO;
+        }
+        e = exact ? glimdd_from_amps(ops_amp_wgt, B->w0) : glimdd_from_amps(ops_amp_cx, B->v0);
+        char what[160];
+        snprintf(what, sizeof(what), "op5 (%u,%u%s) %s n=%u: the chi^2 rows of %s", S->k, S->q, S->x ? ",X" : "", ops_arm_of(S), S->n, names[k]);
+        double P[OPS_DIM];
+        memset(P, 0, sizeof(P));
+        const double mass = op5_dense_probs(B->v0, OP5_CHI2_N, P);
+        uint32_t counts[16];
+        memset(counts, 0, sizeof(counts));
+        lgo5_rng_t rng = lgo5_rng(S->seed ^ UINT64_C(0x63686932726f7773) ^ (uint64_t)k);
+        uint64_t skips = 0;
+        op5_sample_rows(S, t, e, P, &rng, OP5_CHI2_SAMPLES, counts, &skips, what);
+        uint32_t nz = 0, zero_drawn = 0;
+        double chi = 0;
+        for (uint64_t y = 0; y < N; y++) {
+            const double p = P[y] / mass;
+            if (p > 0) {
+                const double want = (double)OP5_CHI2_SAMPLES * p;
+                chi += ((double)counts[y] - want) * ((double)counts[y] - want) / want;
+                nz++;
+            } else {
+                zero_drawn += counts[y];
+            }
+        }
+        test_assert(nz == outcomes[k]);
+        const double lim = lgo5_chi2_limit(nz - 1, 1e-6);
+        OPS_CHECK(zero_drawn == 0, "%s: %u samples drew an outcome of probability 0", what, zero_drawn);
+        OPS_CHECK(chi < lim, "%s: chi^2 %.3f over %u outcomes is above the 1e-6 quantile %.3f of %u degrees of freedom", what, chi, nz, lim, nz - 1);
+        if (k == 2) OPS_CHECK(skips == OP5_CHI2_SAMPLES, "%s: %" PRIu64 " of %u walks skipped level 2", what, skips, OP5_CHI2_SAMPLES);
+        t->chi_rows++;
+        t->chi_ratio = fmax(t->chi_ratio, chi / lim);
+    }
+    char what[128];
+    snprintf(what, sizeof(what), "op5 (%u,%u%s) %s n=%u: the chi^2 rows", S->k, S->q, S->x ? ",X" : "", ops_arm_of(S), S->n);
+    op5_ps_sums(&s0, 0, 3 * OP5_CHI2_SAMPLES, gen0, what);
+    limdd_refs_popptr(1);
+    return 0;
+}
+
 static int
 op5_session(const lgs_session_t *S)
 {
@@ -4332,6 +5206,8 @@ op5_session(const lgs_session_t *S)
         rc = ops_batch_oracle(S, &b, B, &t->o, "op5", sname);
         if (rc == 0) rc = op5_project_rows(S, t, e, B, sname);
         if (rc == 0) rc = op5_restrict_rows(S, t, e, B, sname);
+        /* V6: the measure, probability, sample, boundary and after-gate rows of the state */
+        if (rc == 0) rc = op5_v6_state_rows(S, t, e, B, (lgo5_state_t)st, sname);
     }
     /* The zero edge times 2, and the basis states, against zero vectors and basis vectors. */
     for (uint64_t y = 0; y < (UINT64_C(1) << S->n); y++) {
@@ -4354,6 +5230,9 @@ op5_session(const lgs_session_t *S)
      * restricted. */
     if (rc == 0) rc = op5_project_rows(S, t, limdd_zero_edge(), B, "the zero edge");
     if (rc == 0) rc = op5_restrict_rows(S, t, limdd_zero_edge(), B, "the zero edge");
+    /* V6: the coin rule's boundaries on the basis states, and at n = 4 the chi^2 rows (they write B->v0 and B->w0) */
+    if (rc == 0) rc = op5_boundary_basis_rows(S, t, B);
+    if (rc == 0) rc = op5_chi2_rows(S, t, B);
     /* V4: the plus rows on every pair of the corpus states, and the plus contract rows (n = 2 to 4). */
     if (rc == 0) rc = op5_plus_rows(S, t, B);
     if (rc == 0) rc = op5_contract_rows(S, t, B);
@@ -4381,6 +5260,15 @@ op5_line(const char *part, ops_group_t g, int arm, const ops_tally_t *t)
     OPS_CHECK(t->plus_pairs2 > 0 && t->plus_unshared * 10 <= t->plus_pairs2,
               "%s (%u,%u%s) %s: the second order of a sum missed its entry on the calling worker on %" PRIu64 " of %" PRIu64 " pairs: PL2 does not share it",
               part, g.k, g.q, g.x ? ",X" : "", ops_arm_names[arm], t->plus_unshared, t->plus_pairs2);
+    /* V6: every (group, arm) measured, sampled and read the walk's probability, each also through a skipped level, ran the
+     * three chi^2 states (every arm has a session at n = 4), its boundary rows and its rows after gates */
+    OPS_CHECK(t->meas_rows > 0 && t->meas_skip > 0 && t->bd_rows > 0 && t->sp_rows > 0 && t->sp_skip > 0 && t->smp_rows > 0 && t->smp_skip > 0 &&
+                  t->chi_rows == 3 && t->ag_rows > 0,
+              "%s (%u,%u%s) %s: V6's rows: %" PRIu64 " measurements (%" PRIu64 " on a skipped qubit), %" PRIu64 " boundary rows, %" PRIu64
+              " probabilities (%" PRIu64 " through a skipped level), %" PRIu64 " samples (%" PRIu64 " through a skipped level), %" PRIu64
+              " chi^2 states, %" PRIu64 " rows after gates",
+              part, g.k, g.q, g.x ? ",X" : "", ops_arm_names[arm], t->meas_rows, t->meas_skip, t->bd_rows, t->sp_rows, t->sp_skip, t->smp_rows, t->smp_skip,
+              t->chi_rows, t->ag_rows);
     op5_ct_total[arm][0] += t->ct_zero2;
     op5_ct_total[arm][1] += t->ct_above;
     op5_ct_total[arm][2] += t->ct_relabel_other;
@@ -4404,19 +5292,35 @@ op5_line(const char *part, ops_group_t g, int arm, const ops_tally_t *t)
                  t->ct_targets);
     char pz[96] = "";
     if (arm != OPS_ARM_QISQ2) snprintf(pz, sizeof(pz), "; float info: %" PRIu64 " of them the zero edge", t->plus_fzero_edge);
+    /*
+     * V6: its rows' counts follow the canonical diagrams and the seeded coins; the ratios (chi^2 over its limit, the drift of the
+     * norms after gates) and the decisions too near a coin's boundary are read off doubles that follow the labels' scalars (and on
+     * floats the weight table's merging), so they go after "float info:" on every arm.
+     */
+    char v6[512];
+    snprintf(v6, sizeof(v6), "%" PRIu64 " measurements (%" PRIu64 " on a qubit the root skips), %" PRIu64 " rows of the coin rule's boundaries, %" PRIu64
+             " sample probabilities (%" PRIu64 " through a skipped level), %" PRIu64 " samples against the walk on the dense reference (%" PRIu64
+             " through a skipped level), %" PRIu64 " chi^2 states at n = 4, %" PRIu64 " norm and probability rows after gates; float info: largest chi^2 over its"
+             " limit %.3f, %" PRIu64 " decisions near a coin's boundary, largest ratio after gates %.2e",
+             t->meas_rows, t->meas_skip, t->bd_rows, t->sp_rows, t->sp_skip, t->smp_rows, t->smp_skip, t->chi_rows, t->ag_rows, t->chi_ratio, t->smp_ties,
+             t->ag_ratio);
     printf("%s (%u,%u%s) %s: %" PRIu64 " sessions, %" PRIu64 " states; %" PRIu64 " scale rows (times 1, -1, i/2 and 0, and the zero edge times 2), %" PRIu64
            " basis states, %" PRIu64 " projections (%" PRIu64 " of them 0; counts info: diag_miss %" PRIu64 "); %" PRIu64 " restrictions (%" PRIu64
            " of them 0; counts info: gate_miss %" PRIu64 "); %" PRIu64 " sums of pairs of states in both orders (%" PRIu64 " of them 0%s; counts info: plus_miss %" PRIu64
            ", the second order missed on %" PRIu64 " of %" PRIu64 " pairs of two nonzero edges); contract rows: %" PRIu64 " pairs (%" PRIu64 " cancelling, %" PRIu64
-           " relabelled, %" PRIu64 " read below the root), %" PRIu64 " direct calls on cofactors; %s; %" PRIu64 " results through the oracle; %s; %" PRIu64
+           " relabelled, %" PRIu64 " read below the root), %" PRIu64 " direct calls on cofactors; %s; %s; %" PRIu64 " results through the oracle; %s; %" PRIu64
            " checks, %" PRIu64 " failed\n",
            part, g.k, g.q, g.x ? ",X" : "", ops_arm_names[arm], t->sessions, t->states, t->scale_rows, t->basis_rows, t->proj_rows, t->proj_zero,
            t->proj_diag_miss, t->restr_rows, t->restr_zero, t->restr_gate_miss, t->plus_rows, t->plus_zero, pz, t->plus_miss, t->plus_unshared, t->plus_pairs2,
-           t->ct_pairs, t->ct_cancel, t->ct_relabel, t->ct_below, t->ct_calls, ct, t->o.rows, info, ops_checks, ops_failed);
+           t->ct_pairs, t->ct_cancel, t->ct_relabel, t->ct_below, t->ct_calls, ct, v6, t->o.rows, info, ops_checks, ops_failed);
     return ops_failed != 0;
 }
 
-/* D286's stops of glimdd_project, each in a forked child with a session of its own on |0> + |1> (n = 1, (0,2,X), qisq2). */
+/*
+ * D286's stops of glimdd_project, each in a forked child with a session of its own on |0> + |1> (n = 1, (0,2,X), qisq2); V4 adds
+ * D292's of glimdd_restrict, and V6 D319's of glimdd_measure, glimdd_sample and glimdd_sample_prob (the last three on the zero
+ * edge for a state of norm 0).
+ */
 static int op5_stop_arg;
 
 static int
@@ -4426,11 +5330,24 @@ op5_stop_fn(const lgs_session_t *S)
     EVBDD_WGT plus[2] = { EVBDD_ONE, EVBDD_ONE };
     LIMDD e = glimdd_from_amps(ops_amp_wgt, plus);
     limdd_refs_pushptr(&e);
+    int outcome = 0;
+    double prob = 0;
+    double coins[64 * LIMDD_PAULI_WORDS];
+    memset(coins, 0, sizeof(coins));
+    bool bits[64 * LIMDD_PAULI_WORDS] = { 0 };
     switch (op5_stop_arg) {
     case 0: (void)glimdd_project(e, 1, 0); break;
     case 1: (void)glimdd_project(e, 0, 2); break;
     case 2: (void)glimdd_restrict(e, 1, 0); break;
-    default: (void)glimdd_restrict(e, 0, 2); break;
+    case 3: (void)glimdd_restrict(e, 0, 2); break;
+    case 4: (void)glimdd_measure(e, 1, 0.5, &outcome, &prob); break;
+    case 5: (void)glimdd_measure(e, 0, 1.0, &outcome, &prob); break;
+    case 6: (void)glimdd_measure(e, 0, -0.5, &outcome, &prob); break;
+    case 7: (void)glimdd_measure(limdd_zero_edge(), 0, 0.5, &outcome, &prob); break;
+    case 8: coins[0] = 1.0; glimdd_sample(e, coins, bits); break;
+    case 9: coins[0] = -0.5; glimdd_sample(e, coins, bits); break;
+    case 10: coins[0] = 0.5; glimdd_sample(limdd_zero_edge(), coins, bits); break;
+    default: (void)glimdd_sample_prob(limdd_zero_edge(), bits); break;
     }
     limdd_refs_popptr(1);
     return 0;
@@ -4450,10 +5367,38 @@ op5(void)
     if (child_stops(ops_child_session, &c, "glimdd: a gate names qubit 1 of a session of 1 qubits", "op5: glimdd_restrict on qubit 1 of 1")) return 1;
     op5_stop_arg = 3;
     if (child_stops(ops_child_session, &c, "glimdd: a restriction to the value 2 of a qubit, not 0 or 1", "op5: glimdd_restrict to the value 2")) return 1;
-    printf("op5: stops: glimdd_project and glimdd_restrict on a qubit outside the session and to the value 2, each in a child, exit 1 with its message; %" PRIu64
-           " checks, %" PRIu64 " failed\n",
+    /* V6: D319's stops of glimdd_measure, glimdd_sample and glimdd_sample_prob. */
+    static const struct {
+        const char *text, *what;
+    } v6_stops[8] = {
+        { "glimdd: a gate names qubit 1 of a session of 1 qubits", "op5: glimdd_measure of qubit 1 of 1" },
+        { "glimdd: a measurement's coin 1 is not in [0, 1)", "op5: glimdd_measure with the coin 1" },
+        { "glimdd: a measurement's coin -0.5 is not in [0, 1)", "op5: glimdd_measure with the coin -0.5" },
+        { "glimdd: a measurement of a state of norm 0", "op5: glimdd_measure of the zero edge" },
+        { "glimdd: a sample's coin 1 for qubit 0 is not in [0, 1)", "op5: glimdd_sample with the coin 1" },
+        { "glimdd: a sample's coin -0.5 for qubit 0 is not in [0, 1)", "op5: glimdd_sample with the coin -0.5" },
+        { "glimdd: a sample of a state of norm 0", "op5: glimdd_sample of the zero edge" },
+        { "glimdd: the probability of a sample of a state of norm 0", "op5: glimdd_sample_prob of the zero edge" },
+    };
+    for (int i = 0; i < 8; i++) {
+        op5_stop_arg = 4 + i;
+        if (child_stops(ops_child_session, &c, v6_stops[i].text, v6_stops[i].what)) return 1;
+    }
+    printf("op5: stops: glimdd_project and glimdd_restrict on a qubit outside the session and to the value 2, glimdd_measure on a qubit outside the session,"
+           " with the coins 1 and -0.5 and of the zero edge, glimdd_sample with the coins 1 and -0.5 and of the zero edge, glimdd_sample_prob of the zero edge,"
+           " each in a child, exit 1 with its message; %" PRIu64 " checks, %" PRIu64 " failed\n",
            ops_checks, ops_failed);
     int bad = ops_failed != 0;
+    /* V6: the chi^2 thresholds of the oracle header against design 6.1's two values. */
+    ops_count_reset();
+    const double l7 = lgo5_chi2_limit(7, 1e-6), l15 = lgo5_chi2_limit(15, 1e-6);
+    OPS_CHECK(fabs(l7 - 40.52) < 0.005 && fabs(l15 - 56.49) < 0.005, "op5: the chi^2 limits at 1e-6 are %.4f (df 7) and %.4f (df 15), not 40.52 and 56.49", l7,
+              l15);
+    OPS_CHECK(fabs(lgo5_chi2_tail(2, 2.0 * log(1e6)) - 1e-6) < 1e-15, "op5: the chi^2 tail of df 2 at 2 ln 10^6 is %.6g, not 1e-6",
+              lgo5_chi2_tail(2, 2.0 * log(1e6)));
+    printf("op5: the chi^2 thresholds of the 1e-6 quantile, df 7 %.2f and df 15 %.2f (design 6.1's 40.52 and 56.49); %" PRIu64 " checks, %" PRIu64 " failed\n", l7,
+           l15, ops_checks, ops_failed);
+    bad += ops_failed != 0;
     memset(op5_ct_total, 0, sizeof(op5_ct_total));
     bad += ops_grid_part("op5", op5_session, op5_line);
     /* V4: over the groups of each arm, the contract rows met what design 6.1's OP5 asks them to meet. */
@@ -4474,6 +5419,756 @@ op5(void)
            op5_ct_total[2][0], ops_checks, ops_failed);
     bad += ops_failed != 0;
     return bad != 0;
+}
+
+/* ======================================================================================================
+ * OP6 (step V7; design 6.1, 2.7). Asserts the note's lem:l23, prop:growth and exa:growth.
+ *   runs     at every level of every run of OP3 and OP4 that recursed on a phase of the catalogue or on x in a group without
+ *            X (op6_note from op3_row and op4_session, D322 (c)), and of OP6's own runs on design 2.7's pinned X-orbit
+ *            witnesses (n = 2 to 5, nb = 1 to 3 below n, in each group of design 6.2's grid, on qisq2: every exact phase of the catalogue
+ *            outside the group on every set of its qubits, and x on every qubit where the group has no X, through the dispatch
+ *            and the canonicity oracle; op6_wit_session), the bounds of op6_check: prop:growth (i) with c*_i and c_i, (ii)
+ *            outside the gate's qubits and x's counts, (iii) and c <= 2^|A|, and c*_i <= 2 + above where each flip-conjugate is
+ *            U_B or its inverse up to a LIM, a case required met on every line with a phase run, as it always is at the level of
+ *            the phase's last qubit (claims-fix, D332). Asserted on qisq2; on the float arms of OP3 and OP4 a correct result can keep a node the exact
+ *            state lacks (design 4.5), so there they are checked and what fails is printed after "float info:" (D323). Printed
+ *            per (source, group, arm): the runs and (run, level) pairs, the pairs where c*_i < c_i, the largest growth per gate,
+ *            and the pairs above the paper's bound (1 for X, 3 with X, 2 without; open question 12: printed, not asserted).
+ *   literal  on qisq2, exa:growth's rows on the pinned witnesses (op6_lit_session): CT on (2, 3) at n = 4, nb = 2, quasi(2) 1 -> 4
+ *            in (0,2,X), (0,4,X), (1,4,X) and (0,1,X), 1 -> 2 in (0,8,X); C^2R_8 on (0, 3, 4) at n = 5, nb = 2, quasi(3) 1 -> 5;
+ *            C^2R_8 on (3, 4, 5) at n = 6, nb = 3, quasi(3) 1 -> 8; C^3R_8 on (0, 4, 5, 6) at n = 7, nb = 3, quasi(4) 1 -> 9, these
+ *            three in (0,2,X), (0,4,X) and (1,4,X); the quasi totals in (0,2,X), the leaf not counted, 5 -> 13, 6 -> 17, 10 -> 37
+ *            and 11 -> 42; each row through op6_check and the oracle. c*_2 = 2 for CT in (0,8,X) and 1 for CZ in (0,2,X) on the
+ *            qubits (2, 3), c_2 = 4 for both, each flip-conjugate U_B or its inverse up to a LIM in both; for CT in (0,2,X) c*_2 = 4,
+ *            where that case does not hold (D332). And lem:l23's row, T on |+> in (0,4): quasi(0) 1 -> 1 and stored(0) 0 -> 1, where
+ *            a bound of the result's stored count by the input's would not hold at the gate's own level.
+ * ====================================================================================================== */
+
+/* What OP6's own sessions count. */
+typedef struct {
+    ops_oracle_t o;
+    uint64_t sessions, witnesses, runs, members, orbit_rows;
+} op6_wit_t;
+
+/* A name for one of OP6's own runs. */
+static void
+op6_name(const lgs_session_t *S, const char *gname, const uint32_t *qs, uint32_t nq, uint32_t nb, char *buf, size_t size)
+{
+    char at[32];
+    op1_placement_str(qs, nq, at, sizeof(at));
+    snprintf(buf, size, "op6 (%u,%u%s) %s n=%u: %s on %s of the pinned witness with nb = %u", S->k, S->q, S->x ? ",X" : "", ops_arm_of(S), S->n, gname, at, nb);
+}
+
+/* One run on a witness e (held by the caller) with its dense reference in B->v0 and B->w0: the gate through the dispatch, op6_check, the oracle. */
+static int
+op6_run(const lgs_session_t *S, op6_acc_t *a, ops_oracle_t *o, LIMDD e, const size_t *st0, const size_t *qu0, const lgo5_gate_t *gate, const uint32_t *qs,
+        ops_bufs_t *B, const char *what, size_t *st1, size_t *qu1)
+{
+    const uint32_t n = S->n;
+    uint32_t calls = 0;
+    const LIMDD r = limdd_refs_push(ops_v5_gate(S, e, gate, qs, false, &calls));
+    ops_counts(r, n, st1, qu1);
+    op6_check(S, a, gate, qs, st0, qu0, st1, qu1, what);
+    memcpy(B->v1, B->v0, sizeof(B->v1));
+    memcpy(B->w1, B->w0, sizeof(B->w1));
+    test_assert(lgo5_apply_cx(gate, qs, n, B->v1));
+    test_assert(lgo5_apply_wgt(gate, qs, n, B->w1));
+    ops_oracle(S, r, calls, B->v1, B->w1, o, what);
+    limdd_refs_pop(1);
+    return 0;
+}
+
+/* OP6's runs on the pinned witnesses of one (group, n), on qisq2. */
+static int
+op6_wit_session(const lgs_session_t *S)
+{
+    op6_wit_t *const T = (op6_wit_t *)S->ctx;
+    const int gi = ops_grid_index(S);
+    test_assert(gi >= 0 && S->backend == QISQ2_MAP);
+    op6_acc_t *a = &op6_acc[OP6_WIT][gi][OPS_ARM_QISQ2];
+    const uint32_t n = S->n;
+    ops_bufs_t *B = (ops_bufs_t *)calloc(1, sizeof(ops_bufs_t));
+    test_assert(B != NULL);
+    LIMDD e = limdd_zero_edge();
+    limdd_refs_pushptr(&e);
+    T->sessions++;
+    uint32_t P[OP3_MAX_PLACEMENTS][4];
+    memset(P, 0, sizeof(P));
+    const uint64_t gen0 = limdd_lim_generation();
+    for (uint32_t nb = 1; nb <= 3 && nb < n; nb++) {
+        lgo5_witness_cx(n, nb, B->v0);
+        lgo5_witness_wgt(n, nb, B->w0);
+        e = glimdd_from_amps(ops_amp_wgt, B->w0);
+        T->witnesses++;
+        size_t st0[OPS_MAX_N], qu0[OPS_MAX_N], st1[OPS_MAX_N], qu1[OPS_MAX_N];
+        ops_counts(e, n, st0, qu0);
+        /* with X every residual at level n - nb is a flip of v (exa:growth): one orbit */
+        if (S->x) {
+            T->orbit_rows++;
+            OPS_CHECK(qu0[n - nb] == 1, "op6 (%u,%u,X) qisq2 n=%u: the pinned witness with nb = %u has quasi(%u) = %zu, not 1", S->k, S->q, n, nb, n - nb,
+                      qu0[n - nb]);
+        }
+        for (uint32_t i = 0; i < LGO5_GATES; i++) {
+            const lgo5_gate_t *gate = lgo5_gate(i);
+            if (!gate->exact || gate->nq > n || !(gate->kind == LGO5_PHASE || op6_is_x(gate))) continue;
+            uint32_t all = 0;
+            const uint32_t np = op3_placements(gate, n, P, &all);
+            test_assert(np == all);
+            for (uint32_t p = 0; p < np; p++) {
+                ops_v5_expect_t x;
+                ops_v5_expect(S, gate, P[p], false, B->v0, &x);
+                if (!op6_reads(S, gate, false, x.roots)) {
+                    T->members++;
+                    continue;
+                }
+                char what[192];
+                op6_name(S, gate->name, P[p], gate->nq, nb, what, sizeof(what));
+                if (op6_run(S, a, &T->o, e, st0, qu0, gate, P[p], B, what, st1, qu1)) return 1;
+                T->runs++;
+            }
+        }
+    }
+    OPS_CHECK(limdd_lim_generation() == gen0, "op6 (%u,%u%s) qisq2 n=%u: a collection ran inside the witnesses' runs", S->k, S->q, S->x ? ",X" : "", n);
+    limdd_refs_popptr(1);
+    free(B);
+    return 0;
+}
+
+/* One literal row of exa:growth: a phase on qs of the pinned witness (n, nb), the level read, what quasi there becomes, and in (0,2,X) the quasi totals. */
+typedef struct {
+    const char *name;
+    uint32_t n, nb, nq, qs[4], level;
+    size_t tin, tout;
+} op6_lit_t;
+
+static const op6_lit_t op6_lits[4] = {
+    { "ct", 4, 2, 2, { 2, 3, 0, 0 }, 2, 5, 13 },
+    { "ccp(8,1)", 5, 2, 3, { 0, 3, 4, 0 }, 3, 6, 17 },
+    { "ccp(8,1)", 6, 3, 3, { 3, 4, 5, 0 }, 3, 10, 37 },
+    { "cccp(8,1)", 7, 3, 4, { 0, 4, 5, 6 }, 4, 11, 42 },
+};
+
+/* C^3 R_8, which the catalogue lacks: the phase w_8 where all four of its qubits read 1. */
+static const lgo5_gate_t op6_cccp = { "cccp(8,1)", LGO5_PHASE, 4, 8, 1, LGO5_U_ID, 0, { 0, 0, 0 }, true };
+
+typedef struct {
+    const op6_lit_t *row;
+    op6_acc_t acc;
+    ops_oracle_t o;
+    size_t st0[OPS_MAX_N], qu0[OPS_MAX_N], st1[OPS_MAX_N], qu1[OPS_MAX_N];
+} op6_lit_ctx_t;
+
+static int
+op6_lit_session(const lgs_session_t *S)
+{
+    op6_lit_ctx_t *const C = (op6_lit_ctx_t *)S->ctx;
+    const op6_lit_t *L = C->row;
+    const lgo5_gate_t *gate = strcmp(L->name, op6_cccp.name) == 0 ? &op6_cccp : lgo5_gate_named(L->name);
+    test_assert(gate != NULL && gate->nq == L->nq);
+    ops_bufs_t *B = (ops_bufs_t *)calloc(1, sizeof(ops_bufs_t));
+    test_assert(B != NULL);
+    lgo5_witness_cx(L->n, L->nb, B->v0);
+    lgo5_witness_wgt(L->n, L->nb, B->w0);
+    LIMDD e = glimdd_from_amps(ops_amp_wgt, B->w0);
+    limdd_refs_pushptr(&e);
+    const uint64_t gen0 = limdd_lim_generation();
+    ops_counts(e, S->n, C->st0, C->qu0);
+    ops_v5_expect_t x;
+    ops_v5_expect(S, gate, L->qs, false, B->v0, &x);
+    OPS_CHECK(x.roots == 0, "op6 (%u,%u%s): exa:growth's %s on its qubits is a label of the group", S->k, S->q, S->x ? ",X" : "", L->name);
+    char what[192];
+    op6_name(S, gate->name, L->qs, gate->nq, L->nb, what, sizeof(what));
+    if (op6_run(S, &C->acc, &C->o, e, C->st0, C->qu0, gate, L->qs, B, what, C->st1, C->qu1)) return 1;
+    OPS_CHECK(limdd_lim_generation() == gen0, "%s: a collection ran", what);
+    limdd_refs_popptr(1);
+    free(B);
+    return 0;
+}
+
+/* lem:l23's row: T on |+> in G(0,4), the counts before and after, and op6_check on it. */
+typedef struct {
+    size_t st0[OPS_MAX_N], qu0[OPS_MAX_N], st1[OPS_MAX_N], qu1[OPS_MAX_N];
+    ops_oracle_t o;
+    op6_acc_t acc;
+} op6_l23_t;
+
+static int
+op6_l23_session(const lgs_session_t *S)
+{
+    op6_l23_t *const C = (op6_l23_t *)S->ctx;
+    EVBDD_WGT plus[2] = { EVBDD_ONE, EVBDD_ONE };
+    LIMDD e = glimdd_from_amps(ops_amp_wgt, plus);
+    limdd_refs_pushptr(&e);
+    const uint64_t gen0 = limdd_lim_generation();
+    ops_counts(e, 1, C->st0, C->qu0);
+    const lgo5_gate_t *t = lgo5_gate_named("t");
+    const uint32_t q0 = 0;
+    uint32_t calls = 0;
+    const LIMDD r = limdd_refs_push(ops_v5_gate(S, e, t, &q0, false, &calls));
+    ops_counts(r, 1, C->st1, C->qu1);
+    op6_check(S, &C->acc, t, &q0, C->st0, C->qu0, C->st1, C->qu1, "op6 (0,4) qisq2 n=1: T on |+> (lem:l23)");
+    lgo_cx v[OPS_DIM];
+    EVBDD_WGT w[OPS_DIM];
+    memset(v, 0, sizeof(v));
+    memset(w, 0, sizeof(w));
+    v[0] = v[1] = lgo_c(1, 0);
+    w[0] = w[1] = EVBDD_ONE;
+    test_assert(lgo5_apply_cx(t, &q0, 1, v) && lgo5_apply_wgt(t, &q0, 1, w));
+    ops_oracle(S, r, calls, v, w, &C->o, "op6 (0,4) qisq2 n=1: T on |+> (lem:l23)");
+    OPS_CHECK(limdd_lim_generation() == gen0, "op6 (0,4) qisq2 n=1: a collection ran");
+    limdd_refs_pop(1);
+    limdd_refs_popptr(1);
+    return 0;
+}
+
+/* OP6's line for one (source, group, arm). */
+static void
+op6_line(int src, size_t gi, int arm, const op6_acc_t *a)
+{
+    const ops_group_t g = ops_grid[gi];
+    char growth[640];
+    size_t len = 0;
+    growth[0] = '\0';
+    for (uint32_t i = 0; i < LGO5_GATES && len < sizeof(growth); i++)
+        if (a->gin[i] > 0) len += (size_t)snprintf(growth + len, sizeof(growth) - len, "%s%s %zu -> %zu", len ? ", " : "", lgo5_gate(i)->name, a->gin[i], a->gout[i]);
+    char head[1024];
+    snprintf(head, sizeof(head), "op6 (%u,%u%s) %s: %s: %" PRIu64 " recursive runs (%" PRIu64 " of x), %" PRIu64 " (run, level) pairs, c*_i < c_i at %" PRIu64
+                                 ", c*_i <= 2 + above at the %" PRIu64 " where each flip-conjugate is U_B or its inverse up to a LIM, (ii) at the %" PRIu64
+                                 " outside the gate's qubits, the largest c_i = 2^|A| on %" PRIu64 " of %" PRIu64 " phase runs with X",
+             g.k, g.q, g.x ? ",X" : "", ops_arm_names[arm], op6_source_names[src], a->runs, a->xruns, a->pairs, a->below_c, a->lower, a->off_gate, a->cmax_eq,
+             a->phase_x);
+    /* claims-fix (D332): the check c*_i <= 2 + above is made wherever the line has a phase run, as at the level of a phase's last qubit B
+     * is that qubit alone and U_B times its one conjugate is a scalar, so each conjugate is U_B^-1 up to a LIM there; on every arm, as
+     * it reads the oracle header's classes only */
+    OPS_CHECK(a->runs == a->xruns || a->lower > 0, "op6 (%u,%u%s) %s, %s: %" PRIu64 " phase runs and no level where each flip-conjugate is U_B or its inverse up to a LIM",
+              g.k, g.q, g.x ? ",X" : "", ops_arm_names[arm], op6_source_names[src], a->runs - a->xruns);
+    if (arm == OPS_ARM_QISQ2) {
+        OPS_CHECK(a->bad == 0, "op6 (%u,%u%s) qisq2, %s: %" PRIu64 " of prop:growth's bounds failed; the first: %s", g.k, g.q, g.x ? ",X" : "", op6_source_names[src],
+                  a->bad, a->first);
+        printf("%s; %" PRIu64 " bounds of prop:growth checked, every one held; the paper's bound exceeded at %" PRIu64 " pairs; the largest growth per gate: %s; %" PRIu64
+               " checks, %" PRIu64 " failed\n",
+               head, a->checks, a->paper, len ? growth : "none", ops_checks, ops_failed);
+        return;
+    }
+    /* floats: a correct result can keep a node the exact state lacks (design 4.5), so nothing here is asserted (D323) */
+    char first[480];
+    snprintf(first, sizeof(first), "%s", a->bad ? a->first : "none");
+    for (char *c = first; *c; c++)
+        if (*c == ';') *c = ',';
+    printf("%s; float info: %" PRIu64 " bounds of prop:growth checked and %" PRIu64 " failed (the first: %s), the paper's bound exceeded at %" PRIu64
+           " pairs, the largest growth per gate: %s; %" PRIu64 " checks, %" PRIu64 " failed\n",
+           head, a->checks, a->bad, first, a->paper, len ? growth : "none", ops_checks, ops_failed);
+}
+
+static int
+op6(void)
+{
+    int bad = 0;
+    /* OP6's own runs: the pinned witnesses, every group of the grid, on qisq2 (q divides 8 in every one) */
+    ops_count_reset();
+    op6_wit_t T;
+    memset(&T, 0, sizeof(T));
+    for (size_t i = 0; i < OPS_GRID; i++)
+        for (uint32_t n = 2; n <= 5; n++) {
+            lgs_session_t S = lgs_session_of(n, ops_grid[i].k, ops_grid[i].q, QISQ2_MAP, op6_wit_session);
+            S.x = ops_grid[i].x;
+            S.ctx = &T;
+            S.node_t = S.body_t = S.lim_t = S.stab_t = (size_t)1 << 16;
+            S.seed = OPS_SEED ^ UINT64_C(0x6) << 56 ^ (uint64_t)i << 8 ^ n;
+            if (lgs_session_run(&S)) return 1;
+        }
+    OPS_CHECK(T.runs > 0 && T.orbit_rows > 0, "op6: the pinned witnesses: %" PRIu64 " runs and %" PRIu64 " orbit rows", T.runs, T.orbit_rows);
+    printf("op6: the pinned witnesses of design 2.7 (v_b = b + 1, flipped by the top qubits' value modulo 2^nb), n = 2 to 5, nb = 1 to 3 below n, in each group of the grid, on qisq2: %" PRIu64
+           " sessions, %" PRIu64 " witnesses (%" PRIu64 " of them in a group with X, quasi 1 at level n - nb), %" PRIu64 " recursive runs of the exact phases and of x,"
+           " %" PRIu64 " placements left out as labels of the group, %" PRIu64 " results through the oracle; %" PRIu64 " checks, %" PRIu64 " failed\n",
+           T.sessions, T.witnesses, T.orbit_rows, T.runs, T.members, T.o.rows, ops_checks, ops_failed);
+    bad += ops_failed != 0;
+
+    /* The bounds on every source and (group, arm) */
+    const bool ran[OP6_SOURCES] = { lgs_part("op3"), lgs_part("op4"), true };
+    for (int src = 0; src < OP6_SOURCES; src++) {
+        uint64_t runs = 0;
+        for (size_t i = 0; i < OPS_GRID; i++)
+            for (int arm = 0; arm < OPS_ARMS; arm++) {
+                const op6_acc_t *a = &op6_acc[src][i][arm];
+                runs += a->runs;
+                if (a->runs == 0) continue;
+                ops_count_reset();
+                op6_line(src, i, arm, a);
+                bad += ops_failed != 0;
+            }
+        ops_count_reset();
+        if (ran[src]) OPS_CHECK(runs > 0, "op6: %s: no run read (the part ran)", op6_source_names[src]);
+        if (ops_failed) {
+            printf("op6: %s: %" PRIu64 " runs; %" PRIu64 " checks, %" PRIu64 " failed\n", op6_source_names[src], runs, ops_checks, ops_failed);
+            bad++;
+        }
+    }
+
+    /* exa:growth's literal rows on qisq2, and the two values of c*_2 */
+    ops_count_reset();
+    static const ops_group_t g3[5] = { OPS_GX(0, 2), OPS_GX(0, 4), OPS_GX(1, 4), OPS_GX(0, 1), OPS_GX(0, 8) };
+    char rows[1200];
+    size_t len = 0;
+    rows[0] = '\0';
+    uint64_t lit_checks = 0;
+    for (int r = 0; r < 4; r++) {
+        const op6_lit_t *L = &op6_lits[r];
+        for (int gi = 0; gi < (r == 0 ? 5 : 3); gi++) {
+            const ops_group_t g = g3[gi];
+            const size_t want = r == 0 ? (gi == 4 ? 2 : 4) : r == 1 ? 5 : r == 2 ? 8 : 9;
+            op6_lit_ctx_t *C = (op6_lit_ctx_t *)calloc(1, sizeof(op6_lit_ctx_t));
+            test_assert(C != NULL);
+            C->row = L;
+            lgs_session_t S = lgs_session_of(L->n, g.k, g.q, QISQ2_MAP, op6_lit_session);
+            S.x = g.x;
+            S.ctx = C;
+            S.node_t = S.body_t = S.lim_t = S.stab_t = (size_t)1 << 16;
+            if (lgs_session_run(&S)) return 1;
+            const uint32_t lv = L->level;
+            OPS_CHECK(C->qu0[lv] == 1 && C->qu1[lv] == want, "op6 (%u,%u,X) qisq2 n=%u: exa:growth's %s on its qubits: quasi(%u) %zu -> %zu, not 1 -> %zu", g.k, g.q,
+                      L->n, L->name, lv, C->qu0[lv], C->qu1[lv], want);
+            OPS_CHECK(C->acc.bad == 0, "op6 (%u,%u,X) qisq2 n=%u: exa:growth's %s: %s", g.k, g.q, L->n, L->name, C->acc.first);
+            lit_checks += C->acc.checks;
+            size_t tin = 0, tout = 0;
+            for (uint32_t l = 0; l < L->n; l++) {
+                tin += C->qu0[l];
+                tout += C->qu1[l];
+            }
+            if (gi == 0)
+                OPS_CHECK(tin == L->tin && tout == L->tout, "op6 (0,2,X) qisq2 n=%u: exa:growth's %s: the quasi totals %zu -> %zu, not %zu -> %zu", L->n, L->name, tin,
+                          tout, L->tin, L->tout);
+            if (len < sizeof(rows))
+                len += (size_t)snprintf(rows + len, sizeof(rows) - len, "%s%s at n=%u in (%u,%u,X): quasi(%u) %zu -> %zu", len ? ", " : "", L->name, L->n, g.k, g.q, lv,
+                                        C->qu0[lv], C->qu1[lv]);
+            if (gi == 0 && len < sizeof(rows)) len += (size_t)snprintf(rows + len, sizeof(rows) - len, " (totals %zu -> %zu)", tin, tout);
+            free(C);
+        }
+    }
+    bool lw_ct = false, lw_cz = false, lw_ct2 = true;
+    const uint32_t cs_ct = op6_cstar(0, 8, true, 8, 1, 2, false, &lw_ct), cs_cz = op6_cstar(0, 2, true, 2, 1, 2, false, &lw_cz);
+    const uint32_t c2 = lgo5_growth_c(false, true, 2, false);
+    OPS_CHECK(cs_ct == 2 && cs_cz == 1 && c2 == 4, "op6: c*_2 is %u for CT in (0,8,X) and %u for CZ in (0,2,X), each placed on (2, 3) of 4 qubits, c_2 is %u: not 2, 1 and 4", cs_ct, cs_cz, c2);
+    /* claims-fix (D332): the case of the note's text after prop:growth, both ways. For CT in (0,8,X) and CZ in (0,2,X) each flip-conjugate
+     * of U_B is U_B or U_B^-1 times a LIM; for CT in (0,2,X), exa:growth's 1 -> 4, c*_2 = 4 lies above 2 + above, so the case cannot hold */
+    const uint32_t cs_ct2 = op6_cstar(0, 2, true, 8, 1, 2, false, &lw_ct2);
+    OPS_CHECK(lw_ct && lw_cz && cs_ct2 == 4 && !lw_ct2,
+              "op6: on (2, 3) of 4 qubits the case of each flip-conjugate U_B or its inverse up to a LIM is %s for CT in (0,8,X) and %s for CZ in (0,2,X) (both"
+              " wanted), and %s for CT in (0,2,X) with c*_2 = %u (wanted not, with 4)",
+              lw_ct ? "met" : "not met", lw_cz ? "met" : "not met", lw_ct2 ? "met" : "not met", cs_ct2);
+    /* lem:l23's row */
+    op6_l23_t *C = (op6_l23_t *)calloc(1, sizeof(op6_l23_t));
+    test_assert(C != NULL);
+    lgs_session_t S = lgs_session_of(1, 0, 4, QISQ2_MAP, op6_l23_session);
+    S.ctx = C;
+    if (lgs_session_run(&S)) return 1;
+    OPS_CHECK(C->qu0[0] == 1 && C->qu1[0] == 1 && C->st0[0] == 0 && C->st1[0] == 1, "op6 (0,4) qisq2 n=1: T on |+>: quasi(0) %zu -> %zu and stored(0) %zu -> %zu, not 1 -> 1 and 0 -> 1",
+              C->qu0[0], C->qu1[0], C->st0[0], C->st1[0]);
+    bool l23_lower = false;
+    const uint32_t cs0 = op6_cstar(0, 4, false, 8, 1, 1, false, &l23_lower);
+    OPS_CHECK(C->st1[0] > (size_t)cs0 * C->st0[0], "op6 (0,4) qisq2 n=1: T on |+>: the bound on stored counts holds at the gate's level (stored %zu -> %zu, c*_0 = %u)",
+              C->st0[0], C->st1[0], cs0);
+    OPS_CHECK(C->acc.bad == 0, "op6 (0,4) qisq2 n=1: T on |+>: %s", C->acc.first);
+    lit_checks += C->acc.checks;
+    printf("op6: exa:growth's rows on the pinned witnesses, qisq2: %s; c*_2 is %u for CT in (0,8,X) and %u for CZ in (0,2,X), each placed on (2, 3) of 4 qubits, against c_2 = %u,"
+           " each flip-conjugate of U_B being U_B or its inverse up to a LIM in both, and for CT in (0,2,X) c*_2 = %u, where it is not; %" PRIu64
+           " bounds of prop:growth on the rows, every one held; lem:l23's row, T on |+> in (0,4): quasi(0) %zu -> %zu, stored(0) %zu -> %zu, above c*_0 = %u times; %" PRIu64
+           " checks, %" PRIu64 " failed\n",
+           rows, cs_ct, cs_cz, c2, cs_ct2, lit_checks, C->qu0[0], C->qu1[0], C->st0[0], C->st1[0], cs0, ops_checks, ops_failed);
+    free(C);
+    bad += ops_failed != 0;
+    return bad != 0;
+}
+
+/* ======================================================================================================
+ * OP7 (step V7; design 6.1, 2.7). Asserts the note's prop:thm25.
+ *   In every group of design 6.2's grid, on complex weights, n = 2 to 6 (8 at full scale): |sum^n> on n + 2 qubits by
+ *   glimdd_from_amps (lgo5_sum_cx, checked first against the note's definition built factor by factor, and at n = 1, q = 1 one
+ *   amplitude by value, theta_1 = i; claims-fix, D333), its amplitudes against the dense vector (design 4.5's rule, g = 0) and its per-level counts
+ *   those of (iv), quasi (1, 2, ..., 2, 1) and stored (1, ..., 1) on the levels 0 to n + 1; then glimdd_swap(e, 0, n + 1, n + 2),
+ *   the paper's SWAP of its qubits 1 and n + 2, and of (iii) both halves: stored(n) >= 2^(n-1), which an over-merge fails, and
+ *   quasi(n) <= 2^(n-1), which an over-split fails (stored <= quasi always), so both equal 2^(n-1); the result's amplitudes
+ *   against the dense swap (g = 3, the swap's three controlled X), and skip normal form at level 0 leaving it as it is. Counts and
+ *   amplitudes only (design 6.3: no float edge is compared here); no collection in a session (asserted).
+ * ====================================================================================================== */
+
+/* At full scale the swap's states have n + 2 = 10 qubits, above OPS_MAX_N: OP7 keeps its own vectors and count arrays. */
+#define OP7_MAX_LEVELS 16
+
+typedef struct {
+    uint64_t sessions, results;
+    double ratio;
+    char counts[256]; /* stored(n) after the swap, per n */
+} op7_tally_t;
+
+/* Design 4.5's largest drift ratio of e's 2^nq amplitudes (read at level 0) against v after g library calls. */
+static double
+op7_drift(LIMDD e, const lgo_cx *v, uint32_t nq, uint32_t g)
+{
+    const uint64_t N = UINT64_C(1) << nq;
+    double vinf = 0, worst = 0;
+    for (uint64_t y = 0; y < N; y++) vinf = fmax(vinf, lgo_cabs(v[y]));
+    const double bound = 1e-9 * (double)(g + 1) * (double)nq * fmax(1.0, vinf);
+    for (uint64_t y = 0; y < N; y++) {
+        bool bits[64 * LIMDD_PAULI_WORDS] = { 0 };
+        for (uint32_t j = 0; j < nq; j++) bits[j] = (y >> j) & 1;
+        const complex_t c = weight_as_complex(limdd_eval(e, bits, nq));
+        worst = fmax(worst, lgo_cabs(lgo_csub(lgo_c((double)c.r, (double)c.i), v[y])) / bound);
+    }
+    return worst;
+}
+
+static int
+op7_session(const lgs_session_t *S)
+{
+    op7_tally_t *const T = (op7_tally_t *)S->ctx;
+    const uint32_t nq = S->n, n = nq - 2;
+    const uint64_t N = UINT64_C(1) << nq;
+    lgo_cx *v = (lgo_cx *)calloc(N, sizeof(lgo_cx)), *u = (lgo_cx *)calloc(N, sizeof(lgo_cx));
+    test_assert(v != NULL && u != NULL);
+    T->sessions++;
+    char what[96];
+    snprintf(what, sizeof(what), "op7 (%u,%u%s) complex n=%u", S->k, S->q, S->x ? ",X" : "", n);
+    lgo5_sum_cx(n, S->q, v);
+    /* claims-fix (D333): the vector against the note's definition, built a second way: zero where the last qubit reads 1; else,
+     * where qubit 0 reads 0, the product of the plus states' factors (each 1), and where it reads 1 the product over the qubits l
+     * of 1 .. n of their factors in rot^n, 1 or theta_l = e^{i pi 2^-l / q} as qubit l reads 0 or 1, multiplied one by one */
+    double sum_off = 0;
+    for (uint64_t y = 0; y < N; y++) {
+        lgo_cx a = lgo_c(0, 0);
+        if (((y >> (n + 1)) & 1) == 0) {
+            a = lgo_c(1, 0);
+            for (uint32_t l = 1; l <= n && (y & 1); l++) {
+                if (((y >> l) & 1) == 0) continue;
+                const double th = M_PI * ldexp(1.0, -(int)l) / (double)S->q;
+                a = lgo_cmul(a, lgo_c(cos(th), sin(th)));
+            }
+        }
+        sum_off = fmax(sum_off, lgo_cabs(lgo_csub(a, v[y])));
+    }
+    OPS_CHECK(sum_off <= 1e-12, "%s: the dense |sum^n> lies %.3g from the note's, built factor by factor", what, sum_off);
+    LIMDD e = glimdd_from_amps(ops_amp_cx, v);
+    limdd_refs_pushptr(&e);
+    const uint64_t gen0 = limdd_lim_generation();
+    size_t st[OP7_MAX_LEVELS], qu[OP7_MAX_LEVELS];
+    memset(st, 0, sizeof(st));
+    memset(qu, 0, sizeof(qu));
+    (void)limdd_quasi_counts(e, st, qu, nq);
+    bool iv = true;
+    for (uint32_t l = 0; l < nq; l++) iv = iv && st[l] == 1 && qu[l] == (l == 0 || l == nq - 1 ? 1u : 2u);
+    char cs[OP7_MAX_LEVELS * 8 + 32];
+    size_t len = (size_t)snprintf(cs, sizeof(cs), "quasi (");
+    for (uint32_t l = 0; l < nq && len < sizeof(cs); l++) len += (size_t)snprintf(cs + len, sizeof(cs) - len, "%s%zu", l ? "," : "", qu[l]);
+    if (len < sizeof(cs)) len += (size_t)snprintf(cs + len, sizeof(cs) - len, ") stored (");
+    for (uint32_t l = 0; l < nq && len < sizeof(cs); l++) len += (size_t)snprintf(cs + len, sizeof(cs) - len, "%s%zu", l ? "," : "", st[l]);
+    if (len < sizeof(cs)) snprintf(cs + len, sizeof(cs) - len, ")");
+    OPS_CHECK(iv, "%s: |sum^n> has %s, not prop:thm25 (iv)'s quasi (1,2,...,2,1) and stored (1,...,1)", what, cs);
+    double d = op7_drift(e, v, nq, 0);
+    T->results++;
+    ops_summary_note(d, false);
+    if (d > T->ratio) T->ratio = d;
+    OPS_CHECK(d <= 1.0, "%s: an amplitude of |sum^n> lies %.3g times design 4.5's bound from the dense vector", what, d);
+    memcpy(u, v, (size_t)N * sizeof(lgo_cx));
+    const uint32_t sw[2] = { 0, n + 1 };
+    test_assert(lgo5_apply_cx(lgo5_gate_named("swap"), sw, nq, u));
+    const LIMDD r = limdd_refs_push(glimdd_swap(e, 0, n + 1, nq));
+    memset(st, 0, sizeof(st));
+    memset(qu, 0, sizeof(qu));
+    (void)limdd_quasi_counts(r, st, qu, nq);
+    const size_t P = (size_t)1 << (n - 1);
+    OPS_CHECK(st[n] >= P, "%s: after the swap stored(%u) = %zu, below 2^(n-1) = %zu (an over-merge)", what, n, st[n], P);
+    OPS_CHECK(qu[n] <= P, "%s: after the swap quasi(%u) = %zu, above 2^(n-1) = %zu (an over-split)", what, n, qu[n], P);
+    OPS_CHECK(st[n] == P && qu[n] == P, "%s: after the swap stored(%u) = %zu and quasi(%u) = %zu, not both 2^(n-1) = %zu", what, n, st[n], n, qu[n], P);
+    d = op7_drift(r, u, nq, 3);
+    T->results++;
+    ops_summary_note(d, false);
+    if (d > T->ratio) T->ratio = d;
+    OPS_CHECK(d <= 1.0, "%s: an amplitude after the swap lies %.3g times design 4.5's bound from the dense swap", what, d);
+    OPS_CHECK(glimdd_edge_canonical(0, r) == r, "%s: skip normal form at level 0 moves the swap's result", what);
+    OPS_CHECK(limdd_lim_generation() == gen0, "%s: a collection ran", what);
+    const size_t clen = strlen(T->counts);
+    if (clen < sizeof(T->counts)) snprintf(T->counts + clen, sizeof(T->counts) - clen, "%s%zu", clen ? ", " : "", st[n]);
+    limdd_refs_pop(1);
+    limdd_refs_popptr(1);
+    free(v);
+    free(u);
+    return 0;
+}
+
+static int
+op7(void)
+{
+    int bad = 0;
+    const uint32_t nmax = ops_full_scale() ? 8 : 6;
+    /* claims-fix (D333): one amplitude of the note's |sum^1> by value: at q = 1, qubits 0 and 1 reading 1 give theta_1 = e^{i pi / 2} = i */
+    {
+        lgo_cx v1[8];
+        memset(v1, 0, sizeof(v1));
+        lgo5_sum_cx(1, 1, v1);
+        ops_count_reset();
+        OPS_CHECK(fabs(v1[3].re) <= 1e-15 && fabs(v1[3].im - 1) <= 1e-15 && v1[1].re == 1 && v1[1].im == 0 && v1[2].re == 1 && v1[4].re == 0,
+                  "op7: |sum^1> at q = 1 reads %.17g%+.17gi where qubits 0 and 1 are 1, not theta_1 = i", v1[3].re, v1[3].im);
+        bad += ops_failed != 0;
+    }
+    for (size_t i = 0; i < OPS_GRID; i++) {
+        ops_count_reset();
+        op7_tally_t T;
+        memset(&T, 0, sizeof(T));
+        for (uint32_t n = 2; n <= nmax; n++) {
+            lgs_session_t S = lgs_session_of(n + 2, ops_grid[i].k, ops_grid[i].q, COMP_HASHMAP, op7_session);
+            S.x = ops_grid[i].x;
+            S.ctx = &T;
+            S.node_t = S.body_t = S.lim_t = S.stab_t = (size_t)1 << 16;
+            if (lgs_session_run(&S)) return 1;
+        }
+        printf("op7 (%u,%u%s) complex: |sum^n> for n = 2 to %u, %" PRIu64 " sessions, each input with prop:thm25 (iv)'s counts, and after glimdd_swap of the qubits 0 and"
+               " n + 1 stored(n) = quasi(n) = 2^(n-1): %s; %" PRIu64 " results against the dense vectors; float info: largest drift ratio %.2e; %" PRIu64 " checks, %" PRIu64
+               " failed\n",
+               ops_grid[i].k, ops_grid[i].q, ops_grid[i].x ? ",X" : "", nmax, T.sessions, T.counts, T.results, T.ratio, ops_checks, ops_failed);
+        bad += ops_failed != 0;
+    }
+    return bad != 0;
+}
+
+/* ======================================================================================================
+ * OPF (step V7; design 4.5's "When edges may still be compared on floats", 6.1's OP8): the float rows where edges are compared.
+ * Asserts no statement of the note beside what OP3 asserts (the gates' results are lem:recurse's and cor:recurse-canon's).
+ *   In the groups of the grid with q in {1, 2} ((0,2,X), (0,1), (0,1,X), (0,2), (2,2,X)), on complex weights without L2 (the
+ *   sessions' low normalisation), n = 1 to 4: inputs whose amplitudes all lie in {0, 1, -1, i, -i} (|0^n>, a basis state, |+>^n,
+ *   GHZ, the hypergraph state, whose phases are +-1 there, and three states drawn from those five values), and on them the gates
+ *   x, y, z, s, sdg, cz, cx, cy, swap, ccz and ccx of the catalogue on every placement through the dispatch; and at n >= 2 four
+ *   random circuits of 4n of those gates from a drawn input, checked after every gate. Each result: its edge equals, by value, the
+ *   edge glimdd_from_amps builds of the dense result in the same session (no collection between, D276), that build adds no node,
+ *   and the float oracle besides (ops_oracle). Design 4.5's argument: every value a step forms lies in {0, 1, -1, i, -i}, which
+ *   binary floating point holds exactly, so the session computes what an exact one does. A row is compared only after the part's
+ *   own guard (opf_guard) has found those conditions met (complex weights, no L2, q in {1, 2}, every amplitude of the input and of
+ *   the dense result and every entry of the gate's matrix in {0, 1, -1, i, -i}); a row it refuses fails the part.
+ * ====================================================================================================== */
+
+static const char *const opf_gate_names[11] = { "x", "y", "z", "s", "sdg", "cz", "cx", "cy", "swap", "ccz", "ccx" };
+static const ops_group_t opf_groups[5] = { OPS_GX(0, 2), OPS_GD(0, 1), OPS_GX(0, 1), OPS_GD(0, 2), OPS_GX(2, 2) };
+
+#define OPF_INPUTS 8
+#define OPF_CIRCUITS 4
+
+typedef struct {
+    ops_oracle_t o;
+    uint64_t sessions, inputs, rows, circuits, gates, refused;
+} opf_tally_t;
+
+/* Whether a is one of 0, 1, -1, i, -i exactly. */
+static bool
+opf_unit(lgo_cx a)
+{
+    return (a.re == 0 && a.im == 0) || (fabs(a.re) == 1 && a.im == 0) || (a.re == 0 && fabs(a.im) == 1);
+}
+
+/*
+ * OPF's guard: design 4.5's conditions for comparing a float result by its edge, read off the session and the row itself (not off
+ * OPF's lists): complex weights, no L2, q in {1, 2}, every entry of the gate's matrix and every amplitude of the input in and of the
+ * dense result out (2^n each) in {0, 1, -1, i, -i}. False, with the reason in why, if one fails.
+ */
+static bool
+opf_guard(const lgs_session_t *S, const lgo5_gate_t *g, const lgo_cx *in, const lgo_cx *out, char *why, size_t size)
+{
+    if (S->backend != COMP_HASHMAP) return snprintf(why, size, "not complex weights") < 0;
+    if (S->l2) return snprintf(why, size, "under L2") < 0;
+    if (S->q != 1 && S->q != 2) return snprintf(why, size, "q = %u", S->q) < 0;
+    lgo_cx M[256];
+    lgo5_matrix(g, M);
+    for (uint32_t i = 0; i < lgo5_dim(g) * lgo5_dim(g); i++)
+        if (!opf_unit(M[i])) return snprintf(why, size, "an entry %g%+gi of the gate's matrix", M[i].re, M[i].im) < 0;
+    for (uint64_t y = 0; y < (UINT64_C(1) << S->n); y++) {
+        if (!opf_unit(in[y])) return snprintf(why, size, "an input amplitude %g%+gi", in[y].re, in[y].im) < 0;
+        if (!opf_unit(out[y])) return snprintf(why, size, "an amplitude %g%+gi of the dense result", out[y].re, out[y].im) < 0;
+    }
+    return true;
+}
+
+/* A dense vector with every zero as +0, so that its build looks up the values the session holds. */
+static void
+opf_plus_zero(lgo_cx *v, uint32_t n)
+{
+    for (uint64_t y = 0; y < (UINT64_C(1) << n); y++) {
+        if (v[y].re == 0) v[y].re = 0;
+        if (v[y].im == 0) v[y].im = 0;
+    }
+}
+
+/* OPF's input i of the session into v (2^n doubles, the library's order): five states of the corpus, then three drawn from {0, 1, -1, i, -i}. */
+static const char *
+opf_input(const lgs_session_t *S, int i, lgo_cx *v)
+{
+    static const lgo5_state_t corpus[5] = { LGO5_ST_ZERO, LGO5_ST_BASIS, LGO5_ST_PLUS, LGO5_ST_GHZ, LGO5_ST_HYPER };
+    static const char *const drawn[3] = { "drawn 1", "drawn 2", "drawn 3" };
+    const uint64_t N = UINT64_C(1) << S->n;
+    if (i < 5) {
+        lgo5_state_cx(corpus[i], S->n, S->q, ops_state_seed(S, (uint32_t)corpus[i]), v);
+        opf_plus_zero(v, S->n);
+        return lgo5_state_name(corpus[i]);
+    }
+    static const lgo_cx vals[5] = { { 0, 0 }, { 1, 0 }, { -1, 0 }, { 0, 1 }, { 0, -1 } };
+    lgo5_rng_t rng = lgo5_rng(ops_state_seed(S, 16 + (uint32_t)i));
+    bool any = false;
+    for (uint64_t y = 0; y < N; y++) {
+        v[y] = vals[lgo5_below(&rng, 5)];
+        any = any || v[y].re != 0 || v[y].im != 0;
+    }
+    if (!any) v[0] = vals[1];
+    return drawn[i - 5];
+}
+
+/* One OPF row: gate on qs of e (held by the caller), whose dense reference is in (2^n doubles); the dense result into out. */
+static int
+opf_row(const lgs_session_t *S, opf_tally_t *T, LIMDD e, const lgo5_gate_t *gate, const uint32_t *qs, const lgo_cx *in, lgo_cx *out, uint32_t g, LIMDD *res,
+        const char *what)
+{
+    const uint32_t n = S->n;
+    memcpy(out, in, (size_t)(UINT64_C(1) << n) * sizeof(lgo_cx));
+    test_assert(lgo5_apply_cx(gate, qs, n, out));
+    opf_plus_zero(out, n);
+    uint32_t calls = 0;
+    const LIMDD r = limdd_refs_push(ops_v5_gate(S, e, gate, qs, false, &calls));
+    *res = r;
+    char why[160];
+    if (!opf_guard(S, gate, in, out, why, sizeof(why))) {
+        T->refused++;
+        OPS_CHECK(false, "%s: refused by OPF's guard, as outside design 4.5's conditions for comparing a float edge: %s", what, why);
+        limdd_refs_pop(1);
+        return 0;
+    }
+    const size_t nodes = limdd_node_table_count();
+    const LIMDD b = glimdd_from_amps(ops_amp_cx, out);
+    const size_t added = limdd_node_table_count() - nodes;
+    OPS_CHECK(b == r, "%s: the result's edge is not, by value, the edge glimdd_from_amps builds of the dense result", what);
+    OPS_CHECK(added == 0, "%s: glimdd_from_amps of the dense result made %zu new nodes", what, added);
+    EVBDD_WGT w[OPS_DIM];
+    memset(w, 0, sizeof(w));
+    ops_oracle(S, r, g + calls, out, w, &T->o, what);
+    limdd_refs_pop(1);
+    return 0;
+}
+
+static int
+opf_session(const lgs_session_t *S)
+{
+    opf_tally_t *const T = (opf_tally_t *)S->ctx;
+    const uint32_t n = S->n;
+    ops_bufs_t *B = (ops_bufs_t *)calloc(1, sizeof(ops_bufs_t));
+    test_assert(B != NULL);
+    LIMDD e = limdd_zero_edge();
+    limdd_refs_pushptr(&e);
+    T->sessions++;
+    const uint64_t gen0 = limdd_lim_generation();
+    uint32_t P[OP3_MAX_PLACEMENTS][4];
+    memset(P, 0, sizeof(P));
+    for (int i = 0; i < OPF_INPUTS; i++) {
+        const char *sname = opf_input(S, i, B->v0);
+        e = glimdd_from_amps(ops_amp_cx, B->v0);
+        T->inputs++;
+        for (uint32_t gi = 0; gi < 11; gi++) {
+            const lgo5_gate_t *gate = lgo5_gate_named(opf_gate_names[gi]);
+            test_assert(gate != NULL);
+            if (gate->nq > n) continue;
+            uint32_t all = 0;
+            const uint32_t np = op3_placements(gate, n, P, &all);
+            for (uint32_t p = 0; p < np; p++) {
+                char at[32], what[192];
+                op1_placement_str(P[p], gate->nq, at, sizeof(at));
+                snprintf(what, sizeof(what), "opf (%u,%u%s) complex n=%u: %s on %s of %s", S->k, S->q, S->x ? ",X" : "", n, gate->name, at, sname);
+                LIMDD r = limdd_zero_edge();
+                if (opf_row(S, T, e, gate, P[p], B->v0, B->v1, 0, &r, what)) return 1;
+                T->rows++;
+            }
+        }
+    }
+    /* circuits of those gates from a drawn input, checked after every gate */
+    for (uint32_t c = 0; c < (n >= 2 ? OPF_CIRCUITS : 0); c++) {
+        (void)opf_input(S, 5 + (int)(c % 3), B->v0);
+        e = glimdd_from_amps(ops_amp_cx, B->v0);
+        T->circuits++;
+        lgo5_rng_t rng = lgo5_rng(ops_state_seed(S, 32 + c));
+        uint32_t g = 0;
+        for (uint32_t s = 0; s < 4 * n; s++) {
+            const lgo5_gate_t *gate;
+            do gate = lgo5_gate_named(opf_gate_names[lgo5_below(&rng, 11)]);
+            while (gate->nq > n);
+            uint32_t qs[4] = { 0, 0, 0, 0 };
+            for (uint32_t k = 0; k < gate->nq; k++) {
+                bool fresh;
+                do {
+                    qs[k] = lgo5_below(&rng, n);
+                    fresh = true;
+                    for (uint32_t l = 0; l < k; l++) fresh = fresh && qs[l] != qs[k];
+                } while (!fresh);
+            }
+            char at[32], what[192];
+            op1_placement_str(qs, gate->nq, at, sizeof(at));
+            snprintf(what, sizeof(what), "opf (%u,%u%s) complex n=%u: circuit %u, gate %u, %s on %s", S->k, S->q, S->x ? ",X" : "", n, c, s, gate->name, at);
+            LIMDD r = limdd_zero_edge();
+            if (opf_row(S, T, e, gate, qs, B->v0, B->v1, g, &r, what)) return 1;
+            g += gate->kind == LGO5_SWAP ? 3 : 1;
+            e = r;
+            memcpy(B->v0, B->v1, sizeof(B->v0));
+            T->gates++;
+        }
+    }
+    OPS_CHECK(limdd_lim_generation() == gen0, "opf (%u,%u%s) complex n=%u: a collection ran", S->k, S->q, S->x ? ",X" : "", n);
+    limdd_refs_popptr(1);
+    free(B);
+    return 0;
+}
+
+static int
+opf(void)
+{
+    int bad = 0;
+    for (size_t i = 0; i < sizeof(opf_groups) / sizeof(opf_groups[0]); i++) {
+        ops_count_reset();
+        opf_tally_t T;
+        memset(&T, 0, sizeof(T));
+        for (uint32_t n = 1; n <= 4; n++)
+            if (ops_arm_session(n, opf_groups[i], OPS_ARM_COMPLEX, opf_session, &T)) return 1;
+        char info[192];
+        ops_oracle_info(&T.o, info, sizeof(info));
+        printf("opf (%u,%u%s) complex: n = 1 to 4, %" PRIu64 " sessions, %" PRIu64 " inputs with amplitudes in {0, 1, -1, i, -i}: %" PRIu64
+               " rows of its eleven gates on every placement and %" PRIu64 " circuits of %" PRIu64 " of them, each result's edge"
+               " equal to the build of its dense result and through the float oracle (%" PRIu64 " results), %" PRIu64 " refused by the guard; %s; %" PRIu64 " checks, %" PRIu64
+               " failed\n",
+               opf_groups[i].k, opf_groups[i].q, opf_groups[i].x ? ",X" : "", T.sessions, T.inputs, T.rows, T.circuits, T.gates, T.o.rows, T.refused, info, ops_checks,
+               ops_failed);
+        bad += ops_failed != 0;
+    }
+    return bad != 0;
+}
+
+/* ======================================================================================================
+ * OP8's summary lines (step V7; design 4.5, 6.1's OP8; D322 (d)): per part that ran rows on the float arms, how many of its float
+ * results went through a drift check, the largest drift ratio of design 4.5 among them, and how many had per-level counts unlike the
+ * dense build's (open question 17: printed, not asserted). Both numbers follow the weight table's merging and move with the worker
+ * count (D277), so they are printed after "float info:". Design 4.5 and R2: a largest ratio above 0.1 makes the step re-derive tau.
+ * ====================================================================================================== */
+
+static int
+op8(void)
+{
+    ops_count_reset();
+    double worst = 0;
+    const char *at = "none";
+    for (int i = 0; i < ops_nsummary; i++) {
+        const ops_summary_t *s = &ops_summary[i];
+        if (s->rows == 0) continue;
+        printf("op8: %s: %" PRIu64 " results of its float arms through design 4.5's rule; float info: largest drift ratio %.2e, %" PRIu64
+               " with counts unlike the dense build's; %" PRIu64 " checks, %" PRIu64 " failed\n",
+               s->name, s->rows, s->ratio, s->dense_other, ops_checks, ops_failed);
+        if (s->ratio > worst) {
+            worst = s->ratio;
+            at = s->name;
+        }
+    }
+    printf("op8: the largest drift ratio of every float part: float info: %.2e (%s), design 4.5 re-derives tau above 0.1; %" PRIu64 " checks, %" PRIu64 " failed\n", worst, at,
+           ops_checks, ops_failed);
+    return 0;
 }
 
 /* ======================================================================================================
@@ -5670,10 +7365,12 @@ op11(void)
  * each arm, every corpus state, the kinds of rows OP2 to OP5 have at V5, each once: every gate of the catalogue through
  * the dispatch at its first placement and that placement reversed (by a gate id too on floats where the gate has such a
  * row), glimdd_project and glimdd_restrict on the first and the last qubit to both bits, and glimdd_plus of the state and
- * the state before it. M5's counters are read before each session's quit and summed, apart for the groups with X (the
- * X-family) and those without (the diagonal family). Every counter of glimdd_gstats_t but samples (V6's) must be nonzero
- * over both families, and hoist, diag_miss, gate_miss, cgate_miss and below in each; a counter that reads 0 fails the
- * part by its name. The sums follow the lossy cache and the interleaving: printed after "counts info:".
+ * the state before it; and (V6) a sample of the state by glimdd_sample with every coin 0.5, its probability by
+ * glimdd_sample_prob and a measurement of qubit 0 by glimdd_measure with the coin 0.5. M5's counters are read before each
+ * session's quit and summed, apart for the groups with X (the X-family) and those without (the diagonal family). Every
+ * counter of glimdd_gstats_t must be nonzero over both families (samples, which only glimdd_sample counts, since V6), and
+ * hoist, diag_miss, gate_miss, cgate_miss and below in each; a counter that reads 0 fails the part by its name. The sums
+ * follow the lossy cache and the interleaving: printed after "counts info:".
  * ====================================================================================================== */
 
 /* The sums of M5's counters over OP12's sessions: [0] the diagonal family, [1] the X-family. */
@@ -5712,6 +7409,16 @@ op12_session(const lgs_session_t *S)
             }
         }
         (void)glimdd_plus(e, prev);
+        /* V6: a sample, its probability and a measurement */
+        double coins[64 * LIMDD_PAULI_WORDS];
+        memset(coins, 0, sizeof(coins));
+        for (uint32_t j = 0; j < S->n; j++) coins[j] = 0.5;
+        bool bits[64 * LIMDD_PAULI_WORDS] = { 0 };
+        glimdd_sample(e, coins, bits);
+        (void)glimdd_sample_prob(e, bits);
+        int outcome = 0;
+        double prob = 0;
+        (void)glimdd_measure(e, 0, 0.5, &outcome, &prob);
         prev = e;
     }
     glimdd_gstats_t g;
@@ -5747,10 +7454,8 @@ op12(void)
         GLIMDD_GSTATS_FIELDS(OP12_STR)
 #undef OP12_STR
     }
-    /* Every counter but samples over both families; hoist, diag_miss, gate_miss, cgate_miss and below in each. */
-#define OP12_ALL(fl)                                                                                                    \
-    if (strcmp(#fl, "samples") != 0)                                                                                    \
-        OPS_CHECK(op12_sum[0].fl + op12_sum[1].fl > 0, "op12: the counter %s reads 0 over every family: its path was reached by no row", #fl);
+    /* Every counter over both families (V6: samples too); hoist, diag_miss, gate_miss, cgate_miss and below in each. */
+#define OP12_ALL(fl) OPS_CHECK(op12_sum[0].fl + op12_sum[1].fl > 0, "op12: the counter %s reads 0 over every family: its path was reached by no row", #fl);
     GLIMDD_GSTATS_FIELDS(OP12_ALL)
 #undef OP12_ALL
     for (int f = 0; f < 2; f++) {
@@ -5760,7 +7465,7 @@ op12(void)
         OPS_CHECK(op12_sum[f].cgate_miss > 0, "op12: the counter cgate_miss reads 0 in the %s", fam[f]);
         OPS_CHECK(op12_sum[f].below > 0, "op12: the counter below reads 0 in the %s", fam[f]);
     }
-    printf("op12: %u sessions at n = 4 (every group of the grid, each arm): every counter of glimdd_gstats_t but samples nonzero over both families, and"
+    printf("op12: %u sessions at n = 4 (every group of the grid, each arm): every counter of glimdd_gstats_t nonzero over both families, and"
            " hoist, diag_miss, gate_miss, cgate_miss and below in each; counts info: diagonal family (%s), X-family (%s); %" PRIu64 " checks, %" PRIu64 " failed\n",
            sessions, sums[0], sums[1], ops_checks, ops_failed);
     return ops_failed != 0;
@@ -5890,22 +7595,38 @@ op13(void)
 #endif
 }
 
+/* V7 (D322 (b), (d)): the part of this name, if GLIMDD_TEST_PARTS names it, with its name noted for OP8's summary while it runs. */
+static int
+ops_run(const char *name, int (*fn)(void))
+{
+    if (!lgs_part(name)) return 0;
+    test_assert(ops_nsummary < OPS_SUMMARY_PARTS);
+    ops_part_now = ops_nsummary++;
+    ops_summary[ops_part_now].name = name;
+    const int rc = fn();
+    ops_part_now = -1;
+    return rc;
+}
+
 int
 main(void)
 {
     if (lgs_main_init("test_limdd_gen_ops")) return 1;
-    if (lgs_part("op1") && op1()) return 1;
-    if (lgs_part("op0") && op0()) return 1;
-    if (lgs_part("op2") && op2()) return 1;
-    if (lgs_part("op3") && op3()) return 1;
-    if (lgs_part("op4") && op4()) return 1;
-    if (lgs_part("op5") && op5()) return 1;
-    if (lgs_part("op9") && op9()) return 1;
-    if (lgs_part("op10") && op10()) return 1;
-    if (lgs_part("op11") && op11()) return 1;
-    if (lgs_part("op12") && op12()) return 1;
-    if (lgs_part("op13") && op13()) return 1;
-    printf("test_limdd_gen_ops: parts OP0, OP1, OP2, OP3, OP4, OP5 (its scale, basis-state, project, restrict, plus and plus contract rows), OP9, OP10,"
-           " OP11, OP12 (but samples) and OP13 (W = 2 builds) of design 6.1, steps V1 to V5\n");
+    if (ops_run("op1", op1)) return 1;
+    if (ops_run("op0", op0)) return 1;
+    if (ops_run("op2", op2)) return 1;
+    if (ops_run("op3", op3)) return 1;
+    if (ops_run("op4", op4)) return 1;
+    if (ops_run("op6", op6)) return 1;
+    if (ops_run("op7", op7)) return 1;
+    if (ops_run("op5", op5)) return 1;
+    if (ops_run("opf", opf)) return 1;
+    if (ops_run("op9", op9)) return 1;
+    if (ops_run("op10", op10)) return 1;
+    if (ops_run("op11", op11)) return 1;
+    if (ops_run("op12", op12)) return 1;
+    if (ops_run("op13", op13)) return 1;
+    if (ops_run("op8", op8)) return 1;
+    printf("test_limdd_gen_ops: parts OP0 to OP13 (OP13 in W = 2 builds) and OPF of design 6.1, steps V1 to V7\n");
     return 0;
 }

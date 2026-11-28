@@ -19,8 +19,9 @@
  * 7) writes the file with every function as a stub that names the step replacing it (design 0.5) and
  * stops the run; no function of milestones M1 to M4 calls one of them. Step V2 replaces the stubs of
  * the scalar product and the basis states, step V3 the projection's, by the diagonal recursion of
- * qsylvan_glimdd_gates.h, and step V4 those of the sum and of the restriction, the latter by the
- * recursion at a target of that header. The file keeps no state.
+ * qsylvan_glimdd_gates.h, step V4 those of the sum and of the restriction, the latter by the
+ * recursion at a target of that header, and step V6 those of measurement and sampling, on M3's norm
+ * and probability of a qubit (qsylvan_glimdd_ops.h); no stub is left. The file keeps no state.
  */
 
 #include <assert.h>
@@ -43,14 +44,6 @@
 
 /* M5 makes cells only through M1's makenode and M2's interning routines, as M3 (design 5.7). */
 #pragma GCC poison llmsset_lookup llmsset_index_to_ptr glimdd_lookup
-
-/* A function of this file before its step: says so and stops the run. */
-static SYLVAN_NORETURN void
-arith_not_landed(const char *what, const char *step)
-{
-    fprintf(stderr, "glimdd: %s: %s of milestone M5 has not landed\n", what, step);
-    exit(1);
-}
 
 /* --- The sum: step V4 ------------------------------------------------------------------------ */
 
@@ -246,32 +239,122 @@ glimdd_restrict(LIMDD e, uint32_t qubit, int b)
 
 /* --- Measurement and sampling: step V6 ------------------------------------------------------- */
 
+/* Whether a coin is a number in [0, 1); a NaN is not. */
+static inline bool
+arith_coin_ok(double c)
+{
+    return c >= 0.0 && c < 1.0;
+}
+
+/*
+ * Design 3.4: the measurement of qubit with the coin. p1 is M3's probability mass of the basis states whose qubit reads
+ * 1 over the state's squared norm (glimdd_prob_qubit_one over glimdd_norm_squared, with X too); the outcome is 0 if
+ * coin < 1 - p1 and 1 otherwise, so that a coin uniform in [0, 1) gives 1 with probability p1; *prob is the outcome's
+ * probability, p1 or 1 - p1. The result is glimdd_project's, the projection on the outcome, not normalised (open
+ * question 10): on qisq2 weights 1 / sqrt(prob) is in general no number of Q(zeta_8), and on floats the caller may scale.
+ * A qubit outside the session, a coin outside [0, 1) and a state of norm 0 stop the run before anything is counted or
+ * written (D319). The norm and the mass are plain reads with no Lace call; the projection's recursion may collect, and
+ * only doubles are held across it. e is read at level 0 and kept by the caller. Counts what glimdd_project counts.
+ */
 LIMDD
 glimdd_measure(LIMDD e, uint32_t qubit, double coin, int *outcome, double *prob)
 {
-    (void)e;
-    (void)qubit;
-    (void)coin;
-    (void)outcome;
-    (void)prob;
-    arith_not_landed("glimdd_measure", "V6");
+    if (qubit >= glimdd_session.n) {
+        fprintf(stderr, "glimdd: a gate names qubit %u of a session of %u qubits\n", qubit, glimdd_session.n);
+        exit(1);
+    }
+    if (!arith_coin_ok(coin)) {
+        fprintf(stderr, "glimdd: a measurement's coin %g is not in [0, 1)\n", coin);
+        exit(1);
+    }
+    const double norm = glimdd_norm_squared(e);
+    if (!(norm > 0.0)) {
+        fprintf(stderr, "glimdd: a measurement of a state of norm 0\n");
+        exit(1);
+    }
+    const double p1 = glimdd_prob_qubit_one(e, qubit) / norm;
+    const int b = coin < 1.0 - p1 ? 0 : 1;
+    *outcome = b;
+    *prob = b ? p1 : 1.0 - p1;
+    return glimdd_project(e, qubit, b);
 }
 
+/*
+ * One level of the sampling walk (design 3.4; the paper's App. C): the halves of e read at var by the note's lem:split
+ * (glimdd_cofactors: a node's two edges under the label's split, exchanged where the label flips var, or both from e's own
+ * target where e skips var), each read at var + 1, and their squared norms. glimdd_norm_squared reads an edge at level 0
+ * and so counts 2 for each level from 0 to the edge's target; both halves get the same factor 2^(var + 1) for the levels
+ * above them (1 under L2), which every ratio p0 / (p0 + p1) cancels. Only moduli enter, so no phase of a label matters.
+ */
+static void
+arith_halves(LIMDD e, uint32_t var, LIMDD *lo, LIMDD *hi, double *p0, double *p1)
+{
+    glimdd_cofactors(e, var, lo, hi);
+    *p0 = glimdd_norm_squared(*lo);
+    *p1 = glimdd_norm_squared(*hi);
+}
+
+/*
+ * Design 3.4: a sample of every qubit, from qubit 0 down. At level j the walk's edge e_j (e_0 = e) has halves of squared
+ * norms p0 and p1 (arith_halves), the bit of qubit j is 0 if coins[j] (p0 + p1) < p0 and 1 otherwise, and e_(j+1) is
+ * that half. A coin uniform in [0, 1) so draws bit b with probability p_b / (p0 + p1), the product of which over the
+ * levels is |amplitude|^2 / norm^2 (glimdd_sample_prob). With coins in [0, 1) the walk never enters a half of norm 0.
+ * A coin outside [0, 1) or a state of norm 0 stops the run before anything is counted or written (D319). A plain
+ * function on a worker: no Lace call, so no collection between the halves it makes and reads; NORMSQ's cache serves the
+ * targets' norms. Counts samples once a call.
+ */
 void
 glimdd_sample(LIMDD e, const double *coins, bool *bits)
 {
-    (void)e;
-    (void)coins;
-    (void)bits;
-    arith_not_landed("glimdd_sample", "V6");
+    const uint32_t n = glimdd_session.n;
+    for (uint32_t j = 0; j < n; j++) {
+        if (!arith_coin_ok(coins[j])) {
+            fprintf(stderr, "glimdd: a sample's coin %g for qubit %u is not in [0, 1)\n", coins[j], j);
+            exit(1);
+        }
+    }
+    if (!(glimdd_norm_squared(e) > 0.0)) {
+        fprintf(stderr, "glimdd: a sample of a state of norm 0\n");
+        exit(1);
+    }
+    GLIMDD_GCOUNT(samples);
+    LIMDD cur = e;
+    for (uint32_t j = 0; j < n; j++) {
+        LIMDD lo = limdd_zero_edge(), hi = limdd_zero_edge();
+        double p0 = 0.0, p1 = 0.0;
+        arith_halves(cur, j, &lo, &hi, &p0, &p1);
+        const bool b = !(coins[j] * (p0 + p1) < p0);
+        bits[j] = b;
+        cur = b ? hi : lo;
+    }
 }
 
+/*
+ * Design 3.4: the probability with which glimdd_sample's walk draws bits, the product over the levels of
+ * p_(bits[j]) / (p0 + p1) along the halves bits names (arith_halves), which is |amplitude of bits|^2 / norm^2. At the first
+ * level where the half bits names has norm 0 the probability is 0, and the levels below it are not read (D319). A
+ * state of norm 0 stops the run. A plain function on a worker, as glimdd_sample; counts nothing.
+ */
 double
 glimdd_sample_prob(LIMDD e, const bool *bits)
 {
-    (void)e;
-    (void)bits;
-    arith_not_landed("glimdd_sample_prob", "V6");
+    if (!(glimdd_norm_squared(e) > 0.0)) {
+        fprintf(stderr, "glimdd: the probability of a sample of a state of norm 0\n");
+        exit(1);
+    }
+    const uint32_t n = glimdd_session.n;
+    double p = 1.0;
+    LIMDD cur = e;
+    for (uint32_t j = 0; j < n; j++) {
+        LIMDD lo = limdd_zero_edge(), hi = limdd_zero_edge();
+        double p0 = 0.0, p1 = 0.0;
+        arith_halves(cur, j, &lo, &hi, &p0, &p1);
+        const double pb = bits[j] ? p1 : p0;
+        if (pb == 0.0) return 0.0;
+        p *= pb / (p0 + p1);
+        cur = bits[j] ? hi : lo;
+    }
+    return p;
 }
 
 /* --- Basis states: step V2 ------------------------------------------------------------------- */

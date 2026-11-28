@@ -46,6 +46,16 @@
  * - RANDOM CIRCUITS (lgo5_circuit, step V5): OP4's circuits of 4n gates, from the Clifford+T set or from
  *   design 6.1's generic set, each gate a row of the catalogue with its qubits and, for the gates that take
  *   angles, angles of its own.
+ * - THE CHI^2 THRESHOLDS (lgo5_chi2_tail, lgo5_chi2_limit, step V6): the upper tail of the chi^2
+ *   distribution with an integer number of degrees of freedom, in closed form, and the point above which a
+ *   correct sampler's statistic lies with probability 1e-6 (design 6.1's OP5: 56.49 at df 15, 40.52 at df 7).
+ * - GROWTH AND THEOREM 25 (step V7; design 2.7, 6.1's OP6 and OP7): the per-level factors of the note's
+ *   prop:growth, c_i by its formula (lgo5_growth_c) and c*_i by its definition, the classes of the set V_i
+ *   modulo LIMs, each pair decided by the membership decoder (lgo5_growth_cstar); design 2.7's pinned X-orbit
+ *   witnesses (lgo5_witness_cx, lgo5_witness_wgt); and the note's |sum^n> of prop:thm25 (lgo5_sum_cx).
+ * - THE ARTIFACT'S CIRCUITS (lgo5_art_circuit, step V8; design 6.4): random Clifford+T circuits by the sampling model of
+ *   the exact-DD artifact, seed s on 3 + (s mod 10) qubits, each gate a row of the catalogue with its qubits and the
+ *   library's gate id, for test_limdd_gen_circ.
  *
  * A gate's own qubits are numbered 0 to nq - 1 in the order a placement names them, and bit i of a
  * row or column index of its matrix is its qubit i. For a controlled gate the target is the last of
@@ -828,6 +838,274 @@ lgo5_circuit(bool generic, uint32_t n, uint64_t seed, lgo5_cstep_t *steps)
         }
         if (st->g.kind == LGO5_CU && st->g.ufrom != LGO5_U_ID)
             for (int k = 0; k < 3; k++) st->g.angle[k] = (2.0 * lgo5_uniform(&rng) - 1.0) * M_PI;
+    }
+    return len;
+}
+
+/* --- The chi^2 thresholds (step V6; design 6.1's OP5) -------------------------------------------- */
+
+/**
+ * P(X > x) for X chi^2 distributed with df >= 1 degrees of freedom, in closed form. With h = x / 2: for an even
+ * df = 2k the tail is e^-h times the sum of h^i / i! for i < k; for an odd df = 2k + 1 it is erfc(sqrt h) plus e^-h
+ * times the sum over i = 1 .. k of h^(i - 1/2) / Gamma(i + 1/2), each term the one before times h / (i + 1/2), the
+ * first sqrt(h) / Gamma(3/2) with Gamma(3/2) = sqrt(pi) / 2.
+ */
+static inline double
+lgo5_chi2_tail(uint32_t df, double x)
+{
+    if (x <= 0) return 1.0;
+    const double h = x / 2.0;
+    double sum = 0.0;
+    if (df % 2 == 0) {
+        double term = 1.0;
+        for (uint32_t i = 0; i < df / 2; i++) {
+            if (i > 0) term *= h / (double)i;
+            sum += term;
+        }
+        return exp(-h) * sum;
+    }
+    double term = sqrt(h) / (sqrt(M_PI) / 2.0);
+    for (uint32_t i = 1; i <= df / 2; i++) {
+        sum += term;
+        term *= h / ((double)i + 0.5);
+    }
+    return erfc(sqrt(h)) + exp(-h) * sum;
+}
+
+/** The x at which lgo5_chi2_tail(df, x) is alpha (0 < alpha < 1), by bisection on [0, 2000]: OP5's test bound at alpha = 1e-6. */
+static inline double
+lgo5_chi2_limit(uint32_t df, double alpha)
+{
+    double lo = 0.0, hi = 2000.0;
+    for (int it = 0; it < 200; it++) {
+        const double mid = (lo + hi) / 2.0;
+        if (lgo5_chi2_tail(df, mid) > alpha) lo = mid;
+        else hi = mid;
+    }
+    return lo;
+}
+
+/* --- Growth bounds, witnesses and |sum^n> (step V7; design 2.7) ------------------------------------- */
+
+/**
+ * The factor c_i of the note's prop:growth at one level i: 1 for X_a (xgate) and for a phase none of whose qubits lies at or
+ * below i (nb = 0, nb counting the phase's qubits at or below i, the set B); otherwise 2^nb + above in a group with X and
+ * 1 + above in one without, where above says whether some qubit of the phase lies above i.
+ */
+static inline uint32_t
+lgo5_growth_c(bool xgate, bool X, uint32_t nb, bool above)
+{
+    if (xgate || nb == 0) return 1;
+    return (X ? UINT32_C(1) << nb : UINT32_C(1)) + (above ? 1 : 0);
+}
+
+/**
+ * Whether the diagonal matrix with the 2^G->m entries d (each nonzero) on the G->m qubits of G is a LIM of G, by the
+ * membership decoder (lgo5_decode); the order of the qubits does not matter, as G treats every qubit alike.
+ */
+static inline bool
+lgo5_diag_is_lim(const lgo_group_t *G, const lgo_cx *d)
+{
+    lgo_cx O[256];
+    const uint32_t N = G->N;
+    for (uint32_t r = 0; r < N; r++)
+        for (uint32_t c = 0; c < N; c++) O[(size_t)r * N + c] = r == c ? d[r] : lgo_c(0, 0);
+    lgo_lim_t g;
+    memset(&g, 0, sizeof(g));
+    return lgo5_decode(G, O, &g);
+}
+
+/** Whether a b^-1 is a LIM of G, for two diagonals a and b on G's qubits (lgo5_diag_is_lim). */
+static inline bool
+lgo5_diag_ratio_is_lim(const lgo_group_t *G, const lgo_cx *a, const lgo_cx *b)
+{
+    lgo_cx d[16];
+    for (uint32_t y = 0; y < G->N; y++) d[y] = lgo_cdiv(a[y], b[y]);
+    return lgo5_diag_is_lim(G, d);
+}
+
+/**
+ * The factor c*_i of the note's prop:growth for the multiply controlled phase w_m^j on a set A, in G(k, q, X), at a level whose set B
+ * (those of the phase's qubits numbered as the level or more) has nb <= 4 qubits, with a qubit of the phase above the level or not:
+ * the number of classes of the set V_i, two members falling in one class when their quotient is a LIM. By the note's definition V_i is {I, w_m^j I} where B is empty, and otherwise
+ * holds I if above, and the conjugates X^z U_B X^z for every z on B in a group with X, or U_B alone without, U_B being the phase
+ * w_m^j on the pattern of B where every qubit reads 1. Every member is diagonal on B, and a diagonal on B, lifted to the
+ * qubits of the level, is a LIM iff it is one on B (design 2.7), so each pair is decided by the decoder on nb qubits, and G is
+ * never enumerated: a member starts a class of its own unless its ratio to a member of a class found before it is a LIM. For
+ * nb >= 1, *lower tells whether each conjugate, divided by U_B or multiplied by it, gives a LIM, the case in which the note's
+ * text after prop:growth bounds c*_i by 2 + above; for nb = 0 it is false.
+ */
+static inline uint32_t
+lgo5_growth_cstar(uint32_t k, uint32_t q, bool X, uint32_t m, uint32_t j, uint32_t nb, bool above, bool *lower)
+{
+    lgo_group_t G;
+    lgo_group_init(&G, (int)nb, (int)k, (int)q, X);
+    const uint32_t N = UINT32_C(1) << nb, all = N - 1;
+    const lgo_cx w = lgo_omega((long)m, (long)(j % m)), one = lgo_c(1, 0);
+    lgo_cx V[17][16];
+    memset(V, 0, sizeof(V));
+    uint32_t nv = 0, first = 0;
+    *lower = false;
+    if (nb == 0) {
+        V[0][0] = one;
+        V[1][0] = w;
+        nv = 2;
+    } else {
+        if (above) {
+            for (uint32_t y = 0; y < N; y++) V[nv][y] = one;
+            nv++;
+            first = 1;
+        }
+        const uint32_t nz = X ? N : 1;
+        for (uint32_t z = 0; z < nz; z++, nv++)
+            for (uint32_t y = 0; y < N; y++) V[nv][y] = y == (all ^ z) ? w : one;
+        /* V[first] is U_B itself (z = 0); the others are its conjugates by flips */
+        lgo_cx ones[16], prod[16];
+        for (uint32_t y = 0; y < N; y++) ones[y] = one;
+        *lower = true;
+        for (uint32_t i = first + 1; i < nv; i++) {
+            for (uint32_t y = 0; y < N; y++) prod[y] = lgo_cmul(V[i][y], V[first][y]);
+            if (!lgo5_diag_ratio_is_lim(&G, V[i], V[first]) && !lgo5_diag_ratio_is_lim(&G, prod, ones)) *lower = false;
+        }
+    }
+    uint32_t rep[17], nrep = 0;
+    for (uint32_t i = 0; i < nv; i++) {
+        bool found = false;
+        for (uint32_t r = 0; r < nrep && !found; r++) found = lgo5_diag_ratio_is_lim(&G, V[i], V[rep[r]]);
+        if (!found) rep[nrep++] = i;
+    }
+    return nrep;
+}
+
+/**
+ * The amplitude, an integer, of design 2.7's pinned X-orbit witness on n qubits (n <= 30) with the bottom nb at the basis
+ * index y of the library's order (bit l of y for qubit l): with the top n - nb qubits reading t and the bottom nb reading b,
+ * each read with its lower-numbered qubit as the more significant bit (limdd_gen_oracle.h's order), it is v_{b XOR x(t)} with
+ * v_b = b + 1 and x(t) = t mod 2^nb. So every residual at level n - nb is a flip of v, one orbit where the group has X (the
+ * note's exa:growth).
+ */
+static inline uint32_t
+lgo5_witness_value(uint32_t n, uint32_t nb, uint64_t y)
+{
+    uint64_t o = 0;
+    for (uint32_t l = 0; l < n; l++)
+        if ((y >> l) & 1) o |= UINT64_C(1) << (n - 1 - l);
+    const uint64_t low = (UINT64_C(1) << nb) - 1;
+    return (uint32_t)(((o & low) ^ ((o >> nb) & low)) + 1);
+}
+
+/** The pinned witness as 2^n doubles in the library's order (lgo5_witness_value). */
+static inline void
+lgo5_witness_cx(uint32_t n, uint32_t nb, lgo_cx *v)
+{
+    for (uint64_t y = 0; y < (UINT64_C(1) << n); y++) v[y] = lgo_c((double)lgo5_witness_value(n, nb, y), 0);
+}
+
+/** The pinned witness as weights of the session's table, exact on qisq2 (integers), into w (2^n entries). */
+static inline void
+lgo5_witness_wgt(uint32_t n, uint32_t nb, EVBDD_WGT *w)
+{
+    const bool exact = sylvan_get_edge_weight_type() == WGT_QISQ2;
+    for (uint64_t y = 0; y < (UINT64_C(1) << n); y++) {
+        const uint32_t c = lgo5_witness_value(n, nb, y);
+        w[y] = exact ? qisq2_lookup((signed long)c, 1, 0, 1, 0, 1, 0, 1) : complex_lookup((double)c, 0.0);
+    }
+}
+
+/**
+ * The note's |sum^n> of prop:thm25 on n + 2 qubits (n + 2 <= 30) for a group of order q, unnormalised, as 2^(n+2) doubles in
+ * the library's order: qubit 0 carries the first factor, qubit l for l = 1 .. n the l-th factor of |+>^n and of |rot^n>, and
+ * qubit n + 1 the last |0>. So the amplitude at y is 0 where qubit n + 1 reads 1; else 1 where qubit 0 reads 0, and where it
+ * reads 1 the product of theta_l = e^{i pi 2^-l / q} over the qubits l of 1 .. n that read 1, formed as one angle.
+ */
+static inline void
+lgo5_sum_cx(uint32_t n, uint32_t q, lgo_cx *v)
+{
+    for (uint64_t y = 0; y < (UINT64_C(1) << (n + 2)); y++) {
+        if ((y >> (n + 1)) & 1) {
+            v[y] = lgo_c(0, 0);
+            continue;
+        }
+        if ((y & 1) == 0) {
+            v[y] = lgo_c(1, 0);
+            continue;
+        }
+        double t = 0;
+        for (uint32_t l = 1; l <= n; l++)
+            if ((y >> l) & 1) t += M_PI / (ldexp(1.0, (int)l) * (double)q);
+        v[y] = lgo_c(cos(t), sin(t));
+    }
+}
+
+/* --- Circuits of the exact-DD artifact's sampling model (step V8; design 6.4) ------------------------ */
+
+/** The qubits and gates of the largest such circuit: n = 12, 10n gates at full scale. */
+#define LGO5_ART_MAX_N     12
+#define LGO5_ART_MAX_GATES (10 * LGO5_ART_MAX_N)
+
+/** The number of qubits of circuit s, 3 to 12 (design 6.4: n = 3 + (s mod 10)). */
+static inline uint32_t
+lgo5_art_n(uint32_t s)
+{
+    return 3 + s % 10;
+}
+
+/** The number of gates of a circuit on n qubits: 3n, or 10n at full scale (design 6.4). */
+static inline uint32_t
+lgo5_art_gates(uint32_t n, bool full)
+{
+    return (full ? 10 : 3) * n;
+}
+
+/**
+ * One gate of such a circuit: its catalogue row and qubits, as lgo5_apply_cx and lgo5_apply_wgt take them, and the
+ * library's gate id the two diagrams are called with (for cx and cz the id of the gate on the target, for swap none).
+ */
+typedef struct {
+    lgo5_cstep_t step;
+    uint32_t gateid;
+} lgo5_astep_t;
+
+/**
+ * Circuit s of design 6.4 on lgo5_art_n(s) qubits with len gates (at most LGO5_ART_MAX_GATES), into steps, drawn by
+ * splitmix64 from a state made of s alone. The model is the one benchmark/exactdd/README.md measured off the artifact's
+ * files: a gate picks one of three classes with equal chances, the T gate; a one-qubit Clifford gate, one of h, s, sdg,
+ * x, y and z; a two-qubit one, one of cx, cz and swap; and then uniformly within its class. A one-qubit gate's qubit is
+ * uniform. A two-qubit gate takes an ordered pair of distinct qubits, uniform over the n (n - 1) pairs (the first a
+ * uniform qubit, the second a uniform one of the others), so that the control of cx and cz lies below the target about as
+ * often as above it, as in the artifact; the pair is the control and the target, in that order. Returns len.
+ */
+static inline uint32_t
+lgo5_art_circuit(uint32_t s, uint32_t len, lgo5_astep_t *steps)
+{
+    static const char *const one[6] = { "h", "s", "sdg", "x", "y", "z" };
+    static const uint32_t one_id[6] = { GATEID_H, GATEID_S, GATEID_Sdag, GATEID_X, GATEID_Y, GATEID_Z };
+    static const char *const two[3] = { "cx", "cz", "swap" };
+    static const uint32_t two_id[3] = { GATEID_X, GATEID_Z, 0 };
+    const uint32_t n = lgo5_art_n(s);
+    lgo5_rng_t rng = lgo5_rng(UINT64_C(0x6578616374646463) ^ ((uint64_t)s * UINT64_C(0xD1B54A32D192ED03)));
+    for (uint32_t i = 0; i < len; i++) {
+        lgo5_astep_t *a = &steps[i];
+        memset(a, 0, sizeof(*a));
+        const char *name = "t";
+        uint32_t id = GATEID_T;
+        const uint32_t cls = lgo5_below(&rng, 3);
+        if (cls == 1) {
+            const uint32_t w = lgo5_below(&rng, 6);
+            name = one[w];
+            id = one_id[w];
+        } else if (cls == 2) {
+            const uint32_t w = lgo5_below(&rng, 3);
+            name = two[w];
+            id = two_id[w];
+        }
+        a->step.g = *lgo5_gate_named(name);
+        a->gateid = id;
+        a->step.qs[0] = lgo5_below(&rng, n);
+        if (a->step.g.nq == 2) {
+            const uint32_t b = lgo5_below(&rng, n - 1);
+            a->step.qs[1] = b >= a->step.qs[0] ? b + 1 : b;
+        }
     }
     return len;
 }
