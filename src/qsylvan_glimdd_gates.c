@@ -1146,13 +1146,86 @@ glimdd_gates_session_quit(void)
 
 /* --- The test hook: step V0 ------------------------------------------------------------------- */
 
+#ifdef GLIMDD_MARKS_TSAN
+#include <sched.h>
+
+/*
+ * ThreadSanitizer builds only (D354): the hook's collection, which opens inside an operation, with every worker's history
+ * handed to every other before it and after it, as the tests hand off around a collection they make between operations
+ * (D82 (c)). TSan sees none of Lace's frames (D82 (b)), so it would read the collector's work and the operations of the
+ * other workers on both sides of it as races: the collector's last read of the weight table's estimate, say, and an
+ * addition to it by a worker whose operation went on after the frame. Every worker joins one TOGETHER task: each leaf
+ * releases on the task's word and, once every leaf has, acquires on it; then the hook's worker collects while the others
+ * wait in the task, joining the collection's frame; then the same hand-off again, so that no worker goes back to its
+ * operation before it has acquired what the collection did. The task's state lives in the hook's frame and goes down by
+ * its address; each leaf's last touch of it is a release that the hook's worker acquires before its frame goes on, so
+ * that TSan sees the leaves done with it before that stack is used again. Every wait yields to a frame another worker
+ * opens. Other builds compile none of it.
+ */
+typedef struct {
+    _Atomic(uint64_t) word;
+    _Atomic(uint32_t) gave[2], collected, owner, workers, left;
+} gates_tsan_gc_t;
+
+#define GATES_TSAN_HANDOFF(c, r)                                                                   \
+    do {                                                                                           \
+        const uint32_t gates_w = atomic_load_explicit(&(c)->workers, memory_order_acquire);        \
+        atomic_fetch_add_explicit(&(c)->word, 1, memory_order_release);                            \
+        atomic_fetch_add_explicit(&(c)->gave[r], 1, memory_order_acq_rel);                         \
+        while (atomic_load_explicit(&(c)->gave[r], memory_order_acquire) < gates_w) {              \
+            YIELD_NEWFRAME();                                                                      \
+            sched_yield();                                                                         \
+        }                                                                                          \
+        (void)atomic_load_explicit(&(c)->word, memory_order_acquire);                              \
+    } while (0)
+
+VOID_TASK_1(gates_tsan_gc_task, gates_tsan_gc_t *, c)
+{
+    GATES_TSAN_HANDOFF(c, 0);
+    if ((uint32_t)LACE_WORKER_ID == atomic_load_explicit(&c->owner, memory_order_acquire)) {
+        CALL(limdd_gc);
+        atomic_store_explicit(&c->collected, 1, memory_order_release);
+    } else {
+        while (atomic_load_explicit(&c->collected, memory_order_acquire) == 0) {
+            YIELD_NEWFRAME();
+            sched_yield();
+        }
+    }
+    GATES_TSAN_HANDOFF(c, 1);
+    atomic_fetch_add_explicit(&c->left, 1, memory_order_release);
+}
+
+/* The hook's collection under ThreadSanitizer: the task above on every worker, from the hook's worker owner. */
+static void
+gates_tsan_collect(uint32_t owner)
+{
+    gates_tsan_gc_t c;
+    atomic_init(&c.word, 0);
+    atomic_init(&c.gave[0], 0);
+    atomic_init(&c.gave[1], 0);
+    atomic_init(&c.collected, 0);
+    atomic_init(&c.owner, 0);
+    atomic_init(&c.workers, 0);
+    atomic_init(&c.left, 0);
+    atomic_store_explicit(&c.owner, owner, memory_order_release);
+    atomic_store_explicit(&c.workers, lace_workers(), memory_order_release);
+    TOGETHER(gates_tsan_gc_task, &c);
+    while (atomic_load_explicit(&c.left, memory_order_acquire) < lace_workers()) sched_yield();
+}
+
+#define GATES_HOOK_COLLECT() gates_tsan_collect((uint32_t)LACE_WORKER_ID)
+#else
+#define GATES_HOOK_COLLECT() CALL(limdd_gc)
+#endif
+
 /*
  * A collection point for test_limdd_gen_opsgc (design 5.4), which each of M5's tasks calls at its
  * entry while the word is nonzero. Each worker counts its own calls in the gc_hook word of its block,
  * which no other worker writes and glimdd_gstats_read leaves out, and collects at every every-th of
  * them. A collection from inside a task is a CALL of limdd_gc, which opens a frame that every worker
  * joins (qsylvan_limdd_gc.h); what is live on any worker is on its refs at that point. The block is
- * not used after the CALL.
+ * not used after the CALL. Under ThreadSanitizer the CALL sits between two hand-offs of every worker
+ * (gates_tsan_collect, D354).
  */
 VOID_TASK_IMPL_0(glimdd_gates_gc_hook)
 {
@@ -1161,5 +1234,5 @@ VOID_TASK_IMPL_0(glimdd_gates_gc_hook)
     glimdd_gblock_t *b = glimdd_gtls_block != NULL ? glimdd_gtls_block : glimdd_gblock_make();
     b->gc_hook++;
     if (b->gc_hook % every != 0) return;
-    CALL(limdd_gc);
+    GATES_HOOK_COLLECT();
 }
