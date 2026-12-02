@@ -12,9 +12,9 @@ refuses every angle on qisq2, so an exact run is checked against its float
 run. The diagram is checked too: at (0,2,x) its nodes per level are the Pauli
 LIMDD's (the two have one LIM set), along (0,2,x) <= (0,4,x) <= (0,8,x) <=
 (1,8,x) <= (2,8,x) they do not grow, and (0,1) has the EVDD's nodes. Gates of
-the group change the root label only, which the JSON counts. The refusals, the
-JSON of every arm, -m, --amp-sample, --amp-at and collections between gates
-are checked as well.
+the group change the root label only, which the JSON counts, gate by gate. The
+angle snap's limits, the refusals, the JSON of every arm, -s l2, -m,
+--amp-sample, --amp-at and collections between gates are checked as well.
 
 The runner is RUN_QASM_ON_QMDD, or else ./build/qasm/run_qasm_on_qmdd; the
 test above qubit 64 takes RUN_QASM_ON_QMDD_WIDE, or else
@@ -190,6 +190,7 @@ def test_circuit_files_options(group, extra):
         if f != DNN:
             sg, _ = agree(os.path.join(QASM_DIR, f), group, extra=extra)
             assert sg['wgt_norm_strat'] == (3 if extra[0] == '-s' else 0)
+            assert sg['glimdd_l2'] is (extra[0] == '-s')   # what the session took, not the echo
 
 
 # --- random circuits ----------------------------------------------------------
@@ -236,6 +237,42 @@ def test_snapped_angles_are_root_labels(tmp_path):
         assert 0 < sp['root_label_gates'] < sg['root_label_gates']
 
 
+# Angles near 2 pi C/m, and whether the snap takes them: only within 1e-12 rad
+# of 2 pi C/m, and only for an angle of at most 20 pi, beyond which a double's
+# rounding is no longer far below 1e-12 rad. A rule relative to the angle alone
+# took 1592 turns + 5e-9 rad for 0, 10^8 turns + 0.000955 turn for 1/1047 turn
+# and 10^9 turns + 0.00091 turn for 0, with the state off by 3.5e-9, 8.3e-7 and
+# 4.0e-3, and 18 pi + 5e-11 for 0 as well.
+SNAP_LIMITS = [
+    ('19*pi', True),                 # 9.5 turns, Z: under the cap
+    ('56.54866776461677', True),     # 18 pi + 5e-13: within 1e-12 rad, the identity
+    ('21*pi', False),                # 10.5 turns: above the cap
+    ('10002.831009034902', False),   # 1592 turns + 5e-9 rad
+    ('628318530.7239586', False),    # 10^8 turns + 0.000955 turn
+    ('6283185307.185307', False),    # 10^9 turns + 0.00091 turn
+    ('2000000000*pi', False),        # 10^9 turns
+    ('56.54866776466628', False),    # 18 pi + 5e-11: 1e-12 relative to 9 turns, not within 1e-12 rad
+]
+
+
+@pytest.mark.parametrize("gate", ['p(A) q[0];', 'cp(A) q[0],q[1];', 'rz(A) q[1];', 'crz(A) q[1],q[0];'])
+def test_snap_limits(gate, tmp_path):
+    """A snapped angle is a root label at (2,8,x) here (Z or the identity, rz
+    with its scalar, crz with its control's phase); any other goes to the gate
+    table as on the QMDD arm, so it recurses on floats and is refused on qisq2.
+    The state is the QMDD arm's either way."""
+    for a, snapped in SNAP_LIMITS:
+        text = "\n".join(HEADER + ["qreg q[2];", "h q[0];", "h q[1];", gate.replace('A', a)]) + "\n"
+        path = write(tmp_path, "snap.qasm", text)
+        sg, _ = agree(path, '2,8,x')
+        assert (sg['root_label_gates'], sg['recursive_gates']) == ((1, 2) if snapped else (0, 3)), (a, gate, sg)
+        if snapped:
+            agree(path, '2,8,x', 'qisq2')
+        else:
+            out = run(path, ['-d', 'glimdd', '--group=2,8,x', '-e', 'qisq2'], check=False)
+            assert out.returncode == 1 and b'takes an angle' in out.stderr, (a, gate, out.stderr)
+
+
 EVERY_OTHER_GATE = """h q[0];
 h q[1];
 h q[2];
@@ -278,6 +315,22 @@ def test_every_other_gate(group, tmp_path):
     path = write(tmp_path, "every.qasm", "\n".join(HEADER + ["qreg q[5];"]) + "\n" + EVERY_OTHER_GATE)
     sg, _ = agree(path, group)
     assert sg['root_label_gates'] + sg['recursive_gates'] == 30
+
+
+@pytest.mark.parametrize("group, gate, root", [
+    ('1,2', 'crz(pi) q[0],q[1];', 0),       # its control's phase w_4 is not in G(1,2): it recurses
+    ('1,4', 'crz(pi) q[0],q[1];', 1),       # both of its phases are in G(1,4)
+    ('0,8,x', 'crz(pi/2) q[0],q[1];', 0),   # its cp needs K >= 1
+    ('1,8,x', 'crz(pi/2) q[0],q[1];', 1),
+    ('2,8,x', 'rccx q[0],q[1],q[2];', 0),   # its CCX recurses, its X and CCZ do not
+    ('0,2,x', 'rzz(pi) q[0],q[1];', 0),     # its CXs recurse, its Z does not
+])
+def test_root_or_recursive(group, gate, root, tmp_path):
+    """A gate made of several library calls is a root label only if every
+    one of them is: one gate after an H layer, counted exactly."""
+    text = "\n".join(HEADER + ["qreg q[3];", "h q[0];", "h q[1];", "h q[2];", gate]) + "\n"
+    sg, _ = agree(write(tmp_path, "g.qasm", text), group)
+    assert (sg['root_label_gates'], sg['recursive_gates']) == (root, 3 + 1 - root), sg
 
 
 # --- the diagram --------------------------------------------------------------
@@ -329,9 +382,9 @@ def test_q1_is_the_evdd(group, tmp_path):
 
 # --- the JSON of every arm ----------------------------------------------------
 
-NEW_KEYS = ('group_k', 'group_q', 'group_x', 'glimdd_algebra', 'root_label_gates', 'recursive_gates',
-            'max_nodes_quasi', 'glimdd_body_cells', 'glimdd_lim_cells', 'glimdd_stab_cells',
-            'glimdd_counters')
+NEW_KEYS = ('group_k', 'group_q', 'group_x', 'glimdd_algebra', 'glimdd_l2', 'root_label_gates',
+            'recursive_gates', 'max_nodes_quasi', 'glimdd_body_cells', 'glimdd_lim_cells',
+            'glimdd_stab_cells', 'glimdd_counters')
 
 
 def test_json_of_every_arm(tmp_path):
@@ -339,7 +392,7 @@ def test_json_of_every_arm(tmp_path):
     for args in (['-d', 'qmdd'], ['-d', 'limdd'], ['-d', 'limdd-heur'], ['-d', 'bqd', '-e', 'qisq2']):
         s, _ = run(path, args)
         assert {k: s[k] for k in NEW_KEYS} == {
-            'group_k': -1, 'group_q': -1, 'group_x': False, 'glimdd_algebra': 'n/a',
+            'group_k': -1, 'group_q': -1, 'group_x': False, 'glimdd_algebra': 'n/a', 'glimdd_l2': False,
             'root_label_gates': -1, 'recursive_gates': -1, 'max_nodes_quasi': -1,
             'glimdd_body_cells': -1, 'glimdd_lim_cells': -1, 'glimdd_stab_cells': -1,
             'glimdd_counters': None}, args
@@ -355,6 +408,32 @@ def test_json_of_every_arm(tmp_path):
     assert len([r for r in rows if r.split(',')[1] != '-']) == 30   # a row per gate, and '-' per blank
     s, _ = run(path, ['-d', 'glimdd', '--group=0,2', '-e', 'qisq2'])
     assert s['max_nodes_quasi'] == -1 and s['group_x'] is False
+
+
+def test_max_nodes_quasi_is_the_largest_prefix(tmp_path):
+    """max_nodes_quasi is the largest quasi-reduced total over the run: the
+    largest final_nodes_quasi of the circuit's prefixes (exact weights). On
+    this circuit it is above max_nodes, the most nodes stored at once."""
+    lines = random_circuit(5, 50, 0, exact=True).splitlines()
+    head, body = lines[:3], lines[3:]
+    args = ['-d', 'glimdd', '--group=0,2,x', '-e', 'qisq2', '-c']
+    full, _ = run(write(tmp_path, "full.qasm", "\n".join(lines) + "\n"), args)
+    best = 0
+    for k in range(len(body) + 1):
+        s, _ = run(write(tmp_path, f"p{k}.qasm", "\n".join(head + body[:k]) + "\n"), args)
+        best = max(best, s['final_nodes_quasi'])
+    assert full['max_nodes_quasi'] == best, (full['max_nodes_quasi'], best)
+    assert full['max_nodes'] < best, (full['max_nodes'], best)
+
+
+@pytest.mark.parametrize("backend, extra, l2", [('float', ['-s', 'l2'], True), ('float', [], False),
+                                                ('qisq2', ['-s', 'l2'], False), ('qisq2', [], False)])
+def test_l2_is_the_sessions(backend, extra, l2, tmp_path):
+    """glimdd_l2 is the session's flag (limdd_get_l2): -s l2 reads nodes at
+    norm 1 on floats, and on qisq2 falls back to low, as the LIMDD arm."""
+    path = write(tmp_path, "l2.qasm", clifford_t(5, 40, 11))
+    sg, _ = agree(path, '1,8,x', backend, extra=extra)
+    assert sg['glimdd_l2'] is l2, sg
 
 
 # --- refusals -----------------------------------------------------------------
@@ -389,6 +468,30 @@ def test_refused_on_exact_weights(tmp_path):
     path = write(tmp_path, "b.qasm", "\n".join(HEADER + ["qreg q[2];", "h q[0];", "p(pi/4) q[0];",
                                                          "rz(pi/2) q[1];", "crz(pi) q[0],q[1];"]) + "\n")
     agree(path, '0,2,x', 'qisq2')
+
+
+def test_too_many_qubits(tmp_path):
+    """The runner refuses a register wider than a session takes, at most 255
+    qubits in any build (64 at one Pauli word, 128 at two)."""
+    path = write(tmp_path, "wide.qasm", "\n".join(HEADER + ["qreg q[256];", "h q[0];", "cx q[0],q[255];"]) + "\n")
+    out = run(path, ['-d', 'glimdd', '--group=0,2,x'], check=False)
+    assert out.returncode == 1 and b'a session takes at most' in out.stderr, out.stderr
+
+
+def test_gate_after_a_measurement_is_refused(tmp_path):
+    """The gate loop stops at the first measurement, as on the LIMDD arm, so
+    a gate after one is refused rather than dropped; measurements at the end
+    of the circuit leave the state as the QMDD arm's."""
+    mid = write(tmp_path, "mid.qasm", "\n".join(HEADER + [
+        "qreg q[2];", "creg c[2];", "x q[0];", "measure q[0] -> c[0];", "x q[1];"]) + "\n")
+    for backend in ('float', 'qisq2'):
+        out = run(mid, ['-d', 'glimdd', '--group=0,8,x', '-e', backend], check=False)
+        assert out.returncode == 1 and b'a gate follows a measurement' in out.stderr, out.stderr
+    end = write(tmp_path, "end.qasm", "\n".join(HEADER + [
+        "qreg q[2];", "creg c[2];", "h q[0];", "t q[0];", "cx q[0],q[1];",
+        "measure q[0] -> c[0];", "measure q[1] -> c[1];"]) + "\n")
+    sg, _ = agree(end, '0,8,x', 'qisq2')
+    assert sg['applied_gates'] == 3
 
 
 # --- measurement and sampling -------------------------------------------------
