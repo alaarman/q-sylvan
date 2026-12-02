@@ -25,7 +25,7 @@ jobs:
     # well on Windows or Mac.  You can convert this to a matrix build if you need
     # cross-platform coverage.
     # See: https://docs.github.com/en/free-pro-team@latest/actions/learn-github-actions/managing-complex-workflows#using-a-build-matrix
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # GCC 13.3; ubuntu-latest became 26.04 (GCC 15) in Nov 2026
 
     steps:
     - uses: actions/checkout@v2
@@ -85,7 +85,7 @@ jobs:
     # The Debug and sanitizer builds that the generalised LIMDD's milestones name
     # as their gate: library asserts run only here, since Release compiles them
     # out. Debug at one word also runs the older LIMDD tests, for their asserts.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # GCC 13.3; ubuntu-latest became 26.04 (GCC 15) in Nov 2026
 
     env:
       BUILD_TYPE: Debug
