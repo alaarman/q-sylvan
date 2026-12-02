@@ -108,7 +108,7 @@ static void
 read_back(kind_t k, uint64_t e, unsigned n, EVBDD_WGT *out)
 {
     if (k >= BQD_K) { bqd_to_vector(e, n, out); return; }
-    bool bits[MAXN];
+    bool bits[MAXN] = {false};  /* n = 0 reads none; GCC 13 on x86-64 cannot see that */
     for (uint64_t x = 0; x < (UINT64_C(1) << n); x++) {
         for (unsigned q = 0; q < n; q++) bits[q] = (x >> (n - 1 - q)) & 1;
         out[x] = (k == EVDD) ? evbdd_getvalue(e, bits) : limdd_eval(e, bits, n);
