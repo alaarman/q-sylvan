@@ -45,6 +45,12 @@
 #define NQUBITS 5
 #define NBASIS  (1u << NQUBITS)
 
+/*
+ * Never two draws in one argument list. The order in which a call's arguments
+ * are evaluated is unspecified: GCC on x86-64 takes them right to left, clang
+ * and GCC on aarch64 left to right, so f(rnd(), rnd()) gave x86-64 other
+ * random circuits from the same seed.
+ */
 static uint64_t rng_state = UINT64_C(0x1234567890ABCDEF);
 static uint64_t
 rnd(void)
@@ -643,7 +649,8 @@ test_deferred_canonization(void)
                 const uint32_t t = c + 1 + (rnd() % (NQUBITS - 1 - c));
                 eager = limdd_cgate(eager, ids[rnd() % 4], UINT64_C(1) << c, t, NQUBITS);
             } else {
-                eager = limdd_gate(eager, ids[rnd() % 6], rnd() % NQUBITS, NQUBITS);
+                const uint32_t g = ids[rnd() % 6];   /* drawn first: see rnd */
+                eager = limdd_gate(eager, g, rnd() % NQUBITS, NQUBITS);
             }
         }
 
@@ -657,7 +664,8 @@ test_deferred_canonization(void)
                 const uint32_t t = c + 1 + (rnd() % (NQUBITS - 1 - c));
                 lazy = limdd_cgate(lazy, ids[rnd() % 4], UINT64_C(1) << c, t, NQUBITS);
             } else {
-                lazy = limdd_gate(lazy, ids[rnd() % 6], rnd() % NQUBITS, NQUBITS);
+                const uint32_t g = ids[rnd() % 6];   /* drawn first: see rnd */
+                lazy = limdd_gate(lazy, g, rnd() % NQUBITS, NQUBITS);
             }
         }
         lazy = limdd_canonize(lazy);
@@ -708,7 +716,8 @@ test_sizes_match_eager(void)
                 const uint32_t t = c + 1 + (rnd() % (NQUBITS - 1 - c));
                 e = limdd_cgate(e, ids[rnd() % 4], UINT64_C(1) << c, t, NQUBITS);
             } else {
-                e = limdd_gate(e, ids[rnd() % 6], rnd() % NQUBITS, NQUBITS);
+                const uint32_t g = ids[rnd() % 6];   /* drawn first: see rnd */
+                e = limdd_gate(e, g, rnd() % NQUBITS, NQUBITS);
             }
         }
         const uint64_t n = limdd_countnodes(e);

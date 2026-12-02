@@ -143,6 +143,12 @@ exact_constants(void)
     isq2 = qisq2_lookup(0, 1, 1, 2, 0, 1, 0, 1);
 }
 
+/*
+ * Never two draws in one argument list or initialiser. The order in which
+ * they are evaluated is unspecified: GCC on x86-64 takes a call's arguments
+ * right to left, clang and GCC on aarch64 left to right, so the same seed gave
+ * x86-64 other random states.
+ */
 static uint64_t rng_state;
 static uint64_t rnd(void)
 {
@@ -333,7 +339,8 @@ static lab_t
 rand_lab(unsigned n)
 {
     const EVBDD_WGT cs[6] = { EVBDD_ONE, EVBDD_MIN_ONE, pw[2], pw[1], pw[7], isq2 };
-    lab_t l = { cs[rnd_below(6)], 0, rnd_below(UINT64_C(1) << n) };
+    lab_t l = { cs[rnd_below(6)], 0, 0 };
+    l.t = rnd_below(UINT64_C(1) << n);
     if (pauli_session()) l.s = rnd_below(UINT64_C(1) << n);
     return l;
 }
@@ -748,7 +755,12 @@ static void
 rand_state(unsigned n, unsigned kind, EVBDD_WGT *f)
 {
     switch (kind) {
-    case S_ZEROS:     rand_on(n, rand_qubits(n), 0.2 * (double)(1 + rnd_below(3)), rnd_below(2), f); break;
+    case S_ZEROS: {   /* drawn in this order: see rnd */
+        const uint64_t D = rand_qubits(n);
+        const double pzero = 0.2 * (double)(1 + rnd_below(3));
+        rand_on(n, D, pzero, rnd_below(2), f);
+        break;
+    }
     case S_ALGEBRAIC: rand_on(n, rand_qubits(n), 0.0, true, f); break;
     case S_PHASE:     phase_on(n, rand_qubits(n), f); break;
     case S_CIRCUIT:   circuit_state(n, f); break;
