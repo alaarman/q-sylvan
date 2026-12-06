@@ -167,6 +167,8 @@ endif()
 
 if(SYLVAN_BUILD_EXAMPLES)
     add_subdirectory(examples)
+    # The generalised LIMDD's experiment driver (milestone M7), built as the examples are
+    add_subdirectory(benchmark/glimdd)
 endif()
 
 if(SYLVAN_BUILD_DOCS)
