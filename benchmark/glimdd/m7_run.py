@@ -14,7 +14,9 @@ A job is one JSON line:
 Every record gains "job", "meta", "rc", "max_rss_kb" and "wall_outer_s". A job that leaves no record
 gets one with status timeout (killed at cap_s + grace, or the driver's deadline), table-full (the
 library's "is full" message) or error (any other exit), and the tail of its stderr; it is never a
-miss. Jobs whose id is in RESULTS already are skipped, so a rerun resumes (after a sleep, rerun the
+miss. A driver line that says finished counts only if the process then exited normally: killed at
+the cap it becomes timeout, ended by a signal crash, and any exit status but 0, 2 (--strict) or 3
+(--expect-stored-total) error; the driver's own status is kept in "driver_status". Jobs whose id is in RESULTS already are skipped, so a rerun resumes (after a sleep, rerun the
 jobs whose records are missing). No job starts while /Users (the archive's disk) has less than
 --min-free-gb free; the script then stops with exit 4 and says so.
 """
@@ -144,8 +146,13 @@ def finish(r, status, ru, results):
                "instance": meta.get("instance"), "params": meta.get("params", {}), "group": meta.get("group"),
                "weights": meta.get("weights"), "merging": meta.get("merging"), "status": st, "builds": {}, "checks": {},
                "stderr_tail": err}
-    elif code not in (0, 2):
-        rec["stderr_tail"] = err
+    else:
+        if rec.get("status") == m7_lib.FINISHED and (r.killed or code not in (0, 2, 3)):
+            # The line was written, then the process died or failed (in teardown, or killed at the cap).
+            rec["driver_status"] = rec["status"]
+            rec["status"] = "timeout" if r.killed else ("crash" if code < 0 else "error")
+        if code not in (0, 2):
+            rec["stderr_tail"] = err
     rec["job"] = job["id"]
     rec["meta"] = job.get("meta", {})
     rec["rc"] = code

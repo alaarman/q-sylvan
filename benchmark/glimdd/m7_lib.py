@@ -153,10 +153,14 @@ def levels_at_most(bound, got):
 
 # --- Fits for growth rows ------------------------------------------------------------------------
 
+FIT_MIN_X = 3   # a fit needs this many distinct x values: through 2 the line is exact and r2 = 1 says nothing
+
+
 def fit_exponential(xs, ys):
-    """Least squares of log2 y = a + b x over the points with y > 0: {a, b, r2, points}; None if fewer than 2."""
+    """Least squares of log2 y = a + b x over the points with y > 0: {a, b, base, r2, points}; None ("no
+    fit") if they have fewer than FIT_MIN_X distinct x values."""
     pts = [(float(x), math.log2(y)) for x, y in zip(xs, ys) if y > 0]
-    if len(pts) < 2:
+    if len({p[0] for p in pts}) < FIT_MIN_X:
         return None
     n = len(pts)
     mx = sum(p[0] for p in pts) / n
@@ -174,9 +178,9 @@ def fit_exponential(xs, ys):
 
 
 def fit_power(xs, ys):
-    """Least squares of log2 y = a + b log2 x: {a, b, r2, points}; None if fewer than 2."""
+    """Least squares of log2 y = a + b log2 x: {a, b, r2, points}; None as fit_exponential."""
     pts = [(x, y) for x, y in zip(xs, ys) if x > 0 and y > 0]
-    if len(pts) < 2:
+    if len({p[0] for p in pts}) < FIT_MIN_X:
         return None
     f = fit_exponential([math.log2(x) for x, _ in pts], [y for _, y in pts])
     if f is not None:

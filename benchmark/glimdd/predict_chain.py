@@ -27,7 +27,10 @@ Rows (one verdict per circuit, or per circuit and arm pair):
      K >= 2; h, cx, cy, swap, ccx and the rest recurse. So root_label_gates = #ops in G and
      recursive_gates = #ops - that, counted from the QASM file. Pauli arm: n.a.
 A record that did not finish gets a not-finished verdict (with its row's kind), never a miss; a
-relation with fewer than two finished members has no verdict beyond the not-finished ones.
+relation with fewer than two finished members has no verdict beyond the not-finished ones. A record
+that says finished but lacks a count the rows compare (a null final, quasi or peak count, or level
+lists not of length n) is treated as not finished too ("malformed"), so that no relation is met
+vacuously; the Pauli arm's peak quasi count of -1 is its legitimate "not counted".
 """
 import json
 import os
@@ -62,7 +65,22 @@ def cid_of(rec):
 
 def not_finished(row, source, kind, rec):
     """m7_lib.not_finished with the row's kind, so m7_collect's table shows it."""
-    return m7_lib.verdict(FAM, row, source, kind, m7_lib.NOT_FIN, key(cid_of(rec), arm_of(rec)), "status %s" % rec.get("status"))
+    bad = malformed(rec) if rec.get("status") == m7_lib.FINISHED else None
+    det = "status %s" % rec.get("status") + (" but malformed: %s" % bad if bad else "")
+    return m7_lib.verdict(FAM, row, source, kind, m7_lib.NOT_FIN, key(cid_of(rec), arm_of(rec)), det)
+
+
+def malformed(rec):
+    """Why a finished record cannot be compared (None if it can): a count the rows read is null, or a
+    level list is not of length n. The Pauli arm's peak_quasi of -1 is allowed (cmp_fields skips it)."""
+    b = build(rec)
+    n = rec.get("n")
+    bad = [f for f in ("final_nodes", "quasi_total", "peak_nodes", "peak_quasi") if b.get(f) is None]
+    for f in ("stored", "quasi"):
+        v = b.get(f)
+        if not isinstance(v, list) or not isinstance(n, int) or len(v) != n:
+            bad.append("%s length %s (n %s)" % (f, len(v) if isinstance(v, list) else None, n))
+    return ", ".join(bad) if bad else None
 
 
 def key(cid, arm):
@@ -218,7 +236,7 @@ def chain(records):
         by_cid.setdefault(cid_of(r), {})[arm_of(r)] = r
     for cid in sorted(by_cid, key=str):
         arms = by_cid[cid]
-        fin = {a: r for a, r in arms.items() if r.get("status") == m7_lib.FINISHED}
+        fin = {a: r for a, r in arms.items() if r.get("status") == m7_lib.FINISHED and malformed(r) is None}
         present = [a for a in CHAIN if a in arms]
         fl = [a for a in CHAIN if a in fin]
         # R1
@@ -230,7 +248,7 @@ def chain(records):
             else:
                 nf = [a for a in ("pauli", "g02x") if a not in fin]
                 out.append(m7_lib.verdict(FAM, "R1", SRC_R1, "relational", m7_lib.NOT_FIN, key(cid, "pauli=g02x"),
-                                          "not finished: %s" % ",".join(nf)))
+                                          "not finished (or malformed): %s" % ",".join(nf)))
         # R2: consecutive finished members of the chain
         for i in range(len(fl) - 1):
             lo, hi = fl[i], fl[i + 1]

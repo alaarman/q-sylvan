@@ -15,7 +15,11 @@ largest |S| with c_S != 0 (0 if none). Counts leave the terminal out (limdd_quas
   H2 exact     p | q and K >= d - 2, no X: stored(i) = 1 iff some S with |S| = K + 2, min S = i and
                c_S != 0, else 0; so no stored node at K >= d - 1 (design 3.2 *derivation*, the note's
                skip rule; th_predict of test_limdd_gen_theory.c).
-     bound     the same with X: stored(i) at most that (cor:mono), "expected equal" (detail says).
+  H2x exact    the same with X (design 3.2 said "at most, expected equal"; sharpened): on a tower row
+               every level has one orbit with and without X (H1), the residuals are the same states,
+               and by the note's lem:orbit a state is skippable iff its cofactors satisfy
+               psi_1 = g psi_0 with g in D_{K-1}, the same criterion in both families; so the one
+               orbit is skippable with X iff it is without X.
   H3 oracle    no X, any K and q, n <= ORACLE_MAX_N: stored(i) and quasi(i) from the note's
                prop:counts, counting orbits of the residual phase polynomials (orbit_counts below);
                an independent check of the library, not a paper prediction.
@@ -35,7 +39,7 @@ ORACLE_MAX_N = 14
 SRC_H0 = "design 3.2 (Thm 4/5 row: circuit and tower pointer-equal)"
 SRC_H1 = "Thm 4 (tower); note prop:counts"
 SRC_H2 = "design 3.2 *derivation* (note skip rule, th_predict)"
-SRC_H2X = "cor:mono (G(K,q) in G(K,q,X)); design 3.2 'with X: at most, expected equal'"
+SRC_H2X = "note lem:orbit (skippable iff psi_1 = g psi_0, g in D_{K-1}, in both families) and H1: = H2 with X"
 SRC_H3 = "note prop:counts (orbits of residual phase polynomials), independent oracle"
 SRC_H4 = "none (growth row: K < d-2 or p not dividing q)"
 
@@ -152,8 +156,8 @@ def hyper(records):
                     ok, det = m7_lib.levels_equal(pred, b["stored"])
                     out.append(verdict("hyper", "H2", SRC_H2, "exact", MET if ok else MISSED, bkey, "d=%d %s" % (d, det)))
                 else:
-                    ok, det = m7_lib.levels_at_most(pred, b["stored"])
-                    out.append(verdict("hyper", "H2x", SRC_H2X, "bound", MET if ok else MISSED, bkey, "d=%d %s" % (d, det)))
+                    ok, det = m7_lib.levels_equal(pred, b["stored"])
+                    out.append(verdict("hyper", "H2x", SRC_H2X, "exact", MET if ok else MISSED, bkey, "d=%d %s" % (d, det)))
             else:
                 out.append(verdict("hyper", "H4", SRC_H4, "growth", NA, bkey,
                                    "d=%d stored %d quasi %d width %d" % (d, b["stored_total"], b["quasi_total"], b["width"])))
@@ -253,7 +257,7 @@ def fit_rows(family, row, records, setting_of, x_of, names=("tower", "amps", "ci
         fw = m7_lib.fit_exponential(xs, [t[1]["width"] for t in ps])
 
         def f(v):
-            return "b=%.3f (x%.3f per step) r2=%.3f" % (v["b"], v["base"], v["r2"]) if v else "-"
+            return "b=%.3f (x%.3f per step) r2=%.3f" % (v["b"], v["base"], v["r2"]) if v else "no fit (< %d x values)" % m7_lib.FIT_MIN_X
         det = "x %s..%s (%d pts): log2 quasi_total %s; log2(stored_total+1) %s; log2 width %s; points %s" % (
             xs[0], xs[-1], len(xs), f(fq), f(fs), f(fw),
             " ".join("%s:%d/%d/%d%s" % (x, b["stored_total"], b["quasi_total"], b["width"], extra_of(r) if extra_of else "")
@@ -443,8 +447,8 @@ def grid(records):
                     ok, det = m7_lib.levels_equal(pred, b["stored"])
                     out.append(verdict("grid", "G2", SRC_G2, "exact", MET if ok else MISSED, bkey, "d=%d %s" % (d, det)))
                 else:
-                    ok, det = m7_lib.levels_at_most(pred, b["stored"])
-                    out.append(verdict("grid", "G2x", SRC_H2X, "bound", MET if ok else MISSED, bkey, "d=%d %s" % (d, det)))
+                    ok, det = m7_lib.levels_equal(pred, b["stored"])
+                    out.append(verdict("grid", "G2x", SRC_H2X, "exact", MET if ok else MISSED, bkey, "d=%d %s" % (d, det)))
             if not x:
                 if orc is None:
                     out.append(verdict("grid", "G3", SRC_H3, "oracle", NA, bkey, "cut too large"))
@@ -474,7 +478,7 @@ def grid(records):
 # --- biased: Lemma 19, Lemma 20, Theorem 9 -------------------------------------------------------------------------
 
 SRC_B0 = "design 3.3 (tower, amps and the gates on the biased product state: one edge)"
-SRC_B1 = "Lemma 19 (tower) and |r| = 2 (no level skippable, lem:skipcond); with X by Lemma 20 *derivation*"
+SRC_B1 = "Lemma 19 (tower) and |r| = 2 (no level skippable, lem:skipcond); with X: cor:mono and lem:orbit (g unitary, |r| = 2)"
 SRC_B2 = "note prop:counts: biased orbits = the unbiased ones (r^|y| is a scalar), none skippable (|r| != 1)"
 SRC_B2X = "*derivation* Lemma 20 (X-equivalences of biased residuals are diagonal) + prop:counts: = the no-X oracle"
 SRC_B4 = "Lemma 20: counts with X = counts without X, per level (relational)"
@@ -592,8 +596,8 @@ def iqp(records):
                     ok, det = m7_lib.levels_equal(pred, b["stored"])
                     out.append(verdict("iqp", "I2", SRC_H2, "exact", MET if ok else MISSED, bkey, "stored d=%d %s" % (d, det)))
                 else:
-                    ok, det = m7_lib.levels_at_most(pred, b["stored"])
-                    out.append(verdict("iqp", "I2x", SRC_H2X, "bound", MET if ok else MISSED, bkey, "stored d=%d %s" % (d, det)))
+                    ok, det = m7_lib.levels_equal(pred, b["stored"])
+                    out.append(verdict("iqp", "I2x", SRC_H2X, "exact", MET if ok else MISSED, bkey, "stored d=%d %s" % (d, det)))
             if not x:
                 if orc is None:
                     out.append(verdict("iqp", "I3", SRC_I3, "oracle", NA, bkey, "cut too large"))

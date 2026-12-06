@@ -25,7 +25,9 @@ means they are equal, iff e_i is in C (the same for every residual of the level)
   C3t check  for m <= 24 the formula against a brute-force enumeration of s + C (subfunctions per
              level from the coset's points), once per instance.
   C0 check   the builds agree (amps = bdd, circuit = 2^(-k/2) bdd), by handle on exact weights.
-  C4 growth  without X: the OBDD total over random codes, fitted against m per order.
+  C4 growth  without X: the OBDD total over random codes, fitted against m per order, over all m and
+             over m >= C4_LARGE_M; the asymptotic rate is at most 2^(m/2) (s_i <= min(i, m - i), so
+             the total is below 3 2^(m/2)), and a fit over small m reads above sqrt(2).
 
 ds, D|S> for a stabiliser state S (a random Clifford circuit) and diagonal layers D of level w.
   D1 rel     in G(w-1, 2^w, X): every layer's stored(i) and quasi(i) = S's (D is a root label; the
@@ -52,8 +54,18 @@ qft, the QFT matrix as a state on 2N qubits, phase polynomial sum 2^(d+d') x_d x
 sum, |sum^n> on n + 2 qubits (theta_j = e^(i pi 2^-j / q), q the session's) and its swap.
   S1 exact   sum: quasi = (1, 2, ..., 2, 1), stored = (1, ..., 1) (prop:thm25 (iv)).
   S2 exact   swapped and swap_amps: stored(n) = quasi(n) = 2^(n-1) (prop:thm25 (iii); Thm 25's >=).
+  S4 exact   swapped and swap_amps, every level 0..n+1: quasi = (1, 1, 2, ..., 2^(n-1), 2^n) and stored
+             the same but 2^n - 1 at level n+1 (totals 2^(n+1) and 2^(n+1) - 1, in every (k,q,X)).
+             *derivation* from prop:thm25: level 0 has a zero cofactor; at a level i in 1..n the
+             2^(i-1) residuals |+>^(n-i+1)|0> + c |rot_i..n>|1> are not skippable (their cofactors
+             differ by theta_i, no q-th root of unity: lem:orbit) and pairwise inequivalent (a LIM
+             between two of them relates their children pairwise, lem:split, down to level n,
+             where distinct prefixes give distinct nu: (ii)); at level n+1 the 2^n residuals
+             |0> + w_2q^mu |1> are pairwise inequivalent (the ratio, or its inverse with X, would
+             have to be a q-th root of unity, so mu = mu' as |mu - mu'| < 1 and mu + mu' < 2) and
+             only mu = 0 is skippable.
   S0 check   swapped = swap_amps.
-  S3 growth  documented: totals after the swap, fitted against n.
+  S3 growth  documented: totals after the swap, fitted against n (S4 gives them in closed form).
 """
 import math
 import os
@@ -65,6 +77,7 @@ from m7_lib import MET, MISSED, NA, verdict  # noqa: E402
 
 ORACLE_MAX_N = 14
 CSS_TT_MAX = 24
+C4_LARGE_M = 20
 
 
 def _checks(fam, row, src, rec, key, names=None):
@@ -204,7 +217,13 @@ def css(records):
         ms = [p[0] for p in pts]
         f1 = m7_lib.fit_exponential(ms, [p[1] for p in pts])
         f2 = m7_lib.fit_exponential(ms, [p[2] for p in pts])
-        out.append(verdict("css", "C4", SRC_C4, "growth", NA, "order %s [%d,%d] bdd" % (order, k, qq), _fitstr(ms, f1, f2)))
+        big = [p for p in pts if p[0] >= C4_LARGE_M]
+        bms = [p[0] for p in big]
+        g1 = m7_lib.fit_exponential(bms, [p[1] for p in big])
+        g2 = m7_lib.fit_exponential(bms, [p[2] for p in big])
+        out.append(verdict("css", "C4", SRC_C4, "growth", NA, "order %s [%d,%d] bdd" % (order, k, qq),
+                           _fitstr(ms, f1, f2) + "; m >= %d: %s; ceiling 2^(m/2) (base 1.4142)" % (
+                               C4_LARGE_M, _fitstr(bms, g1, g2) if bms else "no points")))
     return out
 
 
@@ -362,6 +381,7 @@ SRC_S0 = "the swap equals the swapped state from amplitudes"
 SRC_S1 = "Thm 25 (linear before); note prop:thm25 (iv)"
 SRC_S2 = "Thm 25 (>= 2^(n-1)); note prop:thm25 (iii): = 2^(n-1)"
 SRC_S3 = "growth after the swap, documented"
+SRC_S4 = "*derivation* from note prop:thm25 with lem:split and lem:orbit at every level (brute force n <= 4)"
 
 
 def _skey(rec, build=None):
@@ -396,6 +416,13 @@ def sum_(records):
             ok = b["stored"][n] == want and b["quasi"][n] == want
             out.append(verdict("sum", "S2", SRC_S2, "exact", MET if ok else MISSED, _skey(rec, name),
                                "n %d level %d: want %d got stored %d quasi %d%s" % (n, n, want, b["stored"][n], b["quasi"][n], _fl(rec))))
+            pq = [1] + [2 ** (i - 1) for i in range(1, n + 1)] + [2 ** n]
+            ps = pq[:-1] + [2 ** n - 1]
+            ok1, d1 = m7_lib.levels_equal(pq, b["quasi"])
+            ok2, d2 = m7_lib.levels_equal(ps, b["stored"])
+            out.append(verdict("sum", "S4", SRC_S4, "exact", MET if ok1 and ok2 else MISSED, _skey(rec, name),
+                               "n %d totals stored %d (want %d) quasi %d (want %d); quasi %s; stored %s%s" % (
+                                   n, b["stored_total"], sum(ps), b["quasi_total"], sum(pq), d1, d2, _fl(rec))))
             if name == "swapped":
                 g = rec["group"]
                 growth.setdefault(("%d,%d%s" % (g["k"], g["q"], ",x" if g["x"] else ""), _canon(rec)), []).append(
@@ -405,7 +432,8 @@ def sum_(records):
         xs = [p[0] for p in pts]
         f1 = m7_lib.fit_exponential(xs, [p[1] for p in pts])
         f2 = m7_lib.fit_exponential(xs, [p[2] for p in pts])
-        out.append(verdict("sum", "S3", SRC_S3, "growth", NA, "[%s] %s swapped" % gk, "x = n; " + _fitstr(xs, f1, f2)))
+        out.append(verdict("sum", "S3", SRC_S3, "growth", NA, "[%s] %s swapped" % gk, "x = n; " + _fitstr(xs, f1, f2) +
+                           "; closed form (S4): stored 2^(n+1) - 1, quasi 2^(n+1)"))
     return out
 
 
