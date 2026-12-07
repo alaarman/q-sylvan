@@ -28,16 +28,43 @@
  *       glimdd_algebra_force, every lane, phase and mask equal, and the lanes past an output
  *       untouched. The same on rings other than Z_q, which the routines take as given. The k0
  *       flag cleared by every glimdd_sets_init and by glimdd_sets_quit; a session that asks for
- *       k0 runs it, and its quit clears it; the refusals of k0, in forked children.
+ *       k0 runs it, and its quit clears it; the refusals of k0, in forked children; auto, the
+ *       default, resolved to k0 at k = 0 and q in {2, 4, 8}, with and without X, and to sparse
+ *       elsewhere, and sparse or k0 asked kept.
  *   B   the lane kernels of qsylvan_glimdd_zn.h (zn_reduce_lanes, zn_scale, zn_axpy, zn_combine2),
  *       which split once per call on the mask under every algebra, against M7's per-lane loops,
  *       copied here, and against uint64 arithmetic modulo N: N in {1..17, 32, 64, 2^15, 49152,
  *       65521, 65535, 2^16}, lengths 0 to 130 at 8 offsets, the second row at another offset;
  *       lanes random, N - 1 and N - 2 with multipliers N - 1 and N - 2, or multipliers 0, 1 and
  *       N - 1; exact-size heap blocks, the lanes around each row untouched.
+ *   C   circuits in sessions, a session under sparse and then one under k0 (glimdd_set_algebra),
+ *       in G(0,q) and G(0,q,X) for q in {2, 4, 8}, on qisq2 weights. The circuits are
+ *       test_limdd_gen_circ's model (the T gate; h, s, sdg, x, y, z; cx, cz, swap; a control
+ *       below its target half the time), applied as it applies them (glimdd_gate,
+ *       glimdd_cgate_either, glimdd_swap). Each session records after every gate the root edge
+ *       word, the stored and quasi-reduced nodes of every level and the fills of the node, body,
+ *       LIM, store and weight tables, and at the end the amplitudes at every basis state of the
+ *       circuit's qubits, or at 1024 of them, and at some with a qubit outside them set.
+ *   (a)  60 circuits of 5n gates, n from 3 to 16, one session per group, n and algebra, at
+ *        1 worker, tables so large that no collection runs (asserted): k0's records are
+ *        sparse's, every word of them.
+ *   (b)  the same at 2 workers, or at GLIMDD_TEST_WORKERS where that is more: both algebras'
+ *        counts after every gate and amplitudes at the end are (a)'s sparse ones.
+ *   (c)  word boundaries: 300 gates on the 18 qubits that straddle bit 63/64 of a mask, 55 to
+ *        72 of 73 at two words or more and 46 to 63 of 64 at one, in (0,2,X) and (0,8,X), at
+ *        1 worker: k0's records are sparse's.
+ *   (d)  collections: (a)'s first 10 circuits on at most 10 qubits, a collection
+ *        (RUN(limdd_gc), the state on the refs, as test_limdd_gen_opsgc's gg6) after every 8th
+ *        gate, at 1 worker, under sparse and under k0: k0's records are sparse's, with the
+ *        amplitudes at 64 basis states after every gate, and both runs' counts after every
+ *        gate and amplitudes at the end are (a)'s. No other collection runs (asserted).
+ *       Whether a collection runs on its own between gates is decided by a counter that outlives
+ *       a session (limdd_gc_wanted), so collections that the tables ask for are compared across
+ *       processes, by test_sim_qasm_glimdd.py, and not here.
  *
  * For runs by hand; the defaults are what ctest runs. GLIMDD_TEST_SEED and GLIMDD_TEST_SCALE (a
- * factor on the random cases) go deeper, and GLIMDD_TEST_PARTS ("a,b") runs some of the parts.
+ * factor on the random cases and circuits) go deeper, GLIMDD_TEST_PARTS ("a,b,c") runs some of
+ * the parts, and GLIMDD_TEST_WORKERS sets (b)'s workers where it is more than 2.
  */
 
 #include <inttypes.h>
@@ -49,11 +76,18 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "qsylvan_gates.h"
+#include "qsylvan_glimdd_arith.h"
 #include "qsylvan_glimdd_elem.h"
+#include "qsylvan_glimdd_gates.h"
 #include "qsylvan_glimdd_group.h"
 #include "qsylvan_glimdd_scratch.h"
 #include "qsylvan_glimdd_sets.h"
 #include "qsylvan_glimdd_zn.h"
+#include "qsylvan_limdd_gc.h"
+#include "qsylvan_limdd_inspect.h"
+#include "qsylvan_limdd_lim.h"
+#include "qsylvan_limdd_node.h"
 
 #include "limdd_gen_session.h"
 #include "test_assert.h"
@@ -612,6 +646,57 @@ a_sessions(uint32_t *refusals)
     return 0;
 }
 
+/* Inside a session: the algebra it resolved is the one ctx points to. */
+static int
+a_resolved_session(const lgs_session_t *S)
+{
+    const glimdd_algebra_t want = *(const glimdd_algebra_t *)S->ctx;
+    test_assert(glimdd_session.alg == want && glimdd_sets_k0() == (want == GLIMDD_ALGEBRA_K0));
+    return 0;
+}
+
+/* AUTO, the default, resolves K0 at k = 0 and q in {2, 4, 8}, with and without X, and SPARSE elsewhere; SPARSE or K0 asked is kept. */
+static int
+a_auto(uint32_t *sessions)
+{
+    const struct {
+        uint32_t k, q;
+        bool x;
+        int backend;
+        glimdd_algebra_t asked, want;
+    } row[] = {
+        { 0, 2, true, QISQ2_MAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_K0 },
+        { 0, 4, true, QISQ2_MAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_K0 },
+        { 0, 8, true, QISQ2_MAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_K0 },
+        { 0, 2, false, QISQ2_MAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_K0 },
+        { 0, 4, false, COMP_HASHMAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_K0 },
+        { 0, 8, false, QISQ2_MAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_K0 },
+        { 1, 8, true, QISQ2_MAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_SPARSE },
+        { 1, 2, false, QISQ2_MAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_SPARSE },
+        { 2, 4, true, QISQ2_MAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_SPARSE },
+        { 0, 1, false, QISQ2_MAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_SPARSE },
+        { 0, 1, true, QISQ2_MAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_SPARSE },
+        { 0, 3, false, COMP_HASHMAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_SPARSE },
+        { 0, 16, true, COMP_HASHMAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_SPARSE },
+        { 0, 2, true, QISQ2_MAP, GLIMDD_ALGEBRA_SPARSE, GLIMDD_ALGEBRA_SPARSE },
+        { 0, 8, false, QISQ2_MAP, GLIMDD_ALGEBRA_SPARSE, GLIMDD_ALGEBRA_SPARSE },
+        { 0, 4, true, QISQ2_MAP, GLIMDD_ALGEBRA_K0, GLIMDD_ALGEBRA_K0 },
+    };
+    for (size_t i = 0; i < sizeof(row) / sizeof(row[0]); i++) {
+        glimdd_algebra_t want = row[i].want;
+        lgs_session_t S = lgs_session_of(6, row[i].k, row[i].q, row[i].backend, a_resolved_session);
+        S.x = row[i].x;
+        S.workers = 1;
+        S.ctx = &want;
+        glimdd_set_algebra(row[i].asked);
+        const int rc = lgs_session_run(&S);
+        glimdd_set_algebra(GLIMDD_ALGEBRA_AUTO);
+        test_assert(rc == 0 && !glimdd_sets_k0() && glimdd_session.alg == GLIMDD_ALGEBRA_SPARSE);
+        (*sessions)++;
+    }
+    return 0;
+}
+
 static int
 part_a(void)
 {
@@ -641,9 +726,12 @@ part_a(void)
     test_assert(!glimdd_sets_k0() && glimdd_session.alg == GLIMDD_ALGEBRA_SPARSE);
     printf("A: accessors and element routines, k0 = sparse bit for bit on %u sizes up to n = %u, %u cases each\n", sizes,
            (uint32_t)TEST_MAX_QUBITS, cases);
-    uint32_t refusals = 0;
+    uint32_t refusals = 0, resolved = 0;
     if (a_sessions(&refusals)) return 1;
     printf("A: the flag's clearing, a k0 session, and %u refusals\n", refusals);
+    if (a_auto(&resolved)) return 1;
+    printf("A: auto resolves k0 at k = 0 and q in {2, 4, 8} and sparse elsewhere, and sparse or k0 asked is kept: %u sessions\n",
+           resolved);
     return 0;
 }
 
@@ -876,6 +964,580 @@ part_b(void)
     return 0;
 }
 
+/* --- Part C: circuits in sessions, k0 against sparse ----------------------------------------- */
+
+#define C_MAX_GATES  300    /* the most gates of a circuit: (c)'s */
+#define C_MIN_N      3      /* (a)'s circuits: n = C_MIN_N + i mod (C_MAX_N - C_MIN_N + 1) */
+#define C_MAX_N      16
+#define C_CIRCUITS   60     /* (a) and (b), times GLIMDD_TEST_SCALE */
+#define C_GATES_PER  5      /* (a)'s gates per qubit */
+#define C_WINDOW     18     /* (c): the qubits its gates act on */
+#define C_WGATES     300    /* (c): its gates */
+#define C_GC_CIRC    10     /* (d): (a)'s first circuits on at most C_GC_MAX_N qubits */
+#define C_GC_MAX_N   10
+#define C_GC_EVERY   8      /* (d): a collection after every 8th gate */
+#define C_END_PTS    1024   /* the amplitudes at a circuit's end: every basis state of its window, or this many */
+#define C_OUT_PTS    8      /* and this many with one qubit outside the window set, where there is one */
+#define C_GATE_PTS   64     /* (d): the amplitudes after every gate */
+#define C_LOGT       15     /* every LIMDD table of a session of (a), (b) and (d) has 2^C_LOGT buckets */
+#define C_WLOGT      17     /* and of (c) */
+#define C_TABS       5      /* the fills recorded: nodes, bodies, LIMs, stores, weights */
+
+/* A gate: one of the circuit model's ten, as test_limdd_gen_circ's calls take it. */
+typedef struct {
+    uint32_t kind;  /* 0 a one-qubit gate (t, h, s, sdg, x, y, z), 1 a controlled one (cx, cz), 2 swap */
+    uint32_t id;    /* the library's gate id: the gate's, or for cx and cz the one on the target */
+    uint32_t a, b;  /* the qubit; the control and the target; or the two qubits swapped */
+} c_gate_t;
+
+/* A basis state whose amplitude is read: bits over the window, and one qubit outside it set, or none (UINT32_MAX). */
+typedef struct {
+    uint64_t in;
+    uint32_t out;
+} c_point_t;
+
+/* A circuit on the window [base, base + width) of a session of n qubits, and the basis states read off its states. */
+typedef struct {
+    uint32_t n, base, width, len;
+    c_gate_t g[C_MAX_GATES];
+    c_point_t pts[C_END_PTS + C_OUT_PTS];
+    c_point_t gpts[C_GATE_PTS];
+    uint32_t npts, ngpts;
+} c_circ_t;
+
+/*
+ * Circuit of len gates on the window, by test_limdd_gen_circ's model (lgo5_art_circuit, the exact-DD artifact's): three
+ * classes of equal weight, the T gate, one of h, s, sdg, x, y and z, and one of cx, cz and swap; a uniform qubit, and for
+ * a two-qubit gate a uniform ordered pair of distinct qubits, so that a control lies below its target about half the
+ * time. Here n and the window are the caller's.
+ */
+static int
+c_circuit(c_circ_t *C, uint64_t seed, uint32_t n, uint32_t base, uint32_t width, uint32_t len)
+{
+    static const uint32_t one[6] = { GATEID_H, GATEID_S, GATEID_Sdag, GATEID_X, GATEID_Y, GATEID_Z };
+    static const uint32_t ctl[2] = { GATEID_X, GATEID_Z };
+    test_assert(len <= C_MAX_GATES && width >= 2 && width <= 64 && base + width <= n);
+    memset(C, 0, sizeof(*C));
+    C->n = n;
+    C->base = base;
+    C->width = width;
+    C->len = len;
+    uint64_t rng = seed;
+    for (uint32_t i = 0; i < len; i++) {
+        c_gate_t *g = &C->g[i];
+        const uint32_t cls = (uint32_t)rnd_below(&rng, 3);
+        const uint32_t which = (uint32_t)rnd_below(&rng, cls == 1 ? 6 : 3);
+        g->a = base + (uint32_t)rnd_below(&rng, width);
+        if (cls == 0) {
+            g->id = GATEID_T;
+        } else if (cls == 1) {
+            g->id = one[which];
+        } else {
+            const uint32_t other = base + (uint32_t)rnd_below(&rng, width - 1);
+            g->b = other >= g->a ? other + 1 : other;
+            g->kind = which == 2 ? 2 : 1;
+            g->id = which == 2 ? 0 : ctl[which];
+        }
+    }
+    /* At the end every basis state of a window of at most 10 qubits, else C_END_PTS random ones; after a gate 64. */
+    const uint64_t mask = width == 64 ? ~UINT64_C(0) : (UINT64_C(1) << width) - 1;
+    if (width <= 10) {
+        for (uint64_t y = 0; y <= mask; y++) C->pts[C->npts++] = (c_point_t){ y, UINT32_MAX };
+    } else {
+        while (C->npts < C_END_PTS) {
+            const uint64_t y = rnd(&rng) & mask;
+            C->pts[C->npts++] = (c_point_t){ y, UINT32_MAX };
+        }
+    }
+    for (uint32_t i = 0; n > width && i < C_OUT_PTS; i++) {
+        const uint32_t r = (uint32_t)rnd_below(&rng, n - width);
+        const uint64_t y = rnd(&rng) & mask;
+        C->pts[C->npts++] = (c_point_t){ y, r < base ? r : r + width };
+    }
+    if (width <= 6) {
+        for (uint64_t y = 0; y <= mask; y++) C->gpts[C->ngpts++] = (c_point_t){ y, UINT32_MAX };
+    } else {
+        while (C->ngpts < C_GATE_PTS) {
+            const uint64_t y = rnd(&rng) & mask;
+            C->gpts[C->ngpts++] = (c_point_t){ y, UINT32_MAX };
+        }
+    }
+    return 0;
+}
+
+/* What a session records of a circuit: after every gate (row 0 the input), and its amplitudes at the end. */
+typedef struct {
+    LIMDD *root;        /* the root edge word */
+    size_t *st, *qu;    /* stored and quasi-reduced nodes per level, n a row (limdd_quasi_counts) */
+    size_t *tab;        /* the fills, C_TABS a row */
+    double *gamp;       /* (d): the amplitudes at gpts, re and im, ngpts a row */
+    double *amp;        /* at pts, re and im, at the end */
+} c_rec_t;
+
+static void *
+c_alloc(size_t count, size_t size)
+{
+    void *p = calloc(count > 0 ? count : 1, size);
+    if (p == NULL) {
+        fprintf(stderr, "part C: out of memory\n");
+        exit(1);
+    }
+    return p;
+}
+
+static void
+c_rec_init(c_rec_t *R, const c_circ_t *C)
+{
+    const size_t rows = (size_t)C->len + 1;
+    R->root = (LIMDD *)c_alloc(rows, sizeof(LIMDD));
+    R->st = (size_t *)c_alloc(rows * C->n, sizeof(size_t));
+    R->qu = (size_t *)c_alloc(rows * C->n, sizeof(size_t));
+    R->tab = (size_t *)c_alloc(rows * C_TABS, sizeof(size_t));
+    R->gamp = (double *)c_alloc(rows * C->ngpts * 2, sizeof(double));
+    R->amp = (double *)c_alloc((size_t)C->npts * 2, sizeof(double));
+}
+
+static void
+c_rec_free(c_rec_t *R)
+{
+    free(R->root);
+    free(R->st);
+    free(R->qu);
+    free(R->tab);
+    free(R->gamp);
+    free(R->amp);
+    memset(R, 0, sizeof(*R));
+}
+
+/* What a session runs: count circuits on its n qubits, in one algebra, each recorded in rec. */
+typedef struct {
+    const c_circ_t *const *circ;
+    size_t count;
+    c_rec_t *rec;
+    glimdd_algebra_t alg;       /* what the session must have resolved */
+    uint32_t gc_every;          /* (d): a collection after every gc_every-th gate; 0 none */
+    bool gate_amps;             /* (d): the amplitudes at gpts after every gate */
+    uint64_t forced, collections, refused, below, swaps, nonzero;
+    size_t fill[C_TABS];        /* the largest fills met */
+} c_job_t;
+
+/* One gate on e, as test_limdd_gen_circ applies it to G(k,q[,X]). */
+static LIMDD
+c_apply(LIMDD e, const c_gate_t *g, uint32_t n, bool *ok)
+{
+    *ok = true;
+    if (g->kind == 2) return glimdd_swap(e, g->a, g->b, n);
+    if (g->kind == 1) return glimdd_cgate_either(e, g->id, g->a, g->b, n, ok);
+    return glimdd_gate(e, g->id, g->a, n);
+}
+
+/* The amplitude of e at a basis state of the circuit, re and im into out. On a worker. */
+static void
+c_eval(LIMDD e, const c_circ_t *C, const c_point_t *p, double *out)
+{
+    bool bits[64 * LIMDD_PAULI_WORDS] = { false };
+    for (uint32_t j = 0; j < C->width; j++) bits[C->base + j] = ((p->in >> j) & 1u) != 0;
+    if (p->out != UINT32_MAX) bits[p->out] = true;
+    const complex_t c = weight_as_complex(limdd_eval(e, bits, C->n));
+    out[0] = c.r;
+    out[1] = c.i;
+}
+
+/* The fills of the session's tables into row, and the largest into fill. Between operations, on a worker. */
+static void
+c_fills(size_t *row, size_t *fill)
+{
+    glimdd_table_counts(&row[1], &row[2], &row[3]);
+    row[0] = limdd_node_table_count();
+    row[4] = (size_t)sylvan_edge_weights_count_entries();
+    for (uint32_t t = 0; t < C_TABS; t++)
+        if (row[t] > fill[t]) fill[t] = row[t];
+}
+
+static int
+c_session(const lgs_session_t *S)
+{
+    c_job_t *J = (c_job_t *)S->ctx;
+    test_assert(glimdd_session.alg == J->alg && glimdd_sets_k0() == (J->alg == GLIMDD_ALGEBRA_K0));
+    LIMDD e = limdd_zero_edge();
+    limdd_refs_pushptr(&e);
+    bool zeros[64 * LIMDD_PAULI_WORDS] = { false };
+    glimdd_gstats_t g0, g1;
+    memset(&g0, 0, sizeof(g0));
+    memset(&g1, 0, sizeof(g1));
+    glimdd_gstats_read(&g0);
+    const uint64_t gen0 = limdd_lim_generation();
+    for (size_t i = 0; i < J->count; i++) {
+        const c_circ_t *C = J->circ[i];
+        c_rec_t *R = &J->rec[i];
+        test_assert(C->n == S->n);
+        e = glimdd_basis_state(zeros);
+        for (uint32_t row = 0; row <= C->len; row++) {
+            if (row > 0) {
+                bool ok = false;
+                e = c_apply(e, &C->g[row - 1], C->n, &ok);
+                if (!ok) J->refused++;
+                if (J->gc_every != 0 && row % J->gc_every == 0) {
+                    handoff_all();
+                    RUN(limdd_gc);
+                    handoff_all();
+                    J->forced++;
+                }
+            }
+            R->root[row] = e;
+            (void)limdd_quasi_counts(e, R->st + (size_t)row * C->n, R->qu + (size_t)row * C->n, C->n);
+            c_fills(R->tab + (size_t)row * C_TABS, J->fill);
+            for (uint32_t p = 0; J->gate_amps && p < C->ngpts; p++)
+                c_eval(e, C, &C->gpts[p], R->gamp + ((size_t)row * C->ngpts + p) * 2);
+        }
+        for (uint32_t p = 0; p < C->npts; p++) {
+            c_eval(e, C, &C->pts[p], R->amp + (size_t)p * 2);
+            if (R->amp[2 * p] != 0 || R->amp[2 * p + 1] != 0) J->nonzero++;
+        }
+        e = limdd_zero_edge();
+    }
+    J->collections = limdd_lim_generation() - gen0;
+    glimdd_gstats_read(&g1);
+    J->below = g1.below - g0.below;
+    J->swaps = g1.swap - g0.swap;
+    limdd_refs_popptr(1);
+    return 0;
+}
+
+/* The groups of (a), (b) and (d), at k = 0, where k0 applies; (c) takes those with X at q = 2 and 8. */
+static const struct {
+    uint32_t q;
+    bool x;
+} c_groups[] = { { 2, true }, { 4, true }, { 8, true }, { 2, false }, { 4, false }, { 8, false } };
+
+#define C_GROUPS (sizeof(c_groups) / sizeof(c_groups[0]))
+
+/*
+ * A session of G(0,q[,X]) on n qubits and W workers in algebra alg (requested, and so resolved, as K0 or SPARSE) that runs
+ * J's circuits; qisq2 weights, every LIMDD table 2^logt buckets and the weight table 2^16, so large that no collection
+ * runs but J's own. From main.
+ */
+static int
+c_run(c_job_t *J, uint32_t n, uint32_t q, bool x, unsigned workers, glimdd_algebra_t alg, uint32_t logt)
+{
+    lgs_session_t S = lgs_session_of(n, 0, q, QISQ2_MAP, c_session);
+    S.x = x;
+    S.workers = workers;
+    S.ctx = J;
+    S.node_t = S.body_t = S.lim_t = S.stab_t = (size_t)1 << logt;
+    S.wgt = S.wgt_max = (size_t)1 << 16;
+    J->alg = alg;
+    J->forced = J->collections = J->refused = J->below = J->swaps = J->nonzero = 0;
+    memset(J->fill, 0, sizeof(J->fill));
+    glimdd_set_algebra(alg);
+    const int rc = lgs_session_run(&S);
+    glimdd_set_algebra(GLIMDD_ALGEBRA_AUTO);
+    test_assert(!glimdd_sets_k0() && glimdd_session.alg == GLIMDD_ALGEBRA_SPARSE);
+    if (rc != 0) return rc;
+    /* No collection but J's own, no gate refused, and no table past half full (a quarter of the weights'). */
+    if (J->collections != J->forced || J->refused != 0) {
+        fprintf(stderr, "part C: n = %u, (0,%u%s) %s: %" PRIu64 " collections for %" PRIu64 " forced, %" PRIu64 " gates refused\n", n, q,
+                x ? ",X" : "", glimdd_algebra_name(alg), J->collections, J->forced, J->refused);
+        return 1;
+    }
+    for (uint32_t t = 0; t < 4; t++) test_assert(2 * J->fill[t] <= S.node_t);
+    test_assert(4 * J->fill[4] <= S.wgt);
+    return 0;
+}
+
+/* What two records are compared by. */
+enum {
+    C_ROOT = 1,     /* the root edge words: one process, one worker, no collection or the same ones */
+    C_TABLES = 2,   /* the fills */
+    C_GAMPS = 4,    /* the amplitudes after every gate */
+};
+
+/*
+ * Record b against a, on circuit C: the counts after every gate, the amplitudes at the end bit for bit, and what what
+ * names. 0 if equal, else 1 with the first difference on stderr after label.
+ */
+static int
+c_compare(const c_circ_t *C, const c_rec_t *a, const c_rec_t *b, unsigned what, const char *label)
+{
+    const uint32_t n = C->n;
+    for (uint32_t row = 0; row <= C->len; row++) {
+        const char *at = row == 0 ? "the input" : "after gate";
+        const uint32_t g = row == 0 ? 0 : row - 1;
+        if ((what & C_ROOT) && a->root[row] != b->root[row]) {
+            fprintf(stderr, "%s: %s %u: root edge word %016" PRIx64 " against %016" PRIx64 "\n", label, at, g, (uint64_t)b->root[row],
+                    (uint64_t)a->root[row]);
+            return 1;
+        }
+        for (uint32_t l = 0; l < n; l++) {
+            const size_t i = (size_t)row * n + l;
+            if (a->st[i] != b->st[i] || a->qu[i] != b->qu[i]) {
+                fprintf(stderr, "%s: %s %u, level %u: stored %zu, quasi %zu against %zu, %zu\n", label, at, g, l, b->st[i], b->qu[i], a->st[i],
+                        a->qu[i]);
+                return 1;
+            }
+        }
+        if ((what & C_TABLES) && memcmp(a->tab + (size_t)row * C_TABS, b->tab + (size_t)row * C_TABS, C_TABS * sizeof(size_t)) != 0) {
+            const size_t *x = a->tab + (size_t)row * C_TABS, *y = b->tab + (size_t)row * C_TABS;
+            fprintf(stderr, "%s: %s %u: fills (nodes, bodies, LIMs, stores, weights) %zu %zu %zu %zu %zu against %zu %zu %zu %zu %zu\n", label,
+                    at, g, y[0], y[1], y[2], y[3], y[4], x[0], x[1], x[2], x[3], x[4]);
+            return 1;
+        }
+        if ((what & C_GAMPS) &&
+            memcmp(a->gamp + (size_t)row * C->ngpts * 2, b->gamp + (size_t)row * C->ngpts * 2, (size_t)C->ngpts * 2 * sizeof(double)) != 0) {
+            fprintf(stderr, "%s: %s %u: an amplitude differs\n", label, at, g);
+            return 1;
+        }
+    }
+    for (uint32_t p = 0; p < C->npts; p++) {
+        if (memcmp(a->amp + 2 * (size_t)p, b->amp + 2 * (size_t)p, 2 * sizeof(double)) != 0) {
+            fprintf(stderr, "%s: at the end, the amplitude at point %u (%016" PRIx64 ", outside %d) %.17g%+.17gi against %.17g%+.17gi\n",
+                    label, p, C->pts[p].in, C->pts[p].out == UINT32_MAX ? -1 : (int)C->pts[p].out, b->amp[2 * p], b->amp[2 * p + 1], a->amp[2 * p],
+                    a->amp[2 * p + 1]);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* The group's name, as "(0,q[,X])". */
+static const char *
+c_group_str(uint32_t q, bool x, char *buf, size_t len)
+{
+    snprintf(buf, len, "(0,%u%s)", q, x ? ",X" : "");
+    return buf;
+}
+
+/* The circuits of (a) by their n: the indices of those on n qubits, into idx, and how many. */
+static size_t
+c_of_n(c_circ_t *const *all, size_t total, uint32_t n, const c_circ_t **idx)
+{
+    size_t m = 0;
+    for (size_t i = 0; i < total; i++)
+        if (all[i]->n == n) idx[m++] = all[i];
+    return m;
+}
+
+/* Totals over a part, for its line. */
+typedef struct {
+    uint64_t circuits, gates, sessions, below, swaps, nonzero, collections;
+    size_t fill[C_TABS];
+} c_tally_t;
+
+static void
+c_tally(c_tally_t *T, const c_job_t *J, size_t circuits, uint64_t gates)
+{
+    T->circuits += circuits;
+    T->gates += gates;
+    T->sessions++;
+    T->below += J->below;
+    T->swaps += J->swaps;
+    T->nonzero += J->nonzero;
+    T->collections += J->collections;
+    for (uint32_t t = 0; t < C_TABS; t++)
+        if (J->fill[t] > T->fill[t]) T->fill[t] = J->fill[t];
+}
+
+/*
+ * (a) at 1 worker and (b) at W workers: each group's circuits of each n in a session under sparse, then one under k0.
+ * (a): k0's records equal sparse's in everything, the root edge words and the fills too. (b): both W-worker sessions'
+ * counts and amplitudes equal (a)'s sparse ones. (d): (a)'s first C_GC_CIRC circuits on at most C_GC_MAX_N qubits with a
+ * collection after every C_GC_EVERY-th gate, the state on the refs, in both algebras: k0's records equal sparse's in
+ * everything, the amplitudes after every gate too, and both runs' counts and end amplitudes equal (a)'s.
+ */
+static int
+c_circuits(c_circ_t *const *all, size_t total, unsigned wb)
+{
+    const c_circ_t **idx = (const c_circ_t **)c_alloc(total, sizeof(*idx));
+    c_rec_t *ref = (c_rec_t *)c_alloc(total, sizeof(c_rec_t));
+    c_rec_t *got = (c_rec_t *)c_alloc(total, sizeof(c_rec_t));
+    c_rec_t *gc0 = (c_rec_t *)c_alloc(total, sizeof(c_rec_t));
+    c_tally_t ta, tb, td;
+    memset(&ta, 0, sizeof(ta));
+    memset(&tb, 0, sizeof(tb));
+    memset(&td, 0, sizeof(td));
+    int rc = 0;
+    for (size_t gi = 0; gi < C_GROUPS && rc == 0; gi++) {
+        const uint32_t q = c_groups[gi].q;
+        const bool x = c_groups[gi].x;
+        char gs[16];
+        c_group_str(q, x, gs, sizeof(gs));
+        for (uint32_t n = C_MIN_N; n <= C_MAX_N && rc == 0; n++) {
+            const size_t m = c_of_n(all, total, n, idx);
+            if (m == 0) continue;
+            uint64_t gates = 0;
+            for (size_t i = 0; i < m; i++) {
+                gates += idx[i]->len;
+                c_rec_init(&ref[i], idx[i]);
+                c_rec_init(&got[i], idx[i]);
+                c_rec_init(&gc0[i], idx[i]);
+            }
+            c_job_t J;
+            memset(&J, 0, sizeof(J));
+            J.circ = idx;
+            J.count = m;
+            char label[256];
+            /* (a) */
+            J.rec = ref;
+            rc = c_run(&J, n, q, x, 1, GLIMDD_ALGEBRA_SPARSE, C_LOGT);
+            if (rc == 0) {
+                c_tally(&ta, &J, m, gates);
+                J.rec = got;
+                rc = c_run(&J, n, q, x, 1, GLIMDD_ALGEBRA_K0, C_LOGT);
+                c_tally(&ta, &J, 0, 0);
+            }
+            for (size_t i = 0; i < m && rc == 0; i++) {
+                snprintf(label, sizeof(label), "C(a) %s n = %u, circuit %zu of %zu, 1 worker, k0 against sparse", gs, n, i, m);
+                rc = c_compare(idx[i], &ref[i], &got[i], C_ROOT | C_TABLES, label);
+            }
+            /* (b) */
+            for (int k0 = 0; k0 < 2 && rc == 0; k0++) {
+                J.rec = got;
+                rc = c_run(&J, n, q, x, wb, k0 ? GLIMDD_ALGEBRA_K0 : GLIMDD_ALGEBRA_SPARSE, C_LOGT);
+                if (rc == 0) c_tally(&tb, &J, k0 ? 0 : m, k0 ? 0 : gates);
+                for (size_t i = 0; i < m && rc == 0; i++) {
+                    snprintf(label, sizeof(label), "C(b) %s n = %u, circuit %zu of %zu, %u workers, %s against (a)'s sparse", gs, n, i, m, wb,
+                             k0 ? "k0" : "sparse");
+                    rc = c_compare(idx[i], &ref[i], &got[i], 0, label);
+                }
+            }
+            /*
+             * (d): the circuits on n qubits among (a)'s first C_GC_CIRC on at most C_GC_MAX_N qubits. As idx lists the
+             * circuits on n in (a)'s order, they are its first md.
+             */
+            size_t md = 0, seen = 0;
+            for (size_t i = 0; i < total && seen < C_GC_CIRC; i++) {
+                if (all[i]->n > C_GC_MAX_N) continue;
+                seen++;
+                if (all[i]->n == n) md++;
+            }
+            if (md > 0 && rc == 0) {
+                J.count = md;
+                J.gc_every = C_GC_EVERY;
+                J.gate_amps = true;
+                J.rec = gc0;
+                rc = c_run(&J, n, q, x, 1, GLIMDD_ALGEBRA_SPARSE, C_LOGT);
+                if (rc == 0) {
+                    uint64_t dg = 0;
+                    for (size_t i = 0; i < md; i++) dg += idx[i]->len;
+                    c_tally(&td, &J, md, dg);
+                    J.rec = got;
+                    rc = c_run(&J, n, q, x, 1, GLIMDD_ALGEBRA_K0, C_LOGT);
+                    if (rc == 0) c_tally(&td, &J, 0, 0);
+                }
+                for (size_t i = 0; i < md && rc == 0; i++) {
+                    snprintf(label, sizeof(label), "C(d) %s n = %u, circuit %zu, collections, k0 against sparse", gs, n, i);
+                    rc = c_compare(idx[i], &gc0[i], &got[i], C_ROOT | C_TABLES | C_GAMPS, label);
+                    snprintf(label, sizeof(label), "C(d) %s n = %u, circuit %zu, collections, against (a)'s sparse", gs, n, i);
+                    if (rc == 0) rc = c_compare(idx[i], &ref[i], &gc0[i], 0, label);
+                }
+                J.gc_every = 0;
+                J.gate_amps = false;
+            }
+            for (size_t i = 0; i < m; i++) {
+                c_rec_free(&ref[i]);
+                c_rec_free(&got[i]);
+                c_rec_free(&gc0[i]);
+            }
+        }
+    }
+    if (rc == 0) {
+        /* Not vacuous: controls below targets, swaps, nonzero amplitudes, and (d)'s collections. */
+        test_assert(ta.below > 0 && ta.swaps > 0 && ta.nonzero > 0 && tb.below > 0 && td.collections > 0 && td.below > 0);
+        printf("C(a): %zu circuits, n %u to %u, in each of %zu groups, %" PRIu64 " gates in all, %" PRIu64 " sessions at 1 worker: k0 = sparse "
+               "in root edge words, fills and counts after every gate and amplitudes at the end; %" PRIu64 " controls below targets, %" PRIu64
+               " swaps; largest fills nodes %zu, bodies %zu, LIMs %zu, stores %zu, weights %zu\n",
+               total, (uint32_t)C_MIN_N, (uint32_t)C_MAX_N, (size_t)C_GROUPS, ta.gates, ta.sessions, ta.below, ta.swaps, ta.fill[0], ta.fill[1],
+               ta.fill[2], ta.fill[3], ta.fill[4]);
+        printf("C(b): the same circuits at %u workers, %" PRIu64 " sessions: sparse and k0 = (a)'s sparse in counts after every gate and "
+               "amplitudes at the end\n",
+               wb, tb.sessions);
+        printf("C(d): (a)'s first %u circuits on at most %u qubits in each group, %" PRIu64 " gates in all, %" PRIu64 " sessions at 1 worker, %" PRIu64
+               " collections, one after every %u-th gate: k0 = sparse in root edge words, fills, counts and amplitudes after every gate; both = "
+               "(a)'s sparse in counts after every gate and amplitudes at the end\n",
+               (uint32_t)C_GC_CIRC, (uint32_t)C_GC_MAX_N, td.gates, td.sessions, td.collections, (uint32_t)C_GC_EVERY);
+    }
+    free(idx);
+    free(ref);
+    free(got);
+    free(gc0);
+    return rc;
+}
+
+/*
+ * (c): word boundaries. C_WGATES gates on the C_WINDOW qubits that straddle bit 63/64 of the masks: qubits 55 to 72 of 73
+ * at two words or more, 46 to 63 of 64 at one, in (0,2,X) and (0,8,X), at 1 worker, sparse then k0: equal in everything,
+ * and some amplitude in the window nonzero.
+ */
+static int
+c_words(uint64_t *rng)
+{
+    const uint32_t n = LIMDD_PAULI_WORDS >= 2 ? 73 : 64, base = n - C_WINDOW;
+    c_circ_t *C = (c_circ_t *)c_alloc(1, sizeof(c_circ_t));
+    const c_circ_t *one[1] = { C };
+    c_rec_t ref, got;
+    uint64_t gates = 0, nonzero = 0, sessions = 0;
+    size_t nodes = 0;
+    int rc = 0;
+    for (uint32_t q = 2; q <= 8 && rc == 0; q += 6) {
+        for (uint32_t s = 0; s < test_scale && rc == 0; s++) {
+            const uint64_t seed = rnd(rng);
+            if (c_circuit(C, seed, n, base, C_WINDOW, C_WGATES)) return 1;
+            c_rec_init(&ref, C);
+            c_rec_init(&got, C);
+            c_job_t J;
+            memset(&J, 0, sizeof(J));
+            J.circ = one;
+            J.count = 1;
+            J.rec = &ref;
+            rc = c_run(&J, n, q, true, 1, GLIMDD_ALGEBRA_SPARSE, C_WLOGT);
+            nonzero += J.nonzero;
+            if (J.fill[0] > nodes) nodes = J.fill[0];
+            if (rc == 0) {
+                J.rec = &got;
+                rc = c_run(&J, n, q, true, 1, GLIMDD_ALGEBRA_K0, C_WLOGT);
+            }
+            if (rc == 0) {
+                char label[256];
+                snprintf(label, sizeof(label), "C(c) (0,%u,X) n = %u, qubits %u to %u, k0 against sparse", q, n, base, n - 1);
+                rc = c_compare(C, &ref, &got, C_ROOT | C_TABLES, label);
+            }
+            gates += C->len;
+            sessions += 2;
+            c_rec_free(&ref);
+            c_rec_free(&got);
+        }
+    }
+    free(C);
+    if (rc == 0) {
+        test_assert(nonzero > 0);
+        printf("C(c): %" PRIu64 " gates on qubits %u to %u of %u in (0,2,X) and (0,8,X), %" PRIu64 " sessions at 1 worker: k0 = sparse in root "
+               "edge words, fills, counts after every gate and amplitudes at the end; largest node fill %zu\n",
+               gates, base, n - 1, n, sessions, nodes);
+    }
+    return rc;
+}
+
+static int
+part_c(void)
+{
+    uint64_t rng = test_seed ^ UINT64_C(0x6b3063697263);
+    const size_t total = (size_t)C_CIRCUITS * test_scale;
+    c_circ_t **all = (c_circ_t **)c_alloc(total, sizeof(*all));
+    for (size_t i = 0; i < total; i++) {
+        const uint32_t n = C_MIN_N + (uint32_t)(i % (C_MAX_N - C_MIN_N + 1));
+        const uint64_t seed = rnd(&rng);
+        all[i] = (c_circ_t *)c_alloc(1, sizeof(c_circ_t));
+        if (c_circuit(all[i], seed, n, 0, n, C_GATES_PER * n)) return 1;
+    }
+    /* (b) at 2 workers, or at GLIMDD_TEST_WORKERS where that is more. */
+    const unsigned wb = lgs_test_workers > 2 ? lgs_test_workers : 2;
+    int rc = c_circuits(all, total, wb);
+    for (size_t i = 0; i < total; i++) free(all[i]);
+    free(all);
+    if (rc == 0) rc = c_words(&rng);
+    return rc;
+}
+
 int
 main(void)
 {
@@ -888,6 +1550,7 @@ main(void)
 
     if (lgs_part("a") && part_a()) return 1;
     if (lgs_part("b") && part_b()) return 1;
+    if (lgs_part("c") && part_c()) return 1;
 
     glimdd_scratch_quit();
     test_assert(glimdd_scratch_depth() == 0);

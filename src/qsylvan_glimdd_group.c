@@ -97,12 +97,12 @@ k0_applies(limdd_group_spec_t spec)
     return spec.k == 0 && (spec.q == 2 || spec.q == 4 || spec.q == 8);
 }
 
-/* The algebra a session of this spec runs, of the one requested, which init has checked. */
+/* The algebra a session of this spec runs, of the one requested, which init has checked: AUTO is K0 wherever it applies. */
 static glimdd_algebra_t
 resolve_algebra(glimdd_algebra_t requested, limdd_group_spec_t spec)
 {
-    (void)spec;     /* AUTO is SPARSE for now, wherever k0 applies */
-    return requested == GLIMDD_ALGEBRA_K0 ? GLIMDD_ALGEBRA_K0 : GLIMDD_ALGEBRA_SPARSE;
+    if (requested == GLIMDD_ALGEBRA_AUTO) return k0_applies(spec) ? GLIMDD_ALGEBRA_K0 : GLIMDD_ALGEBRA_SPARSE;
+    return requested;
 }
 
 static void

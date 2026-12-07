@@ -76,9 +76,9 @@ void glimdd_group_set_codec(uint32_t index);
 /**
  * The algebra that the sessions to come request (qsylvan_glimdd_sets.h, THE ALGEBRA), by
  * default GLIMDD_ALGEBRA_AUTO. Between sessions. A session's init resolves it after the tables
- * are built, into glimdd_session.alg, and for K0 sets the tables' k0 flag: AUTO is SPARSE for
- * now; K0 is refused, with a message and exit(1), unless k = 0 and q is 2, 4 or 8, with or
- * without X. The runner's --glimdd-algebra goes through this.
+ * are built, into glimdd_session.alg, and for K0 sets the tables' k0 flag: AUTO is K0 where
+ * k = 0 and q is 2, 4 or 8, with or without X, and SPARSE elsewhere; K0 is refused, with a
+ * message and exit(1), anywhere else. The runner's --glimdd-algebra goes through this.
  */
 void glimdd_set_algebra(glimdd_algebra_t a);
 

@@ -67,9 +67,10 @@ jobs:
 
     - name: Test LIMDDs with two Pauli words
       # pytest below also runs this build's run_qasm_on_qmdd, in
-      # qasm/test/test_sim_qasm_wide.py.
+      # qasm/test/test_sim_qasm_wide.py. test_glimdd_algebra runs here
+      # for its cases past qubit 63.
       working-directory: ${{github.workspace}}/build-w2
-      run: ctest -C ${{env.BUILD_TYPE}} -R '^test_(limdd_|lowlevel_ops)'
+      run: ctest -C ${{env.BUILD_TYPE}} -R '^test_(limdd_|lowlevel_ops|glimdd_)'
 
     - name: Setup Python
       uses: actions/setup-python@v5
@@ -160,9 +161,11 @@ jobs:
       run: cmake --build ${{github.workspace}}/build-asan-w2 --parallel "$(nproc)" --config ${{env.BUILD_TYPE}}
 
     - name: Test ASan and UBSan with two Pauli words
+      # test_glimdd_algebra runs in this job here only: under the Debug
+      # asserts and both sanitizers, at two words.
       working-directory: ${{github.workspace}}/build-asan-w2
       env:
         UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
         ASAN_OPTIONS: detect_leaks=1:detect_stack_use_after_return=0
         LSAN_OPTIONS: suppressions=${{github.workspace}}/test/lsan_qisq2.supp
-      run: ctest -C ${{env.BUILD_TYPE}} -R '^test_limdd_gen_'
+      run: ctest -C ${{env.BUILD_TYPE}} -R '^test_(limdd_gen_|glimdd_)'
