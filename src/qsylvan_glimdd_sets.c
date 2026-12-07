@@ -38,6 +38,10 @@
 /* M_0 is below this, so that a column and the phase's column fit 32 bits. */
 #define SETS_MAX_COLUMNS (UINT64_C(1) << 31)
 
+/* Asserted here and not in the header, which C++ units may include. */
+_Static_assert(_Alignof(glimdd_sets_tables_t) == SYLVAN_SHARING_PAD &&
+               sizeof(glimdd_sets_tables_t) % SYLVAN_SHARING_PAD == 0, "the tables share no line");
+
 glimdd_sets_tables_t glimdd_sets_tables;
 
 static glimdd_sets_tables_t *const sets = &glimdd_sets_tables;

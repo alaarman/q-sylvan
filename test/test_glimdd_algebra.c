@@ -27,10 +27,11 @@
  *       outputs apart from the inputs and on them: run under sparse and under k0, switched by
  *       glimdd_algebra_force, every lane, phase and mask equal, and the lanes past an output
  *       untouched. The same on rings other than Z_q, which the routines take as given. The k0
- *       flag cleared by every glimdd_sets_init and by glimdd_sets_quit; a session that asks for
- *       k0 runs it, and its quit clears it; the refusals of k0, in forked children; auto, the
- *       default, resolved to k0 at k = 0 and q in {2, 4, 8}, with and without X, and to sparse
- *       elsewhere, and sparse or k0 asked kept.
+ *       flag cleared by every glimdd_sets_init, at k = 0 too, and by glimdd_sets_quit; a session
+ *       that asks for k0 runs it, and its quit clears it; the refusals of k0, and of an algebra
+ *       that is none of the three, in forked children; auto, the default, resolved to k0 at k = 0
+ *       and q in {2, 4, 8}, with and without X, and to sparse elsewhere (q = 16 with and without
+ *       X among them), and sparse or k0 asked kept.
  *   B   the lane kernels of qsylvan_glimdd_zn.h (zn_reduce_lanes, zn_scale, zn_axpy, zn_combine2),
  *       which split once per call on the mask under every algebra, against M7's per-lane loops,
  *       copied here, and against uint64 arithmetic modulo N: N in {1..17, 32, 64, 2^15, 49152,
@@ -58,9 +59,21 @@
  *        gate, at 1 worker, under sparse and under k0: k0's records are sparse's, with the
  *        amplitudes at 64 basis states after every gate, and both runs' counts after every
  *        gate and amplitudes at the end are (a)'s. No other collection runs (asserted).
+ *   (e)  states from amplitudes, as test_limdd_gen_xdiff's xd1 draws them, built by
+ *        glimdd_from_amps in (0,2,X), (0,4,X) and (0,8,X) on 4 to 12 qubits: pairs
+ *        |0> r + |1> mu Z^z X^x r, with r the state of a Clifford or a Clifford+T circuit or a
+ *        random one, and cosets of random codes. A session per group, n and algebra, at 1 worker,
+ *        no collection (asserted): every amplitude reads its input's weight under both, and k0's
+ *        root edge words, fills and per-level counts after every state are sparse's.
  *       Whether a collection runs on its own between gates is decided by a counter that outlives
  *       a session (limdd_gc_wanted), so collections that the tables ask for are compared across
  *       processes, by test_sim_qasm_glimdd.py, and not here.
+ *
+ * R4X keeps each pool row's first nonzero top column under k0 (qsylvan_glimdd_r4x.c). The
+ * circuits of (a) to (d) seldom give a pool where a merge or a pivot's scaling moves that column
+ * in a way that matters, so a column kept stale passes them in a Release build. The pairs of (e)
+ * give such pools, and so does the gen suite, which runs k0 at k = 0; a Debug build also checks
+ * every column against a fresh scan (r4x_keep_k0).
  *
  * For runs by hand; the defaults are what ctest runs. GLIMDD_TEST_SEED and GLIMDD_TEST_SCALE (a
  * factor on the random cases and circuits) go deeper, GLIMDD_TEST_PARTS ("a,b,c") runs some of
@@ -78,6 +91,7 @@
 
 #include "qsylvan_gates.h"
 #include "qsylvan_glimdd_arith.h"
+#include "qsylvan_glimdd_build.h"
 #include "qsylvan_glimdd_elem.h"
 #include "qsylvan_glimdd_gates.h"
 #include "qsylvan_glimdd_group.h"
@@ -88,7 +102,9 @@
 #include "qsylvan_limdd_inspect.h"
 #include "qsylvan_limdd_lim.h"
 #include "qsylvan_limdd_node.h"
+#include "sylvan_edge_weights_qisq2.h"
 
+#include "limdd_gen_oracle_m3.h"
 #include "limdd_gen_session.h"
 #include "test_assert.h"
 
@@ -559,6 +575,10 @@ a_flag(uint32_t n)
     test_assert(!glimdd_sets_k0());
     glimdd_sets_init(n, 0);
     test_assert(!glimdd_sets_k0());
+    /* A re-init at k = 0, the k of the flag, clears it too. */
+    glimdd_algebra_force(GLIMDD_ALGEBRA_K0);
+    glimdd_sets_init(n, 0);
+    test_assert(!glimdd_sets_k0());
     glimdd_algebra_force(GLIMDD_ALGEBRA_K0);
     glimdd_sets_quit();
     test_assert(!glimdd_sets_k0());
@@ -593,6 +613,14 @@ refuse_force_auto(const void *arg)
     glimdd_algebra_force(GLIMDD_ALGEBRA_AUTO);
 }
 
+/* A request for an algebra that is none of the three. */
+static void
+refuse_set_unknown(const void *arg)
+{
+    (void)arg;
+    glimdd_set_algebra((glimdd_algebra_t)7);
+}
+
 /* A session that asks for k0 where it does not apply; arg is its spec. */
 static void
 refuse_session(const void *arg)
@@ -618,9 +646,10 @@ a_sessions(uint32_t *refusals)
     if (child_refused(refuse_force_k1, NULL, "k0 algebra takes the tables of a k = 0 session", "k0 forced at k = 1") ||
         child_refused(refuse_force_unbuilt, NULL, "k0 algebra takes the tables of a k = 0 session",
                       "k0 forced without the tables") ||
-        child_refused(refuse_force_auto, NULL, "takes sparse or k0", "auto forced"))
+        child_refused(refuse_force_auto, NULL, "takes sparse or k0", "auto forced") ||
+        child_refused(refuse_set_unknown, NULL, "glimdd has no algebra 7", "algebra 7 requested"))
         return 1;
-    *refusals = 3;
+    *refusals = 4;
     const struct {
         uint32_t k, q;
         bool x;
@@ -678,6 +707,8 @@ a_auto(uint32_t *sessions)
         { 0, 1, true, QISQ2_MAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_SPARSE },
         { 0, 3, false, COMP_HASHMAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_SPARSE },
         { 0, 16, true, COMP_HASHMAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_SPARSE },
+        { 0, 16, false, COMP_HASHMAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_SPARSE },
+        { 0, 32, true, COMP_HASHMAP, GLIMDD_ALGEBRA_AUTO, GLIMDD_ALGEBRA_SPARSE },
         { 0, 2, true, QISQ2_MAP, GLIMDD_ALGEBRA_SPARSE, GLIMDD_ALGEBRA_SPARSE },
         { 0, 8, false, QISQ2_MAP, GLIMDD_ALGEBRA_SPARSE, GLIMDD_ALGEBRA_SPARSE },
         { 0, 4, true, QISQ2_MAP, GLIMDD_ALGEBRA_K0, GLIMDD_ALGEBRA_K0 },
@@ -1359,7 +1390,7 @@ c_circuits(c_circ_t *const *all, size_t total, unsigned wb)
     for (size_t gi = 0; gi < C_GROUPS && rc == 0; gi++) {
         const uint32_t q = c_groups[gi].q;
         const bool x = c_groups[gi].x;
-        char gs[16];
+        char gs[16] = { 0 };
         c_group_str(q, x, gs, sizeof(gs));
         for (uint32_t n = C_MIN_N; n <= C_MAX_N && rc == 0; n++) {
             const size_t m = c_of_n(all, total, n, idx);
@@ -1375,7 +1406,7 @@ c_circuits(c_circ_t *const *all, size_t total, unsigned wb)
             memset(&J, 0, sizeof(J));
             J.circ = idx;
             J.count = m;
-            char label[256];
+            char label[256] = { 0 };
             /* (a) */
             J.rec = ref;
             rc = c_run(&J, n, q, x, 1, GLIMDD_ALGEBRA_SPARSE, C_LOGT);
@@ -1497,7 +1528,7 @@ c_words(uint64_t *rng)
                 rc = c_run(&J, n, q, true, 1, GLIMDD_ALGEBRA_K0, C_WLOGT);
             }
             if (rc == 0) {
-                char label[256];
+                char label[256] = { 0 };
                 snprintf(label, sizeof(label), "C(c) (0,%u,X) n = %u, qubits %u to %u, k0 against sparse", q, n, base, n - 1);
                 rc = c_compare(C, &ref, &got, C_ROOT | C_TABLES, label);
             }
@@ -1513,6 +1544,307 @@ c_words(uint64_t *rng)
         printf("C(c): %" PRIu64 " gates on qubits %u to %u of %u in (0,2,X) and (0,8,X), %" PRIu64 " sessions at 1 worker: k0 = sparse in root "
                "edge words, fills, counts after every gate and amplitudes at the end; largest node fill %zu\n",
                gates, base, n - 1, n, sessions, nodes);
+    }
+    return rc;
+}
+
+/*
+ * (e): states from amplitudes, as test_limdd_gen_xdiff's xd1 draws them, built by glimdd_from_amps in G(0,q,X) for q in
+ * {2, 4, 8}: pairs |0> r + |1> mu Z^z X^x r, with r the state of a Clifford circuit, of a Clifford+T circuit or random
+ * over AL6 (half of its amplitudes nonzero, or all), x and z random and mu in {1, -1, i, -i, w_8, w_8^3, (3 + i) / 2,
+ * 1 + i}, and cosets of random codes, plain, with a Z phase and with an S phase. Their nodes give R4X pools where a merge
+ * moves a row's first nonzero top column past columns that the pivot fills, and where a pivot scaled by q / h keeps
+ * columns after its own: (a) to (d) meet both too rarely to show a column kept stale in a Release build. Most of the
+ * pairs are of random states, as at q = 4 and 8 those give the second kind.
+ */
+#define E_MIN_N   4
+#define E_MAX_N   12
+#define E_PAIRS   20    /* per n, times GLIMDD_TEST_SCALE: r of a Clifford circuit (2), of a Clifford+T one (2), random (8 + 8) */
+#define E_COSETS  3     /* and the three cosets */
+#define E_SHOWN   8     /* the differences written out; the rest are counted */
+
+/* The states of one n: count of them, 2^n amplitudes each in the oracle's order (qubit 0 the high bit of an index). */
+typedef struct {
+    uint32_t n, count;
+    lgq8_t *a;
+    const char **family;
+} e_corpus_t;
+
+static uint32_t
+e_popcount(uint32_t v)
+{
+    uint32_t c = 0;
+    for (; v != 0; v &= v - 1) c++;
+    return c;
+}
+
+/* A random circuit of 4m gates on |0..0> of m qubits by the oracle's dense gates: H (twice as likely), S, CZ, CX, and T if asked. */
+static void
+e_circuit(lgq8_t *a, uint32_t m, bool t_gates, uint64_t *rng)
+{
+    a[0] = lgq8_int(1);
+    uint32_t done = 0;
+    while (done < 4 * m) {
+        const uint32_t kind = (uint32_t)rnd_below(rng, t_gates ? 6 : 5);
+        const uint32_t i = (uint32_t)rnd_below(rng, m);
+        const uint32_t j = (uint32_t)rnd_below(rng, m);
+        if ((kind == 2 || kind == 3) && i == j) continue;
+        if (kind == 0 || kind == 4) lgc_gate_h(a, m, i);
+        else if (kind == 1) lgc_gate_phase(a, m, i, 2);
+        else if (kind == 2) lgc_gate_cz(a, m, i, j);
+        else if (kind == 3) lgc_gate_cx(a, m, i, j);
+        else lgc_gate_phase(a, m, i, 1);
+        done++;
+    }
+}
+
+/* State s of n qubits into a, 2^n amplitudes that are 0 on entry: the pairs, then the cosets. Returns its family. */
+static const char *
+e_state(lgq8_t *a, uint32_t n, uint32_t s, uint64_t *rng)
+{
+    const uint32_t N = UINT32_C(1) << n, half = N / 2;
+    const uint32_t kind = s % (E_PAIRS + E_COSETS);
+    if (kind < E_PAIRS) {
+        lgq8_t *const r = a, *const hr = a + half;
+        if (kind < 4) e_circuit(r, n - 1, kind >= 2, rng);
+        else lgc_random(n - 1, rng, kind < 12 ? 2 : 1, r);
+        const lgq8_t c = { { 3, 0, 1, 0 }, 1 };
+        const lgq8_t mus[8] = { lgq8_int(1), lgq8_int(-1), lgq8_w(2), lgq8_w(6),
+                                lgq8_w(1),   lgq8_w(3),    lgq8_norm(c), lgq8_add(lgq8_int(1), lgq8_w(2)) };
+        const uint32_t x = (uint32_t)rnd_below(rng, half);
+        const uint32_t z = (uint32_t)rnd_below(rng, half);
+        const uint32_t which = (uint32_t)rnd_below(rng, 8);
+        for (uint32_t y = 0; y < half; y++) {
+            const lgq8_t v = lgq8_mul(mus[which], r[y ^ x]);
+            hr[y] = (e_popcount(z & y) & 1u) ? lgq8_neg(v) : v;
+        }
+        return kind < 2 ? "pair of a Clifford state" : kind < 4 ? "pair of a Clifford+T state" : "pair of a random state";
+    }
+    const uint32_t f = kind - E_PAIRS;
+    const uint32_t dim = 1 + (uint32_t)rnd_below(rng, n - 1);
+    uint32_t gen[E_MAX_N] = { 0 };
+    for (uint32_t g = 0; g < dim; g++) gen[g] = (uint32_t)rnd_below(rng, N);
+    const uint32_t off = (uint32_t)rnd_below(rng, N);
+    const uint32_t ph = (uint32_t)rnd_below(rng, N);
+    for (uint32_t c = 0; c < (UINT32_C(1) << dim); c++) {
+        uint32_t v = off;
+        for (uint32_t g = 0; g < dim; g++)
+            if ((c >> g) & 1u) v ^= gen[g];
+        const uint32_t cnt = e_popcount(v & ph);
+        a[v] = f == 0 ? lgq8_int(1) : f == 1 ? lgq8_w(4 * (long)(cnt & 1u)) : lgq8_w(2 * (long)cnt);
+    }
+    return f == 0 ? "coset" : f == 1 ? "coset with a Z phase" : "coset with an S phase";
+}
+
+/* What a session of (e) builds, and what it records of each state. */
+typedef struct {
+    const e_corpus_t *C;
+    glimdd_algebra_t alg;       /* what the session must have resolved */
+    LIMDD *root;                /* the root edge word */
+    size_t *st, *qu;            /* stored and quasi-reduced nodes per level, n a row */
+    size_t *tab;                /* the fills after the state, C_TABS a row */
+    bool *misread;              /* an amplitude of the state did not read its input's weight */
+    uint64_t reads, nonzero, collections;
+    size_t fill[C_TABS];
+} e_job_t;
+
+/* The session's weight of an exact value. */
+static EVBDD_WGT
+e_weight(lgq8_t v)
+{
+    if (lgq8_is_zero(v)) return EVBDD_ZERO;
+    long num[4] = { 0, 0, 0, 0 };
+    unsigned long den[4] = { 1, 1, 1, 1 };
+    lgq8_qisq2(v, num, den);
+    return qisq2_lookup(num[0], den[0], num[1], den[1], num[2], den[2], num[3], den[3]);
+}
+
+/* glimdd_from_amps' callback: the weights by the library's index. */
+static EVBDD_WGT
+e_amp(uint64_t y, void *ctx)
+{
+    return ((const EVBDD_WGT *)ctx)[y];
+}
+
+static int
+e_session(const lgs_session_t *S)
+{
+    e_job_t *J = (e_job_t *)S->ctx;
+    const e_corpus_t *C = J->C;
+    const uint32_t n = C->n;
+    const uint64_t N = UINT64_C(1) << n;
+    test_assert(S->n == n && glimdd_session.alg == J->alg && glimdd_sets_k0() == (J->alg == GLIMDD_ALGEBRA_K0));
+    EVBDD_WGT *w = (EVBDD_WGT *)c_alloc((size_t)N, sizeof(EVBDD_WGT));
+    LIMDD e = limdd_zero_edge();
+    limdd_refs_pushptr(&e);
+    const uint64_t gen0 = limdd_lim_generation();
+    bool bits[64 * LIMDD_PAULI_WORDS] = { false };
+    for (uint32_t s = 0; s < C->count; s++) {
+        const lgq8_t *a = C->a + (size_t)s * N;
+        for (uint64_t y = 0; y < N; y++) w[y] = e_weight(a[lgs_rev(y, n)]);
+        e = glimdd_from_amps(e_amp, w);
+        J->root[s] = e;
+        (void)limdd_quasi_counts(e, J->st + (size_t)s * n, J->qu + (size_t)s * n, n);
+        c_fills(J->tab + (size_t)s * C_TABS, J->fill);
+        J->misread[s] = false;
+        for (uint64_t y = 0; y < N && !J->misread[s]; y++) {
+            for (uint32_t j = 0; j < n; j++) bits[j] = ((y >> j) & 1u) != 0;
+            J->reads++;
+            if (w[y] != EVBDD_ZERO) J->nonzero++;
+            J->misread[s] = limdd_eval(e, bits, n) != w[y];
+        }
+        e = limdd_zero_edge();
+    }
+    J->collections = limdd_lim_generation() - gen0;
+    limdd_refs_popptr(1);
+    free(w);
+    return 0;
+}
+
+/*
+ * A session of G(0,q,X) on J's states at 1 worker in algebra alg (requested, and so resolved): qisq2 weights, every LIMDD
+ * table with room for twice the states' leaves and the weight table for four times, so that no collection runs. From main.
+ */
+static int
+e_run(e_job_t *J, uint32_t q, glimdd_algebra_t alg)
+{
+    const e_corpus_t *C = J->C;
+    lgs_session_t S = lgs_session_of(C->n, 0, q, QISQ2_MAP, e_session);
+    S.x = true;
+    S.workers = 1;
+    S.ctx = J;
+    size_t t = (size_t)1 << 14;
+    while (t < ((size_t)C->count << (C->n + 1))) t *= 2;
+    S.node_t = S.body_t = S.lim_t = S.stab_t = t;
+    S.wgt = S.wgt_max = 4 * t;
+    J->alg = alg;
+    J->reads = J->nonzero = J->collections = 0;
+    memset(J->fill, 0, sizeof(J->fill));
+    glimdd_set_algebra(alg);
+    const int rc = lgs_session_run(&S);
+    glimdd_set_algebra(GLIMDD_ALGEBRA_AUTO);
+    test_assert(!glimdd_sets_k0() && glimdd_session.alg == GLIMDD_ALGEBRA_SPARSE);
+    if (rc != 0) return rc;
+    if (J->collections != 0) {
+        fprintf(stderr, "C(e): n = %u, (0,%u,X) %s: %" PRIu64 " collections\n", C->n, q, glimdd_algebra_name(alg), J->collections);
+        return 1;
+    }
+    for (uint32_t i = 0; i < 4; i++) test_assert(2 * J->fill[i] <= S.node_t);
+    test_assert(4 * J->fill[4] <= S.wgt);
+    return 0;
+}
+
+/*
+ * What differs in state s between sparse's job a and k0's job b, into what: 0 nothing, 1 an amplitude, 2 the nodes of a level,
+ * 3 the root edge word, 4 the fills. A difference in a session moves the words and fills of the states after it, but not
+ * their amplitudes and counts.
+ */
+static int
+e_differ(const e_job_t *a, const e_job_t *b, uint32_t s, char *what, size_t len)
+{
+    const uint32_t n = a->C->n;
+    what[0] = '\0';
+    if (a->misread[s] || b->misread[s]) {
+        snprintf(what, len, "an amplitude reads wrong under %s", a->misread[s] && b->misread[s] ? "both" : b->misread[s] ? "k0" : "sparse");
+        return 1;
+    }
+    for (uint32_t l = 0; l < n; l++) {
+        const size_t i = (size_t)s * n + l;
+        if (a->st[i] != b->st[i] || a->qu[i] != b->qu[i]) {
+            snprintf(what, len, "level %u: stored %zu, quasi %zu against %zu, %zu", l, b->st[i], b->qu[i], a->st[i], a->qu[i]);
+            return 2;
+        }
+    }
+    if (a->root[s] != b->root[s]) {
+        snprintf(what, len, "root edge word %016" PRIx64 " against %016" PRIx64, (uint64_t)b->root[s], (uint64_t)a->root[s]);
+        return 3;
+    }
+    if (memcmp(a->tab + (size_t)s * C_TABS, b->tab + (size_t)s * C_TABS, C_TABS * sizeof(size_t)) != 0) {
+        const size_t *x = a->tab + (size_t)s * C_TABS, *y = b->tab + (size_t)s * C_TABS;
+        snprintf(what, len, "fills %zu %zu %zu %zu %zu against %zu %zu %zu %zu %zu", y[0], y[1], y[2], y[3], y[4], x[0], x[1], x[2], x[3],
+                 x[4]);
+        return 4;
+    }
+    return 0;
+}
+
+/*
+ * (e) at 1 worker: for each n, the states in a session under sparse and then one under k0, in each group. Every amplitude
+ * reads its input's weight in both, and k0's root edge words, fills and counts after every state are sparse's.
+ */
+static int
+c_states(void)
+{
+    static const uint32_t qs[] = { 2, 4, 8 };
+    uint64_t rng = test_seed ^ UINT64_C(0x6b30616d7073);
+    const uint32_t per = (E_PAIRS + E_COSETS) * test_scale;
+    uint64_t states = 0, sessions = 0, reads = 0, nonzero = 0, differ = 0, counts = 0;
+    uint64_t differ_q[sizeof(qs) / sizeof(qs[0])] = { 0 };     /* the n whose sessions differ, per group */
+    size_t nodes = 0;
+    int rc = 0;
+    for (uint32_t n = E_MIN_N; n <= E_MAX_N && rc == 0; n++) {
+        const size_t N = (size_t)1 << n;
+        e_corpus_t C;
+        C.n = n;
+        C.count = per;
+        C.a = (lgq8_t *)c_alloc((size_t)per * N, sizeof(lgq8_t));
+        C.family = (const char **)c_alloc(per, sizeof(*C.family));
+        for (uint32_t s = 0; s < per; s++) C.family[s] = e_state(C.a + (size_t)s * N, n, s, &rng);
+        e_job_t J[2];
+        memset(J, 0, sizeof(J));
+        for (int k = 0; k < 2; k++) {
+            J[k].C = &C;
+            J[k].root = (LIMDD *)c_alloc(per, sizeof(LIMDD));
+            J[k].st = (size_t *)c_alloc((size_t)per * n, sizeof(size_t));
+            J[k].qu = (size_t *)c_alloc((size_t)per * n, sizeof(size_t));
+            J[k].tab = (size_t *)c_alloc((size_t)per * C_TABS, sizeof(size_t));
+            J[k].misread = (bool *)c_alloc(per, sizeof(bool));
+        }
+        for (size_t iq = 0; iq < sizeof(qs) / sizeof(qs[0]) && rc == 0; iq++) {
+            rc = e_run(&J[0], qs[iq], GLIMDD_ALGEBRA_SPARSE);
+            if (rc == 0) rc = e_run(&J[1], qs[iq], GLIMDD_ALGEBRA_K0);
+            if (rc != 0) break;
+            sessions += 2;
+            for (int k = 0; k < 2; k++) {
+                reads += J[k].reads;
+                nonzero += J[k].nonzero;
+                if (J[k].fill[0] > nodes) nodes = J[k].fill[0];
+            }
+            bool first = true;
+            for (uint32_t s = 0; s < per; s++) {
+                char what[256] = { 0 };
+                const int kind = e_differ(&J[0], &J[1], s, what, sizeof(what));
+                if (kind == 0) continue;
+                if (first) differ_q[iq]++;
+                first = false;
+                if (kind <= 2) counts++;
+                if (differ++ < E_SHOWN)
+                    fprintf(stderr, "C(e) (0,%u,X) n = %u, state %u (%s), k0 against sparse: %s\n", qs[iq], n, s, C.family[s], what);
+            }
+        }
+        for (int k = 0; k < 2; k++) {
+            free(J[k].root);
+            free(J[k].st);
+            free(J[k].qu);
+            free(J[k].tab);
+            free(J[k].misread);
+        }
+        free(C.a);
+        free(C.family);
+        states += per;
+    }
+    if (rc == 0 && differ != 0) {
+        fprintf(stderr, "C(e): k0 against sparse differ on %" PRIu64 " of %" PRIu64 " states and groups, %" PRIu64 " of them in amplitudes or"
+                " counts; sessions that differ, of %u n each: %" PRIu64 " in (0,2,X), %" PRIu64 " in (0,4,X), %" PRIu64 " in (0,8,X)\n",
+                differ, 3 * states, counts, (uint32_t)(E_MAX_N - E_MIN_N + 1), differ_q[0], differ_q[1], differ_q[2]);
+        rc = 1;
+    }
+    if (rc == 0) {
+        test_assert(nonzero > 0);
+        printf("C(e): %" PRIu64 " states from amplitudes (pairs and cosets) on %u to %u qubits in (0,2,X), (0,4,X) and (0,8,X), %" PRIu64
+               " sessions at 1 worker: every amplitude read (%" PRIu64 " reads), and k0 = sparse in root edge words, fills and counts after "
+               "every state; largest node fill %zu\n",
+               states, (uint32_t)E_MIN_N, (uint32_t)E_MAX_N, sessions, reads, nodes);
     }
     return rc;
 }
@@ -1535,6 +1867,7 @@ part_c(void)
     for (size_t i = 0; i < total; i++) free(all[i]);
     free(all);
     if (rc == 0) rc = c_words(&rng);
+    if (rc == 0) rc = c_states();
     return rc;
 }
 

@@ -121,9 +121,6 @@ typedef struct SYLVAN_ALIGN(SYLVAN_SHARING_PAD) {
     uint32_t off[256][GLIMDD_SET_MAX + 1];      /* off[l][r] = off_l(r); off[l][0] = M_l */
 } glimdd_sets_tables_t;
 
-_Static_assert(_Alignof(glimdd_sets_tables_t) == SYLVAN_SHARING_PAD &&
-               sizeof(glimdd_sets_tables_t) % SYLVAN_SHARING_PAD == 0, "the tables share no line");
-
 extern glimdd_sets_tables_t glimdd_sets_tables;
 
 /** Whether the routines take the k0 algebra's paths: only from glimdd_sets_k0_on to the next init or quit. */

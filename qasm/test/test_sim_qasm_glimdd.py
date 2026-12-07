@@ -433,7 +433,7 @@ def without(data, keys=('simulation_time', 'glimdd_algebra')):
 
 
 @pytest.mark.parametrize("group", ['0,2', '0,2,x', '0,4', '0,4,x', '0,8', '0,8,x', '0,3', '1,8,x', '0,1', '1,2',
-                                   '0,16,x'])
+                                   '0,16', '0,16,x', '0,32,x'])
 def test_algebra_option(group, tmp_path):
     """glimdd_algebra is the algebra the session ran: without the option k0
     where it applies, K = 0 and Q of 2, 4 or 8, and sparse elsewhere. Every
