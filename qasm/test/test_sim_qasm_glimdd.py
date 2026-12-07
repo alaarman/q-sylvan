@@ -14,7 +14,9 @@ LIMDD's (the two have one LIM set), along (0,2,x) <= (0,4,x) <= (0,8,x) <=
 (1,8,x) <= (2,8,x) they do not grow, and (0,1) has the EVDD's nodes. Gates of
 the group change the root label only, which the JSON counts, gate by gate. The
 angle snap's limits, the refusals, the JSON of every arm, -s l2, -m,
---amp-sample, --amp-at and collections between gates are checked as well.
+--amp-sample, --amp-at and collections between gates are checked as well, and
+--glimdd-algebra: which algebra the session ran, and that each gives the same
+run.
 
 The runner is RUN_QASM_ON_QMDD, or else ./build/qasm/run_qasm_on_qmdd; the
 test above qubit 64 takes RUN_QASM_ON_QMDD_WIDE, or else
@@ -410,6 +412,38 @@ def test_json_of_every_arm(tmp_path):
     assert s['max_nodes_quasi'] == -1 and s['group_x'] is False
 
 
+# What the session runs for each --glimdd-algebra, None for none given: auto is sparse.
+ALGEBRA = {None: 'sparse', 'auto': 'sparse', 'sparse': 'sparse', 'k0': 'k0'}
+
+
+def without(data, keys=('simulation_time', 'glimdd_algebra')):
+    """The runner's JSON less the statistics named."""
+    return {**data, 'statistics': {k: v for k, v in data['statistics'].items() if k not in keys}}
+
+
+@pytest.mark.parametrize("group", ['0,2', '0,2,x', '0,4', '0,4,x', '0,8', '0,8,x', '0,3', '1,8,x'])
+def test_algebra_option(group, tmp_path):
+    """glimdd_algebra is the algebra the session ran, and every algebra gives
+    the run without the option: each JSON field but the time, and the state
+    vector, bit for bit, on exact weights where Q divides 8 and on floats. k0
+    only where it applies, K = 0 and Q of 2, 4 or 8."""
+    path = write(tmp_path, "alg.qasm", clifford_t(6, 60, 6060))
+    k, q, *_ = group.split(',')
+    applies = k == '0' and q in ('2', '4', '8')
+    for backend in (('qisq2', 'float') if 8 % int(q) == 0 else ('float',)):
+        args = ['-d', 'glimdd', f'--group={group}', '-e', backend, '-c', '-v', '-m']
+        base = run(path, args, check=False)
+        assert base.returncode == 0, base.stderr.decode()
+        want = json.loads(base.stdout)
+        assert want['statistics']['glimdd_algebra'] == ALGEBRA[None]
+        for a in ('auto', 'sparse', 'k0') if applies else ('auto', 'sparse'):
+            out = run(path, args + [f'--glimdd-algebra={a}'], check=False)
+            assert out.returncode == 0, out.stderr.decode()
+            got = json.loads(out.stdout)
+            assert got['statistics']['glimdd_algebra'] == ALGEBRA[a], (group, a, got['statistics'])
+            assert without(got) == without(want), (group, backend, a)
+
+
 def test_max_nodes_quasi_is_the_largest_prefix(tmp_path):
     """max_nodes_quasi is the largest quasi-reduced total over the run: the
     largest final_nodes_quasi of the circuit's prefixes (exact weights). On
@@ -448,14 +482,28 @@ def test_l2_is_the_sessions(backend, extra, l2, tmp_path):
     (['-d', 'glimdd'], b'--group'),
     (['-d', 'limdd', '--group=0,2,x'], b'--group needs -d glimdd'),
     (['--group=0,2,x'], b'--group needs -d glimdd'),
+    (['-d', 'limdd', '--glimdd-algebra=sparse'], b'--glimdd-algebra needs -d glimdd'),
+    (['-d', 'qmdd', '--glimdd-algebra=auto'], b'--glimdd-algebra needs -d glimdd'),
+    (['--glimdd-algebra=k0'], b'--glimdd-algebra needs -d glimdd'),
 ] + [(['-d', 'glimdd', f'--group={g}'], b'--group takes')
      for g in ['', '1', '1,', ',2', '0,2,y', '0,2,x,', '-1,2', '+1,2', '7,2', '0,0', '0,65537',
-               ' 0,2', '0, 2', '0,2x', 'a,b', '0,2,,x', '000000,2']])
+               ' 0,2', '0, 2', '0,2x', 'a,b', '0,2,,x', '000000,2']]
+  + [(['-d', 'glimdd', '--group=0,2,x', f'--glimdd-algebra={a}'], b'--glimdd-algebra takes')
+     for a in ['', 'dense0', 'K0', 'Sparse', 'k1', 'k0 ', ' auto']])
 def test_refusals(args, says, tmp_path):
     path = write(tmp_path, "h.qasm", "\n".join(HEADER + ["qreg q[2];", "h q[0];", "cx q[0],q[1];"]) + "\n")
     out = run(path, args, check=False)
     assert out.returncode != 0, (args, out.stdout[:200])
     assert says in out.stderr, (args, out.stderr)
+
+
+@pytest.mark.parametrize("group", ['1,8,x', '1,2', '2,4', '0,1', '0,3', '0,16,x', '0,65536'])
+def test_k0_refused_where_it_does_not_apply(group, tmp_path):
+    """k0 takes K = 0 and Q of 2, 4 or 8 only: anywhere else the session's
+    init stops the run, exit 1, and names the limit."""
+    path = write(tmp_path, "h.qasm", "\n".join(HEADER + ["qreg q[2];", "h q[0];", "cx q[0],q[1];"]) + "\n")
+    out = run(path, ['-d', 'glimdd', f'--group={group}', '--glimdd-algebra=k0'], check=False)
+    assert out.returncode == 1 and b"k0 algebra takes k = 0 and q = 2, 4 or 8" in out.stderr, (group, out.stderr)
 
 
 def test_refused_on_exact_weights(tmp_path):

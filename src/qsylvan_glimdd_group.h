@@ -33,6 +33,7 @@
  *           most 2^40, and LIM at most 2^32
  *     weights complex always, and qisq2 only if q divides 8; on complex weights a tolerance
  *           that keeps the 2q powers of w_2q apart
+ *     algebra k0 only at k = 0 and q in {2, 4, 8} (glimdd_set_algebra)
  *
  * The collector's eight entries are M2's (design 4.3): the label and stabiliser walks mark the
  * three tables, the remap of weights keeps the omega table and the marked labels' weights, the
@@ -53,6 +54,7 @@
 
 #include <stdint.h>
 
+#include "qsylvan_glimdd_sets.h"
 #include "qsylvan_limdd_group.h"
 
 #ifdef __cplusplus
@@ -67,9 +69,30 @@ const limdd_group_t *glimdd_group(limdd_group_spec_t spec);
 
 /**
  * Which of glimdd_body_codecs[] the sessions to come use, by default the first. Between
- * sessions. A test's loop goes through this; so will the runner's option at M8.
+ * sessions. A test's loop goes through this.
  */
 void glimdd_group_set_codec(uint32_t index);
+
+/**
+ * The algebra that the sessions to come request (qsylvan_glimdd_sets.h, THE ALGEBRA), by
+ * default GLIMDD_ALGEBRA_AUTO. Between sessions. A session's init resolves it after the tables
+ * are built, into glimdd_session.alg, and for K0 sets the tables' k0 flag: AUTO is SPARSE for
+ * now; K0 is refused, with a message and exit(1), unless k = 0 and q is 2, 4 or 8, with or
+ * without X. The runner's --glimdd-algebra goes through this.
+ */
+void glimdd_set_algebra(glimdd_algebra_t a);
+
+/** The name of an algebra: "sparse", "k0" or "auto". */
+const char *glimdd_algebra_name(glimdd_algebra_t a);
+
+/**
+ * Tests only: switch the routines' algebra to SPARSE or K0 here and now, with or without a
+ * session, between operations. It sets or clears the tables' k0 flag (K0 stops the run unless
+ * the tables are built at k = 0) and writes a in glimdd_session.alg, which a session's init and
+ * quit reset, as every glimdd_sets_init clears the flag. A test without a session ends with
+ * SPARSE, so that the session record is all zero again. Any other a stops the run.
+ */
+void glimdd_algebra_force(glimdd_algebra_t a);
 
 /**
  * Test reader: the floors gc_wanted asks against, the buckets in use in the body, LIM and stab

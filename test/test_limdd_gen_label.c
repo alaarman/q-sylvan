@@ -9096,11 +9096,11 @@ typedef struct {
 
 static const misuse_t misuses[] = {
     { mis_before_init, "ready", "use before init" },
-    { mis_level_past_n, "level <= sets.n", "a level past n" },
-    { mis_off_past_block, "r <= sets.k + 1", "a block past k + 1" },
-    { mis_binom_past_n, "i <= sets.n", "C(i, j) past n" },
-    { mis_binom_past_k, "j <= sets.k + 1", "C(i, j) past k + 1" },
-    { mis_col_is_phase, "c < sets.off", "the phase's column as a set" },
+    { mis_level_past_n, "level <= glimdd_sets_tables.n", "a level past n" },
+    { mis_off_past_block, "r <= sets->k + 1", "a block past k + 1" },
+    { mis_binom_past_n, "i <= sets->n", "C(i, j) past n" },
+    { mis_binom_past_k, "j <= sets->k + 1", "C(i, j) past k + 1" },
+    { mis_col_is_phase, "c < sets->off", "the phase's column as a set" },
     { mis_set_empty, "sets_valid", "the empty set" },
     { mis_set_arity, "sets_valid", "a set of k + 2 qubits" },
     { mis_set_unsorted, "sets_valid", "an unsorted set" },
@@ -9478,7 +9478,7 @@ session_misuse_check(void)
     const session_t Sk = session_of(8, 3, 4, true, COMP_HASHMAP, mis_make_fourth_qubit);
     if (child_run(session_misuse_body, &Sk, 3, "parts_of_session", "a key with its fourth qubit out of order")) return 1;
     const session_t S = session_of(8, 1, 4, true, COMP_HASHMAP, NULL);
-    if (child_run(after_session_body, &S, 3, "sets.ready", "the codec's tables after a session's quit")) return 1;
+    if (child_run(after_session_body, &S, 3, "glimdd_sets_tables.ready", "the codec's tables after a session's quit")) return 1;
     printf("Sessions: %zu misuses and one after its quit\n", count + 1);
     return 0;
 }

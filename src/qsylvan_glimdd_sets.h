@@ -57,18 +57,36 @@
  *
  * ONE CODEC PER SESSION
  *
- * glimdd_sets_init builds the tables of one (n, k), in one static block, which is
+ * glimdd_sets_init builds the tables of one (n, k), in one block, which is
  * read-only afterwards, by every worker. Its calls need no Lace worker and no other
  * table, and a test may call it again between groups; the session's init owns the
  * call otherwise. It must not run while a routine of this file or of
  * qsylvan_glimdd_elem.h runs.
+ *
+ * THE ALGEBRA
+ *
+ * A session runs one algebra, which qsylvan_glimdd_group.h selects: sparse, the general
+ * one, or k0, for k = 0 and q in {2, 4, 8} only, with or without X, under which a routine
+ * may take a path of its own for digit sets of one qubit. Both give the same labels, bit
+ * for bit. A routine that has such a path reads one flag at its entry, glimdd_sets_k0(),
+ * which lives in the tables: set by glimdd_sets_k0_on after the session's init, and
+ * cleared by every glimdd_sets_init and by glimdd_sets_quit, so tables built again at
+ * another k never carry the flag of an earlier session.
+ *
+ * At k = 0 a level has one block, of the sets {a} with l <= a < n, so M_l = T_l = n - l and
+ * col_l({a}) = a - l: column c of level l is the qubit l + c. Under k0, glimdd_set_col and
+ * glimdd_col_set say just that, inline, and the general rank and unrank below run only under
+ * sparse.
  */
 
 #ifndef QSYLVAN_GLIMDD_SETS_H
 #define QSYLVAN_GLIMDD_SETS_H
 
 #include <assert.h>
+#include <stdbool.h>
 #include <stdint.h>
+
+#include <sylvan_platform.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -76,6 +94,44 @@ extern "C" {
 
 /** The most qubits of a set: k + 1 <= 7. */
 #define GLIMDD_SET_MAX 7
+
+/**
+ * The algebra of a session (THE ALGEBRA above). SPARSE is 0, so a session's memset and
+ * a test without a session leave it sparse. AUTO is a request only, which the session's
+ * init resolves (qsylvan_glimdd_group.h); a session runs SPARSE or K0.
+ */
+typedef enum {
+    GLIMDD_ALGEBRA_SPARSE = 0,
+    GLIMDD_ALGEBRA_K0,
+    GLIMDD_ALGEBRA_AUTO,
+} glimdd_algebra_t;
+
+/**
+ * The tables of glimdd_sets_init, in one block on lines of their own, so that no mutable
+ * static of another file shares one with them. Written by glimdd_sets_init,
+ * glimdd_sets_k0_on, glimdd_sets_k0_off and glimdd_sets_quit only, between sessions, and
+ * only read otherwise, so that no worker ever writes their cache lines. Read them through
+ * the routines below; the block is here for glimdd_sets_k0, which is inline.
+ */
+typedef struct SYLVAN_ALIGN(SYLVAN_SHARING_PAD) {
+    bool     ready;
+    bool     k0;                                /* the k0 algebra's paths are on */
+    uint32_t n, k;
+    uint32_t binom[GLIMDD_SET_MAX + 1][256];    /* binom[j][i] = C(i, j), a column in a row */
+    uint32_t off[256][GLIMDD_SET_MAX + 1];      /* off[l][r] = off_l(r); off[l][0] = M_l */
+} glimdd_sets_tables_t;
+
+_Static_assert(_Alignof(glimdd_sets_tables_t) == SYLVAN_SHARING_PAD &&
+               sizeof(glimdd_sets_tables_t) % SYLVAN_SHARING_PAD == 0, "the tables share no line");
+
+extern glimdd_sets_tables_t glimdd_sets_tables;
+
+/** Whether the routines take the k0 algebra's paths: only from glimdd_sets_k0_on to the next init or quit. */
+static inline bool
+glimdd_sets_k0(void)
+{
+    return glimdd_sets_tables.k0;
+}
 
 /**
  * A set of qubits a[0] < ... < a[r-1], with 1 <= r <= GLIMDD_SET_MAX. The routines
@@ -186,23 +242,58 @@ glimdd_okey_set(uint64_t okey, glimdd_set_t *a)
  */
 void glimdd_sets_init(uint32_t n, uint32_t k);
 
-/** The tables are no longer valid. No routine below may run until the next init. */
+/** The tables are no longer valid, and the k0 flag is cleared. No routine below may run until the next init. */
 void glimdd_sets_quit(void);
 
+/**
+ * Sets the k0 flag, after glimdd_sets_init and before any routine runs: by the session's init
+ * when it resolves K0, or by glimdd_algebra_force. Stops the run with a message, exit(1), if the
+ * tables are not built or k is not 0.
+ */
+void glimdd_sets_k0_on(void);
+
+/** Clears the k0 flag, between sessions or before any routine of the session runs. */
+void glimdd_sets_k0_off(void);
+
+/*
+ * The accessors that every routine calls per column or per element are inline. They only read
+ * the tables, as glimdd_sets_k0 does.
+ */
+
 /** The n of the tables. */
-uint32_t glimdd_sets_n(void);
+static inline uint32_t
+glimdd_sets_n(void)
+{
+    assert(glimdd_sets_tables.ready);
+    return glimdd_sets_tables.n;
+}
 
 /** The k of the tables. */
-uint32_t glimdd_sets_k(void);
+static inline uint32_t
+glimdd_sets_k(void)
+{
+    assert(glimdd_sets_tables.ready);
+    return glimdd_sets_tables.k;
+}
 
 /** The binomial C(i, j), for i <= n and j <= k+1: below 2^31, and 0 for j > i. */
 uint32_t glimdd_binom(uint32_t i, uint32_t j);
 
 /** M_l, the digit columns of level l <= n; the phase is column M_l. */
-uint32_t glimdd_level_M(uint32_t level);
+static inline uint32_t
+glimdd_level_M(uint32_t level)
+{
+    assert(glimdd_sets_tables.ready && level <= glimdd_sets_tables.n);
+    return glimdd_sets_tables.off[level][0];
+}
 
 /** T_l, the top columns of level l <= n, which come first: the sets of k+1 qubits. */
-uint32_t glimdd_level_T(uint32_t level);
+static inline uint32_t
+glimdd_level_T(uint32_t level)
+{
+    assert(glimdd_sets_tables.ready && level <= glimdd_sets_tables.n);
+    return glimdd_sets_tables.off[level][glimdd_sets_tables.k];    /* only block k+1 lies before block k */
+}
 
 /**
  * off_l(r), where block r of level l <= n starts, for 0 <= r <= k+1; block r ends where
@@ -210,11 +301,38 @@ uint32_t glimdd_level_T(uint32_t level);
  */
 uint32_t glimdd_level_off(uint32_t level, uint32_t r);
 
-/** col_l(a), for a set inside Q_l of at most k+1 qubits. */
-uint32_t glimdd_set_col(uint32_t level, const glimdd_set_t *a);
+/** glimdd_set_col's general path, the rank of (15): call glimdd_set_col. */
+uint32_t glimdd_set_col_sparse(uint32_t level, const glimdd_set_t *a);
 
-/** The set at column c < M_l of level l, by the greedy decomposition: O(r log n). */
-void glimdd_col_set(uint32_t level, uint32_t c, glimdd_set_t *a);
+/** glimdd_col_set's general path, by the greedy decomposition: call glimdd_col_set. */
+void glimdd_col_set_sparse(uint32_t level, uint32_t c, glimdd_set_t *a);
+
+/** col_l(a), for a set inside Q_l of at most k+1 qubits; under k0, a_1 - l. */
+static inline uint32_t
+glimdd_set_col(uint32_t level, const glimdd_set_t *a)
+{
+    if (glimdd_sets_k0()) {
+        assert(level <= glimdd_sets_tables.n && a->r == 1 && a->a[0] >= level && a->a[0] < glimdd_sets_tables.n);
+        return a->a[0] - level;
+    }
+    return glimdd_set_col_sparse(level, a);
+}
+
+/**
+ * The set at column c < M_l of level l: O(r log n) by the greedy decomposition, and under k0
+ * the set {l + c}.
+ */
+static inline void
+glimdd_col_set(uint32_t level, uint32_t c, glimdd_set_t *a)
+{
+    if (glimdd_sets_k0()) {
+        assert(c < glimdd_level_M(level));
+        const glimdd_set_t one = { 1, { (uint8_t)(level + c), 0, 0, 0, 0, 0, 0 } };
+        *a = one;
+        return;
+    }
+    glimdd_col_set_sparse(level, c, a);
+}
 
 #ifdef __cplusplus
 }

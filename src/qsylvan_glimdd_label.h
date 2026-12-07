@@ -121,7 +121,8 @@ struct glimdd_body_ops;
 
 /**
  * What a session's routines read, written by its init and quit and read-only otherwise, on
- * lines of its own. The omega table's entries are rewritten only inside a collection.
+ * lines of its own. The omega table's entries are rewritten only inside a collection, and alg
+ * also by a test's glimdd_algebra_force (qsylvan_glimdd_group.h), between operations.
  */
 typedef struct SYLVAN_ALIGN(SYLVAN_SHARING_PAD) {
     llmsset_t body, lim, stab;
@@ -129,6 +130,7 @@ typedef struct SYLVAN_ALIGN(SYLVAN_SHARING_PAD) {
     EVBDD_WGT *omega2q;     /* w_2q^j for j < 2q; EVBDD_ZERO means absent */
     glimdd_zn_t Z;          /* Z_q */
     uint32_t n, k, q;
+    glimdd_algebra_t alg;   /* what init resolved, SPARSE or K0; the routines read glimdd_sets_k0() */
     bool x;                 /* the bit flips are in the group */
     bool exact;             /* qisq2 weights */
     bool dual_storage;      /* design 3.3; off by default in M2 */

@@ -62,6 +62,14 @@
  * line and feeds Howell rows directly. At k >= 1 it is validation scale: M_l = 990 at
  * 44 qubits with k = 1.
  *
+ * THE K0 ALGEBRA
+ *
+ * Under k0 (qsylvan_glimdd_sets.h, THE ALGEBRA) column c of level l is the qubit l + c, so
+ * Psi(d, r) is d with the digits on the qubits of r negated, and Phi(d, r) the sum of those
+ * digits. Psi, Phi, the products, the node maps and the bra action are then one pass over
+ * the lanes, with no column map and no frame of their own; the lanes, phases and masks they
+ * give are the general paths', bit for bit.
+ *
  * THE CONVERSIONS
  *
  * At the end of this file, the only routines here that need more than the set codec's
@@ -73,6 +81,7 @@
 #ifndef QSYLVAN_GLIMDD_ELEM_H
 #define QSYLVAN_GLIMDD_ELEM_H
 
+#include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
 
@@ -215,8 +224,22 @@ void xel_row_elem(const glimdd_zn_t *Z, const glimdd_dig_t *row, glimdd_xel_t *d
 /** row, of M + 1 lanes, becomes [d ..., c] for a diagonal e with x = 0 and an even p = 2c. */
 void xel_elem_row(const glimdd_xel_t *e, glimdd_dig_t *row);
 
-/** The sign chi_a(r) = (-1)^|a cap r| of the set a at column col of a level, as a bit: 0 for +1, 1 for -1. */
-uint32_t xel_chibit(uint32_t level, uint32_t col, const glimdd_xmask_t *r);
+/** xel_chibit's general path, which unranks the column: call xel_chibit. */
+uint32_t xel_chibit_sparse(uint32_t level, uint32_t col, const glimdd_xmask_t *r);
+
+/**
+ * The sign chi_a(r) = (-1)^|a cap r| of the set a at column col of a level, as a bit: 0 for +1, 1 for -1.
+ * Under k0, bit level + col of r. Inline, as R4X and K' ask it per column and per row.
+ */
+static inline uint32_t
+xel_chibit(uint32_t level, uint32_t col, const glimdd_xmask_t *r)
+{
+    if (glimdd_sets_k0()) {
+        assert(col < glimdd_level_M(level));
+        return glimdd_xmask_has(r, level + col) ? 1 : 0;
+    }
+    return xel_chibit_sparse(level, col, r);
+}
 
 /** chi_a(r) = (-1)^|a cap r|, for the set a at column col of a level. */
 int xel_chi(uint32_t level, uint32_t col, const glimdd_xmask_t *r);

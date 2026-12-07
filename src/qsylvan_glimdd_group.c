@@ -38,18 +38,20 @@
 
 /*
  * The group's table, written between sessions and read by every call through limdd_group,
- * and the codec that the next session takes: lines of their own, so that no mutable static
- * of another file shares one with them.
+ * and the codec and the algebra that the next session takes: lines of their own, so that no
+ * mutable static of another file shares one with them.
  */
 typedef struct SYLVAN_ALIGN(SYLVAN_SHARING_PAD) {
-    limdd_group_t group;
-    uint32_t      codec;
+    limdd_group_t    group;
+    uint32_t         codec;
+    glimdd_algebra_t algebra;
 } group_block_t;
 
 _Static_assert(_Alignof(group_block_t) == SYLVAN_SHARING_PAD && sizeof(group_block_t) % SYLVAN_SHARING_PAD == 0,
                "the group's table shares no line");
 
-static group_block_t block;
+/* AUTO is not 0, so it is written out. */
+static group_block_t block = { .algebra = GLIMDD_ALGEBRA_AUTO };
 
 /*
  * What the last collection left in the three tables, for gc_wanted, as group_pauli.c keeps
@@ -88,6 +90,21 @@ check_table_size(const char *name, size_t size, uint64_t most)
     }
 }
 
+/* Where the k0 algebra applies: k = 0 and q in {2, 4, 8}, with or without X. */
+static bool
+k0_applies(limdd_group_spec_t spec)
+{
+    return spec.k == 0 && (spec.q == 2 || spec.q == 4 || spec.q == 8);
+}
+
+/* The algebra a session of this spec runs, of the one requested, which init has checked. */
+static glimdd_algebra_t
+resolve_algebra(glimdd_algebra_t requested, limdd_group_spec_t spec)
+{
+    (void)spec;     /* AUTO is SPARSE for now, wherever k0 applies */
+    return requested == GLIMDD_ALGEBRA_K0 ? GLIMDD_ALGEBRA_K0 : GLIMDD_ALGEBRA_SPARSE;
+}
+
 static void
 glimdd_init(size_t nqubits, size_t body_tablesize, size_t lim_tablesize, size_t stab_tablesize)
 {
@@ -112,12 +129,21 @@ glimdd_init(size_t nqubits, size_t body_tablesize, size_t lim_tablesize, size_t 
     check_table_size("body", body_tablesize, UINT64_C(1) << 40);
     check_table_size("LIM", lim_tablesize, LIMDD_LIM_MAX);
     check_table_size("stab", stab_tablesize, UINT64_C(1) << 40);
+    if (block.algebra == GLIMDD_ALGEBRA_K0 && !k0_applies(spec)) {
+        fprintf(stderr, "sylvan: glimdd's k0 algebra takes k = 0 and q = 2, 4 or 8, not k = %u, q = %u\n",
+                spec.k, spec.q);
+        exit(1);
+    }
 
     /* The limits on n, k and M_0 are the codec's; a too large n must not wrap on its way there. */
     glimdd_sets_init(nqubits > UINT32_MAX ? UINT32_MAX : (uint32_t)nqubits, spec.k);
 
     glimdd_label_init(spec.q, spec.x, &glimdd_body_codecs[block.codec], body_tablesize, lim_tablesize, stab_tablesize);
     limdd_lim_float_tol_init();
+
+    /* After both inits: glimdd_sets_init cleared the flag, and glimdd_label_init's memset left SPARSE. */
+    glimdd_session.alg = resolve_algebra(block.algebra, spec);
+    if (glimdd_session.alg == GLIMDD_ALGEBRA_K0) glimdd_sets_k0_on();
 
     atomic_store(&floors.body, 0);
     atomic_store(&floors.lim, 0);
@@ -355,4 +381,39 @@ glimdd_group_set_codec(uint32_t index)
         exit(1);
     }
     block.codec = index;
+}
+
+void
+glimdd_set_algebra(glimdd_algebra_t a)
+{
+    if (a != GLIMDD_ALGEBRA_SPARSE && a != GLIMDD_ALGEBRA_K0 && a != GLIMDD_ALGEBRA_AUTO) {
+        fprintf(stderr, "sylvan: glimdd has no algebra %d\n", (int)a);
+        exit(1);
+    }
+    block.algebra = a;
+}
+
+const char *
+glimdd_algebra_name(glimdd_algebra_t a)
+{
+    switch (a) {
+    case GLIMDD_ALGEBRA_SPARSE: return "sparse";
+    case GLIMDD_ALGEBRA_K0:     return "k0";
+    case GLIMDD_ALGEBRA_AUTO:   return "auto";
+    }
+    return "?";
+}
+
+void
+glimdd_algebra_force(glimdd_algebra_t a)
+{
+    if (a == GLIMDD_ALGEBRA_K0) {
+        glimdd_sets_k0_on();
+    } else if (a == GLIMDD_ALGEBRA_SPARSE) {
+        glimdd_sets_k0_off();
+    } else {
+        fprintf(stderr, "sylvan: glimdd_algebra_force takes sparse or k0, not %d\n", (int)a);
+        exit(1);
+    }
+    glimdd_session.alg = a;
 }

@@ -54,6 +54,101 @@ xel_ok(const glimdd_zn_t *Z, const glimdd_xel_t *e)
 }
 #endif
 
+/* --- The k0 algebra's paths ----------------------------------------------------- */
+
+/*
+ * The k0 branches of the routines below (qsylvan_glimdd_elem.h, THE K0 ALGEBRA): column j of
+ * level l is the qubit l + j, so the bits of a mask from l on are the lanes' bits, taken 64 at
+ * a time. Where N is a power of two (Z->mask), lanes are reduced, negated and added with the
+ * mask: a block with no sign to take is a plain lane loop; a block of K0_WIDE lanes or more has
+ * its signs spread into lanes on the stack first, so that no lane waits for another and the loop
+ * vectorises, and is computed into a block on the stack and copied out. A shorter block, and any
+ * other ring (zn_red, zn_neg and zn_add), goes lane by lane. A lane is written after the lanes it
+ * is computed from are read, so an output may be an input as in the general paths. A sum of at
+ * most n < 2^8 lanes below 2^16 stays below 2^24, so it is reduced once, at its end.
+ */
+
+/* The fewest lanes of a block that take the stack path: below it, its fixed cost outweighs the loop. */
+#define K0_WIDE 16
+
+/* Bits start to start + 63 of a mask of LIMDD_PAULI_WORDS words, 0 past its end. */
+static inline uint64_t
+k0_bits(const uint64_t *w, uint32_t start)
+{
+    const uint32_t i = start / 64, sh = start % 64;
+    if (i >= LIMDD_PAULI_WORDS) return 0;
+    uint64_t v = w[i] >> sh;
+#if LIMDD_PAULI_WORDS > 1
+    if (sh != 0 && i + 1 < LIMDD_PAULI_WORDS) v |= w[i + 1] << (64 - sh);
+#endif
+    return v;
+}
+
+/*
+ * One pass over the M_level lanes: with s_j bit level + j of r, out_j = u_j + (+-)v_j, where v_j is
+ * d_j modulo q and the sign is minus where s_j differs from neg; u NULL adds nothing, else its
+ * lanes are in [0, q). Returns the sum of the v_j with s_j set, modulo q, negated if neg is set.
+ * So neg = 0 gives Psi(d, r) and Phi(d, r), and neg = 1 gives Psi(-d, r) and Phi(-d, r).
+ */
+static uint32_t
+k0_pass(const glimdd_zn_t *Z, uint32_t level, glimdd_dig_t *out, const glimdd_dig_t *u, const glimdd_dig_t *d,
+        const glimdd_xmask_t *r, bool neg)
+{
+    const uint32_t M = glimdd_level_M(level), m = Z->mask;
+    uint32_t phi = 0;
+    for (uint32_t base = 0; base < M; base += 64) {
+        uint64_t bits = k0_bits(r->w, level + base);
+        const uint32_t count = M - base < 64 ? M - base : 64;
+        const glimdd_dig_t *const dj = d + base;
+        glimdd_dig_t *const oj = out + base;
+        /* s all ones where lane j's qubit is in r, t where its sign is minus; (v ^ t) - t is -v or v. */
+        const uint32_t flip = neg ? UINT32_MAX : 0;
+        if (m != 0 && bits == 0 && !neg) {
+            if (u != NULL) {
+                const glimdd_dig_t *const uj = u + base;
+                for (uint32_t j = 0; j < count; j++) oj[j] = (glimdd_dig_t)((uj[j] + dj[j]) & m);
+            } else {
+                for (uint32_t j = 0; j < count; j++) oj[j] = (glimdd_dig_t)(dj[j] & m);
+            }
+        } else if (m != 0 && count >= K0_WIDE) {
+            uint32_t sign[64] = { 0 };
+            glimdd_dig_t block[64] = { 0 };
+            for (uint64_t b = bits; b != 0; b &= b - 1) sign[ctz_uint64(b)] = UINT32_MAX;
+            if (u != NULL) {
+                const glimdd_dig_t *const uj = u + base;
+                for (uint32_t j = 0; j < count; j++) {
+                    const uint32_t v = dj[j] & m, s = sign[j], t = s ^ flip;
+                    phi += v & s;
+                    block[j] = (glimdd_dig_t)((uj[j] + ((v ^ t) - t)) & m);
+                }
+            } else {
+                for (uint32_t j = 0; j < count; j++) {
+                    const uint32_t v = dj[j] & m, s = sign[j], t = s ^ flip;
+                    phi += v & s;
+                    block[j] = (glimdd_dig_t)(((v ^ t) - t) & m);
+                }
+            }
+            memcpy(oj, block, (size_t)count * sizeof(glimdd_dig_t));
+        } else if (m != 0) {
+            for (uint32_t j = 0; j < count; j++, bits >>= 1) {
+                const uint32_t s = 0u - (uint32_t)(bits & 1), t = s ^ flip, v = dj[j] & m;
+                phi += v & s;
+                oj[j] = (glimdd_dig_t)(((u != NULL ? u[base + j] : 0) + ((v ^ t) - t)) & m);
+            }
+        } else {
+            for (uint32_t j = 0; j < count; j++, bits >>= 1) {
+                const uint32_t s = 0u - (uint32_t)(bits & 1);
+                const uint32_t v = zn_red(Z, dj[j]);
+                phi += v & s;
+                const uint32_t w = (s != 0) != neg ? zn_neg(Z, v) : v;
+                oj[j] = (glimdd_dig_t)(u != NULL ? zn_add(Z, u[base + j], w) : w);
+            }
+        }
+    }
+    phi = zn_red(Z, phi);
+    return neg ? zn_neg(Z, phi) : phi;
+}
+
 glimdd_xel_t
 xel_alloc(uint32_t level)
 {
@@ -93,6 +188,7 @@ xel_psi_phi(const glimdd_zn_t *Z, uint32_t level, const glimdd_dig_t *d, const g
             glimdd_dig_t *psi)
 {
     assert(xmask_inside(r, level));
+    if (glimdd_sets_k0()) return k0_pass(Z, level, psi, NULL, d, r, false);
     const uint32_t M = glimdd_level_M(level);
     if (d == psi) {
         const glimdd_frame_t f = glimdd_scratch_open();
@@ -147,7 +243,10 @@ xel_mul(const glimdd_zn_t *Z, glimdd_xel_t *dst, const glimdd_xel_t *a, const gl
     const uint32_t M = glimdd_level_M(a->level);
     const glimdd_xmask_t x = glimdd_xmask_xor(&a->x, &b->x);
     uint32_t p = a->p + b->p;
-    if (glimdd_xmask_is_zero(&a->x)) {
+    if (glimdd_sets_k0()) {
+        /* With x_a = 0 too. dst->x is written last, so a->x stays as it was where dst is a. */
+        p += 2 * k0_pass(Z, a->level, dst->d, a->d, b->d, &a->x, false);
+    } else if (glimdd_xmask_is_zero(&a->x)) {
         for (uint32_t j = 0; j < M; j++) dst->d[j] = (glimdd_dig_t)zn_add(Z, a->d[j], b->d[j]);
     } else {
         const glimdd_frame_t f = glimdd_scratch_open();
@@ -168,7 +267,10 @@ xel_inv(const glimdd_zn_t *Z, glimdd_xel_t *dst, const glimdd_xel_t *a)
     const uint32_t M = glimdd_level_M(a->level);
     const glimdd_xmask_t x = a->x;
     uint32_t p = 2 * Z->N - a->p;
-    if (glimdd_xmask_is_zero(&x)) {
+    if (glimdd_sets_k0()) {
+        /* With x = 0 too: Psi(-d, x) and Phi(-d, x) in one pass. */
+        p += 2 * k0_pass(Z, a->level, dst->d, NULL, a->d, &x, true);
+    } else if (glimdd_xmask_is_zero(&x)) {
         for (uint32_t j = 0; j < M; j++) dst->d[j] = (glimdd_dig_t)zn_neg(Z, a->d[j]);
     } else {
         const glimdd_frame_t f = glimdd_scratch_open();
@@ -233,10 +335,10 @@ xel_elem_row(const glimdd_xel_t *e, glimdd_dig_t *row)
 }
 
 uint32_t
-xel_chibit(uint32_t level, uint32_t col, const glimdd_xmask_t *r)
+xel_chibit_sparse(uint32_t level, uint32_t col, const glimdd_xmask_t *r)
 {
     glimdd_set_t a;
-    glimdd_col_set(level, col, &a);
+    glimdd_col_set_sparse(level, col, &a);
     uint32_t bit = 0;
     for (uint32_t i = 0; i < a.r; i++) bit ^= glimdd_xmask_has(r, a.a[i]) ? 1 : 0;
     return bit;
@@ -279,10 +381,16 @@ xel_tensor(glimdd_xel_t *dst, const glimdd_xel_t *e)
     const uint32_t l = dst->level, k = glimdd_sets_k(), n = glimdd_sets_n();
     assert(e->level == l + 1 && l < n);
     assert(xmask_inside(&e->x, e->level));
-    memset(dst->d, 0, (size_t)glimdd_level_M(l) * sizeof(glimdd_dig_t));
-    for (uint32_t r = 1; r <= k + 1; r++)
-        memcpy(dst->d + block_rest(l, r), e->d + glimdd_level_off(l + 1, r),
-               (size_t)glimdd_binom(n - l - 1, r) * sizeof(glimdd_dig_t));
+    if (glimdd_sets_k0()) {
+        /* The qubit l, then those of level l + 1. */
+        dst->d[0] = 0;
+        memcpy(dst->d + 1, e->d, (size_t)glimdd_level_M(l + 1) * sizeof(glimdd_dig_t));
+    } else {
+        memset(dst->d, 0, (size_t)glimdd_level_M(l) * sizeof(glimdd_dig_t));
+        for (uint32_t r = 1; r <= k + 1; r++)
+            memcpy(dst->d + block_rest(l, r), e->d + glimdd_level_off(l + 1, r),
+                   (size_t)glimdd_binom(n - l - 1, r) * sizeof(glimdd_dig_t));
+    }
     dst->p = e->p;
     dst->x = e->x;
 }
@@ -293,11 +401,17 @@ xel_ctl(glimdd_xel_t *dst, const glimdd_xel_t *g)
     const uint32_t l = dst->level, k = glimdd_sets_k(), n = glimdd_sets_n();
     assert(g->level == l + 1 && l < n);
     assert(xel_in_Dk1(g));
-    memset(dst->d, 0, (size_t)glimdd_level_M(l) * sizeof(glimdd_dig_t));
-    for (uint32_t r = 2; r <= k + 1; r++)
-        memcpy(dst->d + glimdd_level_off(l, r), g->d + glimdd_level_off(l + 1, r - 1),
-               (size_t)glimdd_binom(n - l - 1, r - 1) * sizeof(glimdd_dig_t));
-    dst->d[glimdd_level_off(l, 1)] = (glimdd_dig_t)(g->p / 2);
+    if (glimdd_sets_k0()) {
+        /* g has no digit, as all are top digits: its phase on {l}, and nothing else. */
+        dst->d[0] = (glimdd_dig_t)(g->p / 2);
+        memset(dst->d + 1, 0, (size_t)glimdd_level_M(l + 1) * sizeof(glimdd_dig_t));
+    } else {
+        memset(dst->d, 0, (size_t)glimdd_level_M(l) * sizeof(glimdd_dig_t));
+        for (uint32_t r = 2; r <= k + 1; r++)
+            memcpy(dst->d + glimdd_level_off(l, r), g->d + glimdd_level_off(l + 1, r - 1),
+                   (size_t)glimdd_binom(n - l - 1, r - 1) * sizeof(glimdd_dig_t));
+        dst->d[glimdd_level_off(l, 1)] = (glimdd_dig_t)(g->p / 2);
+    }
     dst->p = 0;
     memset(&dst->x, 0, sizeof(dst->x));
 }
@@ -312,6 +426,13 @@ xel_node_row(const glimdd_zn_t *Z, uint32_t level, const glimdd_dig_t *u, const 
     for (uint32_t j = 0; j < glimdd_level_T(l + 1); j++) assert(zn_red(Z, g[j]) == 0);
 #endif
     const uint32_t Mc = glimdd_level_M(l + 1);
+    if (glimdd_sets_k0()) {
+        /* g's phase on {l}, u's digits after it, and u's phase last. */
+        out[0] = (glimdd_dig_t)zn_red(Z, g[Mc]);
+        lanes_red(Z, out + 1, u, Mc);
+        out[Mc + 1] = (glimdd_dig_t)zn_red(Z, u[Mc]);
+        return;
+    }
     for (uint32_t r = 1; r <= k + 1; r++) {
         lanes_red(Z, out + block_rest(l, r), u + glimdd_level_off(l + 1, r), glimdd_binom(n - l - 1, r));
         if (r >= 2)
@@ -328,14 +449,20 @@ xel_split(const glimdd_xel_t *g, uint32_t *xtop, glimdd_xel_t *A, glimdd_xel_t *
     assert(l < n && A->level == l + 1 && gt->level == l + 1);
     assert(xmask_inside(&g->x, l));
     memset(gt->d, 0, (size_t)glimdd_level_M(l + 1) * sizeof(glimdd_dig_t));
-    for (uint32_t r = 1; r <= k + 1; r++) {
-        memcpy(A->d + glimdd_level_off(l + 1, r), g->d + block_rest(l, r),
-               (size_t)glimdd_binom(n - l - 1, r) * sizeof(glimdd_dig_t));
-        if (r >= 2)
-            memcpy(gt->d + glimdd_level_off(l + 1, r - 1), g->d + glimdd_level_off(l, r),
-                   (size_t)glimdd_binom(n - l - 1, r - 1) * sizeof(glimdd_dig_t));
+    if (glimdd_sets_k0()) {
+        /* A has the digits past {l}; gt, with no digit, has the one on {l} as its phase. */
+        memcpy(A->d, g->d + 1, (size_t)glimdd_level_M(l + 1) * sizeof(glimdd_dig_t));
+        gt->p = 2 * (uint32_t)g->d[0];
+    } else {
+        for (uint32_t r = 1; r <= k + 1; r++) {
+            memcpy(A->d + glimdd_level_off(l + 1, r), g->d + block_rest(l, r),
+                   (size_t)glimdd_binom(n - l - 1, r) * sizeof(glimdd_dig_t));
+            if (r >= 2)
+                memcpy(gt->d + glimdd_level_off(l + 1, r - 1), g->d + glimdd_level_off(l, r),
+                       (size_t)glimdd_binom(n - l - 1, r - 1) * sizeof(glimdd_dig_t));
+        }
+        gt->p = 2 * (uint32_t)g->d[glimdd_level_off(l, 1)];
     }
-    gt->p = 2 * (uint32_t)g->d[glimdd_level_off(l, 1)];
     memset(&gt->x, 0, sizeof(gt->x));
 
     const uint32_t top = glimdd_xmask_has(&g->x, l) ? 1 : 0;
@@ -351,6 +478,16 @@ xel_apply_basis(const glimdd_zn_t *Z, const glimdd_xel_t *e, uint64_t *bits)
     assert(xel_ok(Z, e));
     const uint32_t M = glimdd_level_M(e->level);
     uint64_t sum = 0;
+    if (glimdd_sets_k0()) {
+        const glimdd_dig_t *d = e->d;
+        for (uint32_t base = 0; base < M; base += 64) {
+            uint64_t b = k0_bits(bits, e->level + base);
+            const uint32_t end = M - base < 64 ? M : base + 64;
+            for (uint32_t c = base; c < end; c++, b >>= 1) sum += d[c] & (0u - (uint32_t)(b & 1));
+        }
+        for (uint32_t i = 0; i < LIMDD_PAULI_WORDS; i++) bits[i] ^= e->x.w[i];
+        return (uint32_t)(sum % Z->N);
+    }
     for (uint32_t c = 0; c < M; c++) {
         if (e->d[c] == 0) continue;
         glimdd_set_t a;

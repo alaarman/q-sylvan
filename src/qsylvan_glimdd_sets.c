@@ -16,10 +16,9 @@
 
 /*
  * The set codec of qsylvan_glimdd_sets.h. The tables are static and of fixed size, so
- * nothing is allocated and nothing can leak. They are written by glimdd_sets_init and
- * glimdd_sets_quit only, between sessions, and only read otherwise, so that no worker
- * ever writes their cache lines. They take lines of their own, so that no mutable static
- * of another file shares one with them.
+ * nothing is allocated and nothing can leak. Their block, glimdd_sets_tables, is in the
+ * header, which says who writes it and when, with the accessors that are inline and the k0
+ * algebra's column maps.
  */
 
 #include <assert.h>
@@ -39,17 +38,9 @@
 /* M_0 is below this, so that a column and the phase's column fit 32 bits. */
 #define SETS_MAX_COLUMNS (UINT64_C(1) << 31)
 
-typedef struct SYLVAN_ALIGN(SYLVAN_SHARING_PAD) {
-    bool     ready;
-    uint32_t n, k;
-    uint32_t binom[GLIMDD_SET_MAX + 1][256];    /* binom[j][i] = C(i, j), a column in a row */
-    uint32_t off[256][GLIMDD_SET_MAX + 1];      /* off[l][r] = off_l(r); off[l][0] = M_l */
-} sets_tables_t;
+glimdd_sets_tables_t glimdd_sets_tables;
 
-_Static_assert(_Alignof(sets_tables_t) == SYLVAN_SHARING_PAD && sizeof(sets_tables_t) % SYLVAN_SHARING_PAD == 0,
-               "the tables share no line");
-
-static sets_tables_t sets;
+static glimdd_sets_tables_t *const sets = &glimdd_sets_tables;
 
 void
 glimdd_sets_init(uint32_t n, uint32_t k)
@@ -75,68 +66,57 @@ glimdd_sets_init(uint32_t n, uint32_t k)
         exit(1);
     }
 
-    /* Every C(i, j) with j >= 1 is one term of some M_l <= M_0, and C(i, 0) = 1. */
-    memset(&sets, 0, sizeof(sets));
-    sets.n = n;
-    sets.k = k;
-    sets.binom[0][0] = 1;
+    /* Every C(i, j) with j >= 1 is one term of some M_l <= M_0, and C(i, 0) = 1. The memset clears the k0 flag. */
+    memset(sets, 0, sizeof(*sets));
+    sets->n = n;
+    sets->k = k;
+    sets->binom[0][0] = 1;
     for (uint32_t i = 1; i <= n; i++) {
-        sets.binom[0][i] = 1;
-        for (uint32_t j = 1; j <= k + 1; j++) sets.binom[j][i] = sets.binom[j - 1][i - 1] + sets.binom[j][i - 1];
+        sets->binom[0][i] = 1;
+        for (uint32_t j = 1; j <= k + 1; j++) sets->binom[j][i] = sets->binom[j - 1][i - 1] + sets->binom[j][i - 1];
     }
     for (uint32_t l = 0; l <= n; l++) {
         /* off[l][k + 1] = 0 */
-        for (uint32_t r = k + 1; r >= 1; r--) sets.off[l][r - 1] = sets.off[l][r] + sets.binom[r][n - l];
+        for (uint32_t r = k + 1; r >= 1; r--) sets->off[l][r - 1] = sets->off[l][r] + sets->binom[r][n - l];
     }
-    sets.ready = true;
+    sets->ready = true;
 }
 
 void
 glimdd_sets_quit(void)
 {
-    sets.ready = false;
+    sets->ready = false;
+    sets->k0 = false;
 }
 
-uint32_t
-glimdd_sets_n(void)
+void
+glimdd_sets_k0_on(void)
 {
-    assert(sets.ready);
-    return sets.n;
+    if (!sets->ready || sets->k != 0) {
+        fprintf(stderr, "sylvan: glimdd's k0 algebra takes the tables of a k = 0 session\n");
+        exit(1);
+    }
+    sets->k0 = true;
 }
 
-uint32_t
-glimdd_sets_k(void)
+void
+glimdd_sets_k0_off(void)
 {
-    assert(sets.ready);
-    return sets.k;
+    sets->k0 = false;
 }
 
 uint32_t
 glimdd_binom(uint32_t i, uint32_t j)
 {
-    assert(sets.ready && i <= sets.n && j <= sets.k + 1);
-    return sets.binom[j][i];
-}
-
-uint32_t
-glimdd_level_M(uint32_t level)
-{
-    assert(sets.ready && level <= sets.n);
-    return sets.off[level][0];
-}
-
-uint32_t
-glimdd_level_T(uint32_t level)
-{
-    assert(sets.ready && level <= sets.n);
-    return sets.off[level][sets.k];     /* only block k+1 lies before block k */
+    assert(sets->ready && i <= sets->n && j <= sets->k + 1);
+    return sets->binom[j][i];
 }
 
 uint32_t
 glimdd_level_off(uint32_t level, uint32_t r)
 {
-    assert(sets.ready && level <= sets.n && r <= sets.k + 1);
-    return sets.off[level][r];
+    assert(sets->ready && level <= sets->n && r <= sets->k + 1);
+    return sets->off[level][r];
 }
 
 #ifndef NDEBUG
@@ -144,8 +124,8 @@ glimdd_level_off(uint32_t level, uint32_t r)
 static bool
 sets_valid(uint32_t level, const glimdd_set_t *a)
 {
-    if (a->r < 1 || a->r > sets.k + 1) return false;
-    if (a->a[0] < level || a->a[a->r - 1] >= sets.n) return false;
+    if (a->r < 1 || a->r > sets->k + 1) return false;
+    if (a->a[0] < level || a->a[a->r - 1] >= sets->n) return false;
     for (uint32_t i = 1; i < a->r; i++)
         if (a->a[i - 1] >= a->a[i]) return false;
     return true;
@@ -153,26 +133,26 @@ sets_valid(uint32_t level, const glimdd_set_t *a)
 #endif
 
 uint32_t
-glimdd_set_col(uint32_t level, const glimdd_set_t *a)
+glimdd_set_col_sparse(uint32_t level, const glimdd_set_t *a)
 {
-    assert(sets.ready && level <= sets.n);
+    assert(sets->ready && level <= sets->n);
     assert(sets_valid(level, a));
     const uint32_t r = a->r;
     uint32_t rho = 0;
-    for (uint32_t i = 0; i < r; i++) rho += sets.binom[r - i][sets.n - 1 - a->a[i]];
+    for (uint32_t i = 0; i < r; i++) rho += sets->binom[r - i][sets->n - 1 - a->a[i]];
     /* off_l(r) + C(n-l, r) = off_l(r-1) */
-    return sets.off[level][r - 1] - 1 - rho;
+    return sets->off[level][r - 1] - 1 - rho;
 }
 
 void
-glimdd_col_set(uint32_t level, uint32_t c, glimdd_set_t *a)
+glimdd_col_set_sparse(uint32_t level, uint32_t c, glimdd_set_t *a)
 {
-    assert(sets.ready && level <= sets.n);
-    assert(c < sets.off[level][0]);
-    const uint32_t *off = sets.off[level];
+    assert(sets->ready && level <= sets->n);
+    assert(c < sets->off[level][0]);
+    const uint32_t *off = sets->off[level];
 
     /* Block r holds c iff off[r] <= c < off[r-1]. An empty block holds nothing. */
-    uint32_t r = sets.k + 1;
+    uint32_t r = sets->k + 1;
     while (c >= off[r - 1]) r--;
     a->r = (uint8_t)r;
 
@@ -180,17 +160,17 @@ glimdd_col_set(uint32_t level, uint32_t c, glimdd_set_t *a)
      * Each b_i is the largest b with C(b, r-i) <= the rest of rho, and b >= r-i-1 has
      * C(b, r-i) = 0 at its lower end. It lies below the b_i before it, and b_0 in Q_l. */
     uint32_t rho = off[r - 1] - 1 - c;
-    uint32_t hi = sets.n - level - 1;
+    uint32_t hi = sets->n - level - 1;
     for (uint32_t i = 0; i < r; i++) {
         const uint32_t j = r - i;
-        const uint32_t *binom = sets.binom[j];
+        const uint32_t *binom = sets->binom[j];
         uint32_t lo = j - 1;
         while (lo < hi) {
             const uint32_t mid = lo + (hi - lo + 1) / 2;
             if (binom[mid] <= rho) lo = mid;
             else hi = mid - 1;
         }
-        a->a[i] = (uint8_t)(sets.n - 1 - lo);
+        a->a[i] = (uint8_t)(sets->n - 1 - lo);
         rho -= binom[lo];
         hi = lo - 1;    /* at j = 1 it wraps, and is not read again */
     }

@@ -435,6 +435,17 @@ sylvan_test_warnings(test_limdd_gen_opsgc)
 add_test(NAME test_limdd_gen_opsgc COMMAND test_limdd_gen_opsgc)
 set_tests_properties(test_limdd_gen_opsgc PROPERTIES TIMEOUT 1500)
 
+# Milestone M8 of the generalised LIMDD, its algebras (design_m8.md 6.1): the k0 algebra against
+# sparse, bit for bit, on the set codec and the elements.
+add_executable(test_glimdd_algebra)
+target_sources(test_glimdd_algebra PRIVATE test_glimdd_algebra.c)
+target_link_libraries(test_glimdd_algebra PRIVATE qsylvan::sylvan)
+target_compile_features(test_glimdd_algebra PRIVATE c_std_11)
+sylvan_test_warnings(test_glimdd_algebra)
+
+add_test(NAME test_glimdd_algebra COMMAND test_glimdd_algebra)
+set_tests_properties(test_glimdd_algebra PROPERTIES TIMEOUT 1500)
+
 # ── Q-Sylvan QMDD tests ──────────────────────────────────────────────────────
 
 foreach(_qmdd_test
