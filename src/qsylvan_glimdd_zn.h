@@ -24,6 +24,17 @@
  * can reach 2 (N - 1)^2, about 2^33, which zn_red refuses. A multiplier that is
  * not a lane (a quotient, N / p, a coefficient of zn_xgcd) is first brought into
  * [0, N). Nothing here allocates or has state, and nothing is shared.
+ *
+ * The lane kernels (zn_reduce_lanes, zn_axpy, zn_scale, zn_combine2) branch once
+ * per call. Where N is a power of two they run a plain loop under the mask, with
+ * every product formed in uint32: two uint16 lanes would promote to int, and
+ * 65535 * 65535 overflows an int. A uint32 sum that wraps is still right, as N
+ * divides 2^32. Such a loop has no per-lane branch, and the compiler vectorises
+ * it. Any other N takes Lemire's fastmod per product, the reduction of zn_red.
+ * The values are those of the per-lane ops in every case. Two rows passed to one
+ * kernel do not overlap (restrict; a Debug build checks it), and every lane and
+ * multiplier given to zn_axpy, zn_scale and zn_combine2 lies in [0, N) (also
+ * checked in Debug, before the loop).
  */
 
 #ifndef QSYLVAN_GLIMDD_ZN_H
@@ -44,6 +55,13 @@ typedef uint16_t glimdd_dig_t;
 
 /* The product of fastmod; GCC flags a bare __int128 under -Wpedantic. */
 __extension__ typedef unsigned __int128 glimdd_u128_t;
+
+/* The kernels' rows do not overlap; C++ has no restrict, and loses only the hint. */
+#ifdef __cplusplus
+#define GLIMDD_ZN_RESTRICT
+#else
+#define GLIMDD_ZN_RESTRICT restrict
+#endif
 
 /** The ring Z_N. N = 1 is no prime power here: it has p = 0, and no nonzero entry. */
 typedef struct {
@@ -113,6 +131,14 @@ zn_red(const glimdd_zn_t *Z, uint64_t v)
     return (uint32_t)(((glimdd_u128_t)low * Z->N) >> 64);
 }
 
+/* zn_red's fastmod with the ring's fields in hand, for v < 2^32: the kernels' loop over any N. */
+static inline uint32_t
+zn_fastmod(uint64_t rcp, uint32_t N, uint64_t v)
+{
+    const uint64_t low = rcp * v;
+    return (uint32_t)(((glimdd_u128_t)low * N) >> 64);
+}
+
 /** a b, for a, b in [0, N). */
 static inline uint32_t
 zn_mul(const glimdd_zn_t *Z, uint32_t a, uint32_t b)
@@ -146,40 +172,106 @@ zn_neg(const glimdd_zn_t *Z, uint32_t a)
     return a == 0 ? 0 : Z->N - a;
 }
 
+#ifndef NDEBUG
+/* The kernels' preconditions, for their Debug asserts: n lanes of r in [0, N); two runs of n lanes apart. */
+static inline int
+zn_lanes_ok(const glimdd_zn_t *Z, const glimdd_dig_t *r, size_t n)
+{
+    for (size_t j = 0; j < n; j++)
+        if (r[j] >= Z->N) return 0;
+    return 1;
+}
+
+static inline int
+zn_lanes_apart(const glimdd_dig_t *a, const glimdd_dig_t *b, size_t n)
+{
+    const uintptr_t pa = (uintptr_t)a, pb = (uintptr_t)b, len = (uintptr_t)n * sizeof(glimdd_dig_t);
+    return n == 0 || pa + len <= pb || pb + len <= pa;
+}
+#endif
+
 /** Brings the n lanes of r into [0, N): a lane can hold more than an entry. */
 static inline void
 zn_reduce_lanes(const glimdd_zn_t *Z, glimdd_dig_t *r, size_t n)
 {
-    for (size_t j = 0; j < n; j++) r[j] = (glimdd_dig_t)zn_red(Z, r[j]);
+    const uint32_t mask = Z->mask;
+    if (mask != 0) {
+        for (size_t j = 0; j < n; j++) r[j] = (glimdd_dig_t)(r[j] & mask);
+        return;
+    }
+    const uint32_t N = Z->N;
+    const uint64_t rcp = Z->rcp;
+    for (size_t j = 0; j < n; j++) r[j] = (glimdd_dig_t)zn_fastmod(rcp, N, r[j]);
 }
 
-/** dst -= t src, over n lanes, for t in [0, N). */
+/** dst -= t src, over n lanes, for t in [0, N); dst and src do not overlap. */
 static inline void
-zn_axpy(const glimdd_zn_t *Z, glimdd_dig_t *dst, uint32_t t, const glimdd_dig_t *src, size_t n)
+zn_axpy(const glimdd_zn_t *Z, glimdd_dig_t *GLIMDD_ZN_RESTRICT dst, uint32_t t,
+        const glimdd_dig_t *GLIMDD_ZN_RESTRICT src, size_t n)
 {
-    for (size_t j = 0; j < n; j++)
-        dst[j] = (glimdd_dig_t)zn_sub(Z, dst[j], zn_mul(Z, t, src[j]));
+    assert(t < Z->N && zn_lanes_apart(dst, src, n));
+    assert(zn_lanes_ok(Z, dst, n) && zn_lanes_ok(Z, src, n));
+    const uint32_t mask = Z->mask;
+    if (mask != 0) {
+        for (size_t j = 0; j < n; j++) {
+            const uint32_t d = dst[j], b = src[j];
+            dst[j] = (glimdd_dig_t)((d - t * b) & mask);
+        }
+        return;
+    }
+    const uint32_t N = Z->N;
+    const uint64_t rcp = Z->rcp;
+    for (size_t j = 0; j < n; j++) {
+        const uint32_t d = dst[j], p = zn_fastmod(rcp, N, (uint64_t)t * src[j]);
+        dst[j] = (glimdd_dig_t)(d >= p ? d - p : d + N - p);
+    }
 }
 
 /** r *= a, over n lanes, for a in [0, N). */
 static inline void
 zn_scale(const glimdd_zn_t *Z, glimdd_dig_t *r, uint32_t a, size_t n)
 {
-    for (size_t j = 0; j < n; j++) r[j] = (glimdd_dig_t)zn_mul(Z, a, r[j]);
+    assert(a < Z->N && zn_lanes_ok(Z, r, n));
+    const uint32_t mask = Z->mask;
+    if (mask != 0) {
+        for (size_t j = 0; j < n; j++) {
+            const uint32_t b = r[j];
+            r[j] = (glimdd_dig_t)((a * b) & mask);
+        }
+        return;
+    }
+    const uint32_t N = Z->N;
+    const uint64_t rcp = Z->rcp;
+    for (size_t j = 0; j < n; j++) r[j] = (glimdd_dig_t)zn_fastmod(rcp, N, (uint64_t)a * r[j]);
 }
 
 /**
  * (x, y) <- (s x + t y, u x + v y) over n lanes, both from the old lanes, for
- * s, t, u, v in [0, N): the simultaneous step of a merge.
+ * s, t, u, v in [0, N): the simultaneous step of a merge. x and y do not overlap.
  */
 static inline void
-zn_combine2(const glimdd_zn_t *Z, glimdd_dig_t *x, glimdd_dig_t *y, uint32_t s, uint32_t t,
-            uint32_t u, uint32_t v, size_t n)
+zn_combine2(const glimdd_zn_t *Z, glimdd_dig_t *GLIMDD_ZN_RESTRICT x, glimdd_dig_t *GLIMDD_ZN_RESTRICT y,
+            uint32_t s, uint32_t t, uint32_t u, uint32_t v, size_t n)
 {
+    assert(s < Z->N && t < Z->N && u < Z->N && v < Z->N && zn_lanes_apart(x, y, n));
+    assert(zn_lanes_ok(Z, x, n) && zn_lanes_ok(Z, y, n));
+    const uint32_t mask = Z->mask;
+    if (mask != 0) {
+        for (size_t j = 0; j < n; j++) {
+            const uint32_t a = x[j], b = y[j];
+            x[j] = (glimdd_dig_t)((s * a + t * b) & mask);
+            y[j] = (glimdd_dig_t)((u * a + v * b) & mask);
+        }
+        return;
+    }
+    const uint32_t N = Z->N;
+    const uint64_t rcp = Z->rcp;
     for (size_t j = 0; j < n; j++) {
         const uint32_t a = x[j], b = y[j];
-        x[j] = (glimdd_dig_t)zn_add(Z, zn_mul(Z, s, a), zn_mul(Z, t, b));
-        y[j] = (glimdd_dig_t)zn_add(Z, zn_mul(Z, u, a), zn_mul(Z, v, b));
+        const uint32_t sa = zn_fastmod(rcp, N, (uint64_t)s * a), tb = zn_fastmod(rcp, N, (uint64_t)t * b);
+        const uint32_t ua = zn_fastmod(rcp, N, (uint64_t)u * a), vb = zn_fastmod(rcp, N, (uint64_t)v * b);
+        x[j] = (glimdd_dig_t)(sa + tb >= N ? sa + tb - N : sa + tb);
+        y[j] = (glimdd_dig_t)(ua + vb >= N ? ua + vb - N : ua + vb);
     }
 }
 

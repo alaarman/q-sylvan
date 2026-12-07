@@ -29,9 +29,15 @@
  *       untouched. The same on rings other than Z_q, which the routines take as given. The k0
  *       flag cleared by every glimdd_sets_init and by glimdd_sets_quit; a session that asks for
  *       k0 runs it, and its quit clears it; the refusals of k0, in forked children.
+ *   B   the lane kernels of qsylvan_glimdd_zn.h (zn_reduce_lanes, zn_scale, zn_axpy, zn_combine2),
+ *       which split once per call on the mask under every algebra, against M7's per-lane loops,
+ *       copied here, and against uint64 arithmetic modulo N: N in {1..17, 32, 64, 2^15, 49152,
+ *       65521, 65535, 2^16}, lengths 0 to 130 at 8 offsets, the second row at another offset;
+ *       lanes random, N - 1 and N - 2 with multipliers N - 1 and N - 2, or multipliers 0, 1 and
+ *       N - 1; exact-size heap blocks, the lanes around each row untouched.
  *
  * For runs by hand; the defaults are what ctest runs. GLIMDD_TEST_SEED and GLIMDD_TEST_SCALE (a
- * factor on the random cases) go deeper, and GLIMDD_TEST_PARTS ("a") runs some of the parts.
+ * factor on the random cases) go deeper, and GLIMDD_TEST_PARTS ("a,b") runs some of the parts.
  */
 
 #include <inttypes.h>
@@ -641,6 +647,235 @@ part_a(void)
     return 0;
 }
 
+/* --- Part B: the lane kernels of qsylvan_glimdd_zn.h against M7's per-lane loops ------------- */
+
+/*
+ * The kernels as milestone M7 had them, one zn_red, zn_mul, zn_add or zn_sub per lane, before each one split once on
+ * the mask. Part B's oracle, with plain uint64 arithmetic modulo N beside it.
+ */
+static void
+m7_reduce_lanes(const glimdd_zn_t *Z, glimdd_dig_t *r, size_t n)
+{
+    for (size_t j = 0; j < n; j++) r[j] = (glimdd_dig_t)zn_red(Z, r[j]);
+}
+
+static void
+m7_axpy(const glimdd_zn_t *Z, glimdd_dig_t *dst, uint32_t t, const glimdd_dig_t *src, size_t n)
+{
+    for (size_t j = 0; j < n; j++)
+        dst[j] = (glimdd_dig_t)zn_sub(Z, dst[j], zn_mul(Z, t, src[j]));
+}
+
+static void
+m7_scale(const glimdd_zn_t *Z, glimdd_dig_t *r, uint32_t a, size_t n)
+{
+    for (size_t j = 0; j < n; j++) r[j] = (glimdd_dig_t)zn_mul(Z, a, r[j]);
+}
+
+static void
+m7_combine2(const glimdd_zn_t *Z, glimdd_dig_t *x, glimdd_dig_t *y, uint32_t s, uint32_t t, uint32_t u, uint32_t v,
+            size_t n)
+{
+    for (size_t j = 0; j < n; j++) {
+        const uint32_t a = x[j], b = y[j];
+        x[j] = (glimdd_dig_t)zn_add(Z, zn_mul(Z, s, a), zn_mul(Z, t, b));
+        y[j] = (glimdd_dig_t)zn_add(Z, zn_mul(Z, u, a), zn_mul(Z, v, b));
+    }
+}
+
+/* The lanes before and after a kernel's run, which it must leave as they were. */
+static const glimdd_dig_t b_fill = 0x5a5a;
+
+static void *
+b_alloc(size_t bytes)
+{
+    void *p = malloc(bytes > 0 ? bytes : 1);
+    if (p == NULL) {
+        fprintf(stderr, "part B: out of memory\n");
+        exit(1);
+    }
+    return p;
+}
+
+/*
+ * One block of off + n + CANARY lanes, exactly that size on the heap so that a sanitizer sees a lane past it: b_fill
+ * before and after the n lanes at off. Those are any 16-bit values (raw), or entries: edge at kind 1, else random.
+ */
+static glimdd_dig_t *
+b_block(uint64_t *rng, uint32_t N, size_t n, size_t off, int kind, bool raw, glimdd_dig_t edge)
+{
+    glimdd_dig_t *b = (glimdd_dig_t *)b_alloc((off + n + CANARY) * sizeof(glimdd_dig_t));
+    for (size_t j = 0; j < off + n + CANARY; j++) b[j] = b_fill;
+    for (size_t j = off; j < off + n; j++) {
+        if (raw)
+            b[j] = kind == 1 ? (glimdd_dig_t)0xffff : (glimdd_dig_t)rnd_below(rng, UINT64_C(1) << 16);
+        else
+            b[j] = kind == 1 ? edge : (glimdd_dig_t)rnd_below(rng, N);
+    }
+    return b;
+}
+
+static glimdd_dig_t *
+b_copy(const glimdd_dig_t *b, size_t count)
+{
+    glimdd_dig_t *c = (glimdd_dig_t *)b_alloc(count * sizeof(glimdd_dig_t));
+    memcpy(c, b, count * sizeof(glimdd_dig_t));
+    return c;
+}
+
+/* A multiplier in [0, N): random (kind 0), N - 1 (kind 1), one of 0, 1, N - 1 (kind 2), or N - 2 (kind 3). */
+static uint32_t
+b_mult(uint64_t *rng, uint32_t N, int kind)
+{
+    if (kind == 1) return N - 1;
+    if (kind == 3) return N >= 2 ? N - 2 : 0;
+    if (kind == 2) {
+        const uint32_t pick = (uint32_t)rnd_below(rng, 3);
+        return pick == 0 ? 0 : pick == 1 ? 1 % N : N - 1;
+    }
+    return (uint32_t)rnd_below(rng, N);
+}
+
+/*
+ * Whether the kernel's block k equals M7's block m on all its lanes, the n lanes at off equal want (the uint64
+ * oracle), and the lanes outside them are still b_fill.
+ */
+static bool
+b_same(const glimdd_dig_t *k, const glimdd_dig_t *m, const uint64_t *want, size_t off, size_t n)
+{
+    if (memcmp(k, m, (off + n + CANARY) * sizeof(glimdd_dig_t)) != 0) return false;
+    for (size_t j = 0; j < off + n + CANARY; j++) {
+        if (j >= off && j < off + n) {
+            if (k[j] != want[j - off]) return false;
+        } else if (k[j] != b_fill) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/*
+ * The four kernels on n lanes at off, the second row of zn_axpy and zn_combine2 at another offset, on lanes and
+ * multipliers of a kind: random, N - 1 and N - 2 (at 2^16 the products 65535 * 65535), or 0, 1 and N - 1.
+ */
+static int
+b_case(uint64_t *rng, const glimdd_zn_t *Z, size_t n, size_t off, int kind)
+{
+    const uint32_t N = Z->N;
+    const size_t off2 = (off + 3) % 8, cnt = off + n + CANARY, cnt2 = off2 + n + CANARY;
+    const glimdd_dig_t e1 = (glimdd_dig_t)(N - 1), e2 = (glimdd_dig_t)(N >= 2 ? N - 2 : 0);
+    uint64_t *want = (uint64_t *)b_alloc(n * sizeof(uint64_t));
+    uint64_t *want2 = (uint64_t *)b_alloc(n * sizeof(uint64_t));
+    const char *bad = NULL;
+
+    /* zn_reduce_lanes, on any 16-bit lanes. */
+    glimdd_dig_t *r0 = b_block(rng, N, n, off, kind, true, 0);
+    glimdd_dig_t *rk = b_copy(r0, cnt);
+    glimdd_dig_t *rm = b_copy(r0, cnt);
+    zn_reduce_lanes(Z, rk + off, n);
+    m7_reduce_lanes(Z, rm + off, n);
+    for (size_t j = 0; j < n; j++) want[j] = (uint64_t)r0[off + j] % N;
+    if (!b_same(rk, rm, want, off, n)) bad = "zn_reduce_lanes";
+    free(r0);
+    free(rk);
+    free(rm);
+
+    /* zn_scale */
+    const uint32_t a = b_mult(rng, N, kind);
+    glimdd_dig_t *s0 = b_block(rng, N, n, off, kind, false, e1);
+    glimdd_dig_t *sk = b_copy(s0, cnt);
+    glimdd_dig_t *sm = b_copy(s0, cnt);
+    zn_scale(Z, sk + off, a, n);
+    m7_scale(Z, sm + off, a, n);
+    for (size_t j = 0; j < n; j++) want[j] = (uint64_t)a * s0[off + j] % N;
+    if (bad == NULL && !b_same(sk, sm, want, off, n)) bad = "zn_scale";
+    free(s0);
+    free(sk);
+    free(sm);
+
+    /* zn_axpy: dst -= t src, src at the other offset. */
+    const uint32_t t = b_mult(rng, N, kind);
+    glimdd_dig_t *d0 = b_block(rng, N, n, off, kind, false, e1);
+    glimdd_dig_t *x0 = b_block(rng, N, n, off2, kind, false, e2);
+    glimdd_dig_t *dk = b_copy(d0, cnt);
+    glimdd_dig_t *dm = b_copy(d0, cnt);
+    glimdd_dig_t *xk = b_copy(x0, cnt2);
+    zn_axpy(Z, dk + off, t, xk + off2, n);
+    m7_axpy(Z, dm + off, t, x0 + off2, n);
+    for (size_t j = 0; j < n; j++) want[j] = ((uint64_t)d0[off + j] + N - (uint64_t)t * x0[off2 + j] % N) % N;
+    if (bad == NULL && !b_same(dk, dm, want, off, n)) bad = "zn_axpy";
+    if (bad == NULL && memcmp(xk, x0, cnt2 * sizeof(glimdd_dig_t)) != 0) bad = "zn_axpy's source";
+    free(d0);
+    free(x0);
+    free(dk);
+    free(dm);
+    free(xk);
+
+    /* zn_combine2: (x, y) <- (s x + t y, u x + v y), y at the other offset. */
+    const uint32_t ms = b_mult(rng, N, kind);
+    const uint32_t mt = b_mult(rng, N, kind == 1 ? 3 : kind);
+    const uint32_t mu = b_mult(rng, N, kind);
+    const uint32_t mv = b_mult(rng, N, kind == 1 ? 3 : kind);
+    glimdd_dig_t *p0 = b_block(rng, N, n, off, kind, false, e1);
+    glimdd_dig_t *q0 = b_block(rng, N, n, off2, kind, false, e2);
+    glimdd_dig_t *pk = b_copy(p0, cnt);
+    glimdd_dig_t *pm = b_copy(p0, cnt);
+    glimdd_dig_t *qk = b_copy(q0, cnt2);
+    glimdd_dig_t *qm = b_copy(q0, cnt2);
+    zn_combine2(Z, pk + off, qk + off2, ms, mt, mu, mv, n);
+    m7_combine2(Z, pm + off, qm + off2, ms, mt, mu, mv, n);
+    for (size_t j = 0; j < n; j++) {
+        const uint64_t xa = p0[off + j], yb = q0[off2 + j];
+        want[j] = (ms * xa + mt * yb) % N;
+        want2[j] = (mu * xa + mv * yb) % N;
+    }
+    if (bad == NULL && !b_same(pk, pm, want, off, n)) bad = "zn_combine2's x";
+    if (bad == NULL && !b_same(qk, qm, want2, off2, n)) bad = "zn_combine2's y";
+    free(p0);
+    free(q0);
+    free(pk);
+    free(pm);
+    free(qk);
+    free(qm);
+    free(want);
+    free(want2);
+
+    if (bad != NULL) {
+        fprintf(stderr, "part B: %s differs at N = %u, n = %zu, offset %zu, kind %d\n", bad, N, n, off, kind);
+        return 1;
+    }
+    return 0;
+}
+
+static int
+part_b(void)
+{
+    static const uint32_t Ns[] = { 1,  2,  3,  4,  5,  6,  7,        8,     9,     10,    11,    12,
+                                   13, 14, 15, 16, 17, 32, 64, 1u << 15, 49152, 65521, 65535, 1u << 16 };
+    const size_t nN = sizeof(Ns) / sizeof(Ns[0]);
+    uint64_t rng = test_seed ^ UINT64_C(0x6b306c616e6573);
+    uint64_t cases = 0;
+    for (size_t i = 0; i < nN; i++) {
+        glimdd_zn_t Z;
+        zn_init(&Z, Ns[i]);
+        for (size_t n = 0; n <= 130; n++) {
+            for (size_t off = 0; off < 8; off++) {
+                for (int kind = 0; kind < 4; kind++) {
+                    const uint32_t reps = kind == 0 ? test_scale : 1;
+                    for (uint32_t r = 0; r < reps; r++) {
+                        if (b_case(&rng, &Z, n, off, kind)) return 1;
+                        cases++;
+                    }
+                }
+            }
+        }
+    }
+    printf("B: zn_reduce_lanes, zn_scale, zn_axpy, zn_combine2 = M7's per-lane loops = uint64 arithmetic modulo N, on "
+           "%zu moduli, lengths 0-130, 8 offsets: %" PRIu64 " cases\n",
+           nN, cases);
+    return 0;
+}
+
 int
 main(void)
 {
@@ -652,6 +887,7 @@ main(void)
     printf("seed %" PRIu64 ", scale %u\n", test_seed, test_scale);
 
     if (lgs_part("a") && part_a()) return 1;
+    if (lgs_part("b") && part_b()) return 1;
 
     glimdd_scratch_quit();
     test_assert(glimdd_scratch_depth() == 0);

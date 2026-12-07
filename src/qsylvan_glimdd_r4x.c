@@ -96,10 +96,21 @@ typedef struct {
     glimdd_xel_t ma, mb;            /* the lift of rho_- */
     uint32_t np;                    /* pool rows */
     glimdd_dig_t *pool, *piv, *lanes;
+    bool k0;                        /* the k0 algebra: the pool is read through idx, with each row's lead kept */
+    uint32_t *idx;                  /* under k0, the pool's rows in order: slots of pool */
+    uint32_t *lead;                 /* under k0, per slot: its first nonzero top column, T if none */
     uint32_t *kap;                  /* kappa on B+ */
     glimdd_xel_t ta, tb, t1, t2;    /* room for a move and for inverses */
     glimdd_xel_t d1, d2;            /* room for the Debug checks */
 } r4x_run_t;
+
+/* The first nonzero top column of a pool row from column a on, of T; T if there is none. */
+static inline uint32_t
+r4x_lead(const glimdd_dig_t *row, uint32_t a, uint32_t T)
+{
+    while (a < T && row[a] == 0) a++;
+    return a;
+}
 
 /* n elements at lv, in the innermost open frame (one at least). */
 static glimdd_xel_t *
@@ -221,6 +232,7 @@ r4x_setup(r4x_run_t *R, uint32_t var, const glimdd_xel_t *bhat, const glimdd_xda
     R->W = T + 2 * (M + 1);
     R->q = glimdd_session.q;
     R->move = move;
+    R->k0 = glimdd_sets_k0();
     R->f = xel_alloc(lv);
     R->s0 = xel_alloc(lv);
     R->s1 = xel_alloc(lv);
@@ -279,6 +291,10 @@ r4x_setup(r4x_run_t *R, uint32_t var, const glimdd_xel_t *bhat, const glimdd_xda
     R->pool = (glimdd_dig_t *)glimdd_scratch_alloc((size_t)(nr > 0 ? nr : 1) * W * sizeof(glimdd_dig_t));
     R->piv = (glimdd_dig_t *)glimdd_scratch_alloc((size_t)W * sizeof(glimdd_dig_t));
     R->lanes = (glimdd_dig_t *)glimdd_scratch_alloc((size_t)W * sizeof(glimdd_dig_t));
+    if (R->k0) {
+        R->idx = (uint32_t *)glimdd_scratch_alloc((size_t)(nr > 0 ? nr : 1) * sizeof(uint32_t));
+        R->lead = (uint32_t *)glimdd_scratch_alloc((size_t)(nr > 0 ? nr : 1) * sizeof(uint32_t));
+    }
     for (uint32_t s = 0; s < 2; s++) {
         const glimdd_mat_t *const L = s == 0 ? &S0->L : &S1->L;
         for (uint32_t i = 0; i < L->nrows; i++) {
@@ -293,9 +309,105 @@ r4x_setup(r4x_run_t *R, uint32_t var, const glimdd_xel_t *bhat, const glimdd_xda
             }
             glimdd_dig_t *const part = row + T + (s == 0 ? 0 : M + 1);
             for (uint32_t c = 0; c <= M; c++) part[c] = (glimdd_dig_t)zn_red(Z, l[c]);
+            if (shift && R->k0) {
+                R->idx[R->np] = R->np;
+                R->lead[R->np] = r4x_lead(row, 0, T);
+            }
             if (shift) R->np++;
         }
     }
+}
+
+/*
+ * Step (a)'s merges, over the pool rows in order: the first row that shifts the top set of column j is the pivot P,
+ * and each later one merges with it, which clears its entry at j. Returns P, or NULL if no row shifts it.
+ */
+static glimdd_dig_t *
+r4x_merge(r4x_run_t *R, uint32_t j)
+{
+    const glimdd_zn_t *const Z = R->Z;
+    const uint32_t W = R->W;
+    glimdd_dig_t *P = NULL;
+    for (uint32_t r = 0; r < R->np; r++) {
+        glimdd_dig_t *const row = R->pool + (size_t)r * W;
+        if (row[j] == 0) continue;
+        if (P == NULL) {
+            P = row;
+            continue;
+        }
+        const glimdd_merge_t m = zn_merge(Z, P[j], row[j]);
+        zn_combine2(Z, P, row, m.s, m.t, m.u, m.v, W);
+        assert(row[j] == 0);
+    }
+    return P;
+}
+
+/* Step (a)'s end: the pool keeps, in order, the rows that still shift a later top set. */
+static void
+r4x_keep(r4x_run_t *R, uint32_t j)
+{
+    const uint32_t W = R->W;
+    uint32_t keep = 0;
+    for (uint32_t r = 0; r < R->np; r++) {
+        const glimdd_dig_t *const row = R->pool + (size_t)r * W;
+        bool shift = false;
+        for (uint32_t a = 0; a <= j; a++) assert(row[a] == 0);
+        for (uint32_t a = j + 1; a < R->T && !shift; a++) shift = row[a] != 0;
+        if (!shift) continue;
+        if (keep != r) memmove(R->pool + (size_t)keep * W, row, (size_t)W * sizeof(glimdd_dig_t));
+        keep++;
+    }
+    R->np = keep;
+}
+
+/*
+ * r4x_merge under k0, on the same rows in the same order, so on the same lanes. On entry to the step of column j
+ * every row is 0 on the columns before j, so its lead is j or more, and it is j exactly where the row shifts the top
+ * set of column j. Those rows are the only ones the step changes: each one merged into P has its lead found again
+ * here, from j + 1; P's comes in r4x_keep_k0, after its scaling.
+ */
+static glimdd_dig_t *
+r4x_merge_k0(r4x_run_t *R, uint32_t j)
+{
+    const glimdd_zn_t *const Z = R->Z;
+    const uint32_t W = R->W, T = R->T;
+    glimdd_dig_t *P = NULL;
+    for (uint32_t r = 0; r < R->np; r++) {
+        const uint32_t slot = R->idx[r];
+        assert(R->lead[slot] >= j);
+        if (R->lead[slot] != j) continue;
+        glimdd_dig_t *const row = R->pool + (size_t)slot * W;
+        assert(row[j] != 0);
+        if (P == NULL) {
+            P = row;
+            continue;
+        }
+        const glimdd_merge_t m = zn_merge(Z, P[j], row[j]);
+        zn_combine2(Z, P, row, m.s, m.t, m.u, m.v, W);
+        assert(row[j] == 0);
+        R->lead[slot] = r4x_lead(row, j + 1, T);
+    }
+    return P;
+}
+
+/* r4x_keep under k0: P's lead found again, then the order list keeps the rows whose lead is a top column. */
+static void
+r4x_keep_k0(r4x_run_t *R, uint32_t j, const glimdd_dig_t *P)
+{
+    const uint32_t W = R->W, T = R->T;
+    if (P != NULL) R->lead[(size_t)(P - R->pool) / W] = r4x_lead(P, j + 1, T);
+    uint32_t keep = 0;
+    for (uint32_t r = 0; r < R->np; r++) {
+        const uint32_t slot = R->idx[r];
+#ifndef NDEBUG
+        const glimdd_dig_t *const row = R->pool + (size_t)slot * W;
+        for (uint32_t a = 0; a <= j; a++) assert(row[a] == 0);
+        assert(R->lead[slot] == r4x_lead(row, j + 1, T));
+#endif
+        if (R->lead[slot] == T) continue;
+        R->idx[keep++] = slot;
+    }
+    R->np = keep;
 }
 
 /*
@@ -316,18 +428,7 @@ r4x_top_set(r4x_run_t *R, uint32_t j)
     if (R->move) GLIMDD_XCOUNT(r4x_steps);
 
     /* (a) */
-    glimdd_dig_t *P = NULL;
-    for (uint32_t r = 0; r < R->np; r++) {
-        glimdd_dig_t *const row = R->pool + (size_t)r * W;
-        if (row[j] == 0) continue;
-        if (P == NULL) {
-            P = row;
-            continue;
-        }
-        const glimdd_merge_t m = zn_merge(Z, P[j], row[j]);
-        zn_combine2(Z, P, row, m.s, m.t, m.u, m.v, W);
-        assert(row[j] == 0);
-    }
+    glimdd_dig_t *const P = R->k0 ? r4x_merge_k0(R, j) : r4x_merge(R, j);
     uint32_t h = q;
     const bool pivot = P != NULL;
     if (pivot) {
@@ -336,17 +437,10 @@ r4x_top_set(r4x_run_t *R, uint32_t j)
         zn_scale(Z, P, (q / h) % q, W);
         assert(P[j] == 0);
     }
-    uint32_t keep = 0;
-    for (uint32_t r = 0; r < R->np; r++) {
-        const glimdd_dig_t *const row = R->pool + (size_t)r * W;
-        bool shift = false;
-        for (uint32_t a = 0; a <= j; a++) assert(row[a] == 0);
-        for (uint32_t a = j + 1; a < R->T && !shift; a++) shift = row[a] != 0;
-        if (!shift) continue;
-        if (keep != r) memmove(R->pool + (size_t)keep * W, row, (size_t)W * sizeof(glimdd_dig_t));
-        keep++;
-    }
-    R->np = keep;
+    if (R->k0)
+        r4x_keep_k0(R, j, P);
+    else
+        r4x_keep(R, j);
 
     /* (b) */
     uint32_t np = 0;
