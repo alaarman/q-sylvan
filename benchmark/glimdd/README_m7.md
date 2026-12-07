@@ -108,3 +108,129 @@ The rows of each family are listed at the head of its `predict_*.py`:
 - On floats, keep phase angles well above 1e-9 rad and prefer the default hybrid merging rule; the
   absolute rule (`--merging=abs`) can leave equivalent nodes unmerged near the edges of the weight
   table's cells.
+
+## The decision gate after M8
+
+`gate_m8.py` runs the gate of the plan (replace the Pauli LIMDD's engine by glimdd at (0,2,X), or
+keep both) and `gate_collect.py` reads its runs and prints the verdict. Both use `m7_run.py` for
+every run, so a record, its log and its JSON look as in the grids above, and a phase resumes where
+it stopped. Run them with `python3 -I -B`; every path is an argument.
+
+```sh
+# bash (zsh does not split $G into words)
+G="--root GATE --runner build/qasm/run_qasm_on_qmdd --corpus orig/qasm --corpus gen_extension --corpus gen_truedepth"
+python3 -I -B gate_m8.py $G --ref-runner OLD_RUNNER p0a p0b   # loaded host is fine
+python3 -I -B gate_m8.py $G p1                                # loaded host, load < 3 at each start
+python3 -I -B gate_m8.py $G redo p3 p4 s                      # quiet host, load < 1 at each start
+python3 -I -B gate_collect.py GATE --json GATE/verdict.json [--ds-verdicts DS.json]
+python3 -I -B gate_collect.py --selftest
+```
+
+- **Runner and arms.** One W = 2 Release runner (`-DLIMDD_PAULI_WORDS=2`, the corpus goes up to
+  100 qubits). Pauli is `-d limdd`; glimdd is `-d glimdd --group=0,2,x --glimdd-algebra=k0`, the
+  algebra named so that a later change of the default cannot change what the gate measured.
+- **Configurations** (those of `benchmark/exactdd/run_exactdd.sh`): C is `-e float -s low
+  --merging=abs -t 1e-14 -c`, D is `-e qisq2 -s low --merging=abs -c`, each at 1 and 8 workers.
+  Both arms get the same explicit tables: `--node-tab-size 23 --lim-tab-size 25 --wgt-tab-size 23`
+  (26 under C, rule R1b) `--cache-size 20 -r 11`. glimdd sizes its table of label bodies as its LIM
+  table.
+- **Corpus.** The exact-DD Clifford+T sets (49 artifact circuits, 14 `gen_extension`, 8
+  `gen_truedepth`), each as `--corpus [SET=]DIR`. The set is named after the directory, or after its
+  parent for `.../qasm`; the success test judges the set `orig`, the artifact's. `--circuits
+  SET__STEM,...` restricts the corpus (a dry run).
+- **Phases**, in this order:
+  - `p0a` (precondition): the exact-DD differential at `-e qisq2 -s low -c -r 11`, tables 23/25/23,
+    120 s. Pauli samples 32 amplitudes and glimdd on k0 reads them (`--amp-at`). Where k0 finished,
+    glimdd on sparse runs the same arguments, and so does `--ref-runner` (a runner from before the
+    k0 algebra). An arm that timed out where its partner finished runs again for 900 s. k0 and
+    sparse then run again at `--node-tab-size 15` on the 20 smallest circuits, so that they collect,
+    and, since most of those overflow so small a table, once more on every circuit k0 finished at a
+    node table of 4 to 8 times k0's peak, then 16 to 32 and 64 to 128 times where the smaller table
+    fills in both arms (`--no-p0a-gc` skips that pass).
+  - `p0b` (precondition): 2000 random circuits of the artifact's model (`gen_random_cliffT.py`;
+    seed s gives n uniform in [4, 24] and a gate count in [n, 10n], (10n, 20n] or (20n, 30n] for the
+    first quarter, the second quarter and the second half of the seeds), tables 21/23/21, 60 s,
+    1 worker. k0 samples; Pauli
+    and (0,8,X) read k0's points and sparse runs k0's arguments. The first 200 also at 8 workers.
+  - `p1`: classification at 1 worker, D then C. A circuit's two arms start together, cap 2000 s.
+    These runs decide finish, correctness and the early stop, not the speed.
+  - `redo`: a `p1` run that ended in (1600, 2000] s runs again, alone, with the 1800 s cap.
+  - `p3`: 8 workers, one run at a time, the circuits that an arm finished at 1 worker.
+  - `p4`: three timed runs per arm and configuration at 1 worker, alone, where both arms finished.
+  - `s`: the separate (0,8,X) success test. The circuits with at least 300 `t` gates (counted in the
+    file), D at 1 worker, (0,8,X) on k0 against Pauli, three timed runs each.
+  Timed runs (`p3`, `p4`, `s`) alternate the arms, Pauli first on odd circuits.
+- **P0** passes with no mismatch. k0 against Pauli at the same points: node counts (final, peak,
+  per level, quasi, width), norm and P(q0 = 0), and the amplitudes. k0 against sparse with the same
+  arguments: every JSON field except `simulation_time` and `glimdd_algebra`. sparse against the
+  reference runner: every field except `simulation_time`. (0,8,X): no more peak nodes than Pauli,
+  and the same amplitudes as k0. A run that does not finish is listed, never a mismatch.
+- **Metrics** per configuration (C and D, 1 and 8 workers), over the circuits that both arms finish
+  correctly with Pauli at 0.5 s or more: the geometric mean, the 90th percentile (nearest rank) and
+  the maximum of the glimdd/Pauli time (the median of the timed runs), the geometric mean of the
+  max-RSS ratio, and the number of correct finishes per arm. **Replace** only if, in all four, the
+  geometric mean is at most 1.10, the 90th percentile at most 1.30, the maximum at most 2.0, the
+  RSS ratio at most 1.25 and glimdd finishes no fewer circuits; otherwise **keep both**.
+- **The success test** reports (i) (0,8,X)'s peak nodes against Pauli's on every T-heavy circuit
+  (more would be a bug), (ii) the median time against Pauli's on each T-heavy artifact circuit with
+  Pauli at 0.5 s or more (the other sets and the count within 1.10 are reported only), and (iii)
+  with `--ds-verdicts`, the D|S> rows of `m7_collect.py --json` from a rerun of the `ds` jobs.
+
+### Rules and switches
+
+Each proposed change to the plan's gate is on by default and has its own switch. `gate_m8.py`
+writes the rules into `GATE/rules.json` and refuses another set on the same root;
+`gate_collect.py --rules r2=off,...` reads the same runs under other rules.
+
+| switch | rule (on) | off |
+|---|---|---|
+| `--no-r1` | A C run counts as finished only if its norm is within 1e-9 (relative) of its own arm's D run and its 32 amplitudes, at the D run's points, within 1e-9 times the largest D amplitude. An arm with no D result is not run under C. | C runs sample their own points; every circuit runs under C. |
+| `--no-r1b` | C's weight table is 2^26 in both arms; a full table means not finished, and C's finish count is reported beside the verdict. | 2^23, and C's finish count is part of the verdict. |
+| `--no-r2` | Early stop: if the `p1` times exceed a limit by more than 25% in either configuration (geometric mean >= 1.375, 90th percentile >= 1.625 or maximum >= 2.5), the verdict is keep both, `p4` is skipped and `p3` runs once. | `p3` runs three times and `p4` runs. |
+| `--no-r3` | A circuit that neither arm finishes in 1800 s at 1 worker leaves the 8-worker runs and the finish count, and a T-heavy circuit whose Pauli run does not finish under D at 1 worker leaves the success test (it can be judged on neither criterion). | Every circuit runs at 8 workers, counts, and runs in the success test. |
+| `--no-r4` | Time is `simulation_time` (the process's wall time is beside it); `p1` pairs the arms and only classifies; timed runs are solo. | The plan as written: `p1` is the first of three solo timed runs at 1 worker with the 1800 s cap, `p4` the other two, and time is the process's wall time. |
+
+### Host and cost
+
+- `p0a`, `p0b` and `p1` may run on a loaded host. `p1` waits for a 1-minute load below
+  `--load-p1` (3.0) and the quiet phases for one below `--load-quiet` (1.0) before each start, up
+  to `--load-wait-max` seconds; a run started after that wait is marked `waived` in the phase's
+  `starts.jsonl`, which also holds the load and `uptime` at every start. Close other applications
+  for the quiet phases; a sleep of the machine invalidates the runs it cut (delete their records,
+  then run the phase again).
+- `QSYLVAN_REL_TOL` and `QSYLVAN_ZERO_TOL` are removed from the runs' environment: they would
+  silently defeat `--merging=abs`.
+- Free disk: `m7_run.py` starts nothing below 15 GB free. A run at these tables reaches 1.1 to 3.5 GB
+  of resident memory (C's 2^26 weight table about 0.5 GB of it); two run together in `p0` and `p1`.
+- Expected cost, from runs on a shared laptop (indicative, run time only, without the load waits):
+  `p0a` and `p0b` about 1.5 h on a loaded host. `p1` about 7 h, 6 of them for the 11 circuits that
+  neither arm finished in 120 s, which run to the 2000 s cap under D (and are not run under C, rule
+  R1). Config C cost 2 to 120 times D on the 10 circuits tried (about 22 times in sum at 30 qubits and
+  more): the absolute rule at 1e-14 leaves float nodes unmerged. On the one 20-qubit circuit tried
+  under C (20_900), Pauli's run collapsed to a wrong state (norm 0, caught by R1) and glimdd's filled
+  the 2^26 weight table. The quiet phases: with the early stop about 1 h (3 h pessimistic), without it
+  about 5 h (12 h pessimistic); each of the 11 circuits that one arm turns out to finish near the cap
+  adds up to an hour or two more.
+- Load waits come on top. A run raises the 1-minute load by its workers, which then decays with a
+  one-minute time constant: after an 8-worker run the load needs one to two and a half minutes to fall
+  below 1.0 even on an idle host, about 240 times in `p3`, and a 1-worker run of a minute or more
+  about 20 s. Modelled with the times above on a quiet host, the waits add about 1 h to the quiet
+  phases with the early stop (2.5 h pessimistic) and 2.5 h without it (8 h); `gate_collect.py`
+  prints the waived starts per phase.
+
+### Rerunning an earlier grid on new binaries
+
+`regen_jobs.py` rebuilds the jobs of a grid from its records, so that `m7_run.py` can run them again
+on other binaries into a new directory, with the same ids, arguments and caps:
+
+```sh
+python3 -I -B regen_jobs.py OLD/results.jsonl --out NEW/jobs_g02x.jsonl --arm g02x \
+  --map OLD_BUILD/qasm/run_qasm_on_qmdd=NEW_BUILD/qasm/run_qasm_on_qmdd --map OLD/logs=NEW/logs \
+  --forbid OLD_BUILD --glimdd-arg=--glimdd-algebra=k0 --jobs OLD/jobs_g02x.jsonl
+python3 -I -B m7_run.py NEW/jobs_g02x.jsonl NEW/results.jsonl --logs NEW/logs --parallel 2 --grace 0
+```
+
+Selection is by `--k0` (glimdd at K = 0), `--pauli`, `--arm` and `--family`; `--map` rewrites every
+argument (binaries, and the log directory that `--amp-at` reads), and `--forbid` stops if any
+argument still names the old place. Run an arm whose points others read (the chain's Pauli arm)
+first, in a call of its own.
