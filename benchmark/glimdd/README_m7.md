@@ -122,8 +122,9 @@ G="--root GATE --runner build/qasm/run_qasm_on_qmdd --corpus orig/qasm --corpus 
 python3 -I -B gate_m8.py $G --ref-runner OLD_RUNNER p0a p0b   # loaded host is fine
 python3 -I -B gate_m8.py $G p1                                # loaded host, load < 3 at each start
 python3 -I -B gate_m8.py $G redo p3 p4 s                      # quiet host, load < 1 at each start
-python3 -I -B gate_collect.py GATE --json GATE/verdict.json [--ds-verdicts DS.json]
+python3 -I -B gate_collect.py GATE --json GATE/verdict.json [--ds-verdicts DS.json] [--div-tol 1e-9]
 python3 -I -B gate_collect.py --selftest
+python3 -I -B gate_m8.py --selftest
 ```
 
 - **Runner and arms.** One W = 2 Release runner (`-DLIMDD_PAULI_WORDS=2`, the corpus goes up to
@@ -134,6 +135,15 @@ python3 -I -B gate_collect.py --selftest
   Both arms get the same explicit tables: `--node-tab-size 23 --lim-tab-size 25 --wgt-tab-size 23`
   (26 under C, rule R1b) `--cache-size 20 -r 11`. glimdd sizes its table of label bodies as its LIM
   table.
+- **Points.** A D run samples its own 32 amplitudes (`--amp-sample=32`). A C run reads the points of
+  its own arm's `p1` D run at 1 worker (`--amp-at`) whenever that run finished, at 1 and at 8
+  workers alike (an exact state does not depend on the worker count), so that its float state can
+  be compared with the exact one. An arm with no finished D run samples its own points under C and
+  has no reference (with R1 on it is not run under C). Sampling takes 32 times n projections after
+  the simulation: `simulation_time` leaves them out, but the maximum RSS (and the wall time, with
+  R4 off) counts them, so where one arm samples and the other reads points, the pair is not
+  measured quite alike. `gate_m8.py --selftest` plans `p1`, `redo` and `p3` on a fabricated root
+  and checks every C job's points.
 - **Corpus.** The exact-DD Clifford+T sets (49 artifact circuits, 14 `gen_extension`, 8
   `gen_truedepth`), each as `--corpus [SET=]DIR`. The set is named after the directory, or after its
   parent for `.../qasm`; the success test judges the set `orig`, the artifact's. `--circuits
@@ -178,17 +188,51 @@ python3 -I -B gate_collect.py --selftest
 
 ### Rules and switches
 
-Each proposed change to the plan's gate is on by default and has its own switch. `gate_m8.py`
-writes the rules into `GATE/rules.json` and refuses another set on the same root;
-`gate_collect.py --rules r2=off,...` reads the same runs under other rules.
+Each proposed change to the plan's gate has its own switch. R1b, R2, R3 and R4 are on by default;
+R1 is off by default (the agreement of a C run with D is reported, not applied) and `--r1` turns
+it on. `gate_m8.py` writes the rules into `GATE/rules.json` and refuses another set on the same
+root; `gate_collect.py --rules r1=on,r2=off,...` reads the same runs under other rules (a root
+without `rules.json` reads as the defaults).
 
 | switch | rule (on) | off |
 |---|---|---|
-| `--no-r1` | A C run counts as finished only if its norm is within 1e-9 (relative) of its own arm's D run and its 32 amplitudes, at the D run's points, within 1e-9 times the largest D amplitude. An arm with no D result is not run under C. | C runs sample their own points; every circuit runs under C. |
+| `--r1` (off by default) | A C run counts as finished only if its norm is within 1e-9 (relative) of its own arm's D run and its 32 amplitudes, at the D run's points, within 1e-9 times the largest D amplitude. An arm with no finished D run is not run under C. | The default. A C run counts as finished, for time, RSS and the finish count, whether or not it agrees with D; an arm with no finished D run runs under C all the same, at its own points. The agreement is reported (below). |
 | `--no-r1b` | C's weight table is 2^26 in both arms; a full table means not finished, and C's finish count is reported beside the verdict. | 2^23, and C's finish count is part of the verdict. |
 | `--no-r2` | Early stop: if the `p1` times exceed a limit by more than 25% in either configuration (geometric mean >= 1.375, 90th percentile >= 1.625 or maximum >= 2.5), the verdict is keep both, `p4` is skipped and `p3` runs once. | `p3` runs three times and `p4` runs. |
 | `--no-r3` | A circuit that neither arm finishes in 1800 s at 1 worker leaves the 8-worker runs and the finish count, and a T-heavy circuit whose Pauli run does not finish under D at 1 worker leaves the success test (it can be judged on neither criterion). | Every circuit runs at 8 workers, counts, and runs in the success test. |
 | `--no-r4` | Time is `simulation_time` (the process's wall time is beside it); `p1` pairs the arms and only classifies; timed runs are solo. | The plan as written: `p1` is the first of three solo timed runs at 1 worker with the 1800 s cap, `p4` the other two, and time is the process's wall time. |
+
+### C against D
+
+Whatever R1 says, `gate_collect.py` compares every C run that finished (in `p1`, `redo`, `p3`
+and `p4`) with its own arm's `p1` D run at 1 worker, at the same 32 points, and prints a section
+"C against D" (also under `c_vs_d` in `--json`):
+
+- norm error |norm_C - norm_D| / |norm_D| and amplitude error max |a_C - a_D| / max |a_D| over the
+  32 points; the divergence is the larger. A run diverges significantly if its divergence exceeds
+  `--div-tol` (1e-9, R1's tolerance; R1 itself keeps 1e-9), and has collapsed if norm_C <= 1e-6
+  norm_D (Pauli's float run on 20_900 ends at norm 0). The runner prints the norm with 6
+  significant digits, so a norm error is 0 or at least 1e-6 (a norm within about 5e-7 below or
+  5e-6 above norm_D reads as equal); the amplitudes carry 17 digits. A null (non-finite) value in
+  the C run, or an error that overflows, counts as diverging; a D norm or amplitude scale of 0
+  leaves that error undefined.
+- the headline: how many of the runs with a reference diverge, the range of their divergence, how
+  many collapsed, and how many of the runs without a reference (the arm had no finished D run)
+  have a norm off 1 by more than `--div-tol`, and by how much. Without a reference only the norm
+  can be checked, against the exact norm 1 of a circuit of unitary gates: the run sampled its own
+  points, so its amplitudes cannot be checked afterwards.
+- per phase, workers and arm: the C runs, those finished, with a reference, without one,
+  reference mismatches (points or amplitude counts that differ from the D run's, or a JSON
+  without a norm: a bug), the diverging and the collapsed runs, and a histogram of the divergence
+  by decade (< 1e-12, [1e-12, 1e-9), [1e-9, 1e-6), [1e-6, 1e-3), [1e-3, 1), >= 1; a divergence of
+  exactly 1e-9 lies in [1e-9, 1e-6) but does not diverge at the default tolerance). Then every
+  diverging run, or the 10 worst runs when fewer diverge (circuit, repeat, norm and amplitude
+  error, simulation time, both norms), every run without a reference with its norm, and every
+  mismatch. `--json` holds the same, with every diverging run under `diverging_runs`.
+- under each C metric block (and `p1`'s C line, which R2 reads): how many of the circuit pairs
+  behind the ratios have a diverging run in either arm and in each, how many have a run without a
+  usable reference (and of those, with a norm off 1), and how many of the finishes counted diverge
+  or have no reference. The metrics and the verdict themselves do not change.
 
 ### Host and cost
 
@@ -203,14 +247,22 @@ writes the rules into `GATE/rules.json` and refuses another set on the same root
 - Free disk: `m7_run.py` starts nothing below 15 GB free. A run at these tables reaches 1.1 to 3.5 GB
   of resident memory (C's 2^26 weight table about 0.5 GB of it); two run together in `p0` and `p1`.
 - Expected cost, from runs on a shared laptop (indicative, run time only, without the load waits):
-  `p0a` and `p0b` about 1.5 h on a loaded host. `p1` about 7 h, 6 of them for the 11 circuits that
-  neither arm finished in 120 s, which run to the 2000 s cap under D (and are not run under C, rule
-  R1). Config C cost 2 to 120 times D on the 10 circuits tried (about 22 times in sum at 30 qubits and
-  more): the absolute rule at 1e-14 leaves float nodes unmerged. On the one 20-qubit circuit tried
-  under C (20_900), Pauli's run collapsed to a wrong state (norm 0, caught by R1) and glimdd's filled
-  the 2^26 weight table. The quiet phases: with the early stop about 1 h (3 h pessimistic), without it
-  about 5 h (12 h pessimistic); each of the 11 circuits that one arm turns out to finish near the cap
-  adds up to an hour or two more.
+  `p0a` and `p0b` about 1.5 h on a loaded host. `p1` about 11.5 to 13 h: 7 h as with R1 on, 6 of
+  them for the 11 circuits that neither arm finished in 120 s, which may run to the 2000 s cap
+  under D (20_850 did not: glimdd finished it in 250 s), and up to 5.5 h more because, with R1 off,
+  a circuit without a D result also runs under C (without a reference), where it is not expected
+  to finish either (on 20_850 the C pair ended in 65 s: Pauli collapsed, glimdd filled its weight
+  table). Config C cost 2 to 120 times D on the 10 circuits tried (about 22 times in sum at 30
+  qubits and more): the absolute rule at 1e-14 leaves float nodes unmerged. On the 20-qubit
+  circuits tried under C, Pauli's run collapsed to a wrong state (norm 0 on 20_900, 2e-6 on
+  20_850) and glimdd's filled the 2^26 weight table. Some of Pauli's 8-worker C runs also ended in
+  wrong states (4 of 12 tried, norm 2e-4 to 0.997): the same run on 30_750 agreed with D in four
+  repeats one day and in none of three the next, so the outcome is not deterministic; its 1-worker
+  C runs at 30 qubits and more, and every glimdd C run, agreed. The quiet phases: with the early
+  stop about 1 h (3 h pessimistic), without it about 5 h (12 h pessimistic). With R1 off a
+  collapsed run counts as finished, so its circuit also runs under C at 8 workers (R3), where the
+  other arm may run to the 1800 s cap: up to about an hour more with the early stop; and each of
+  the 11 circuits that one arm turns out to finish near the cap adds up to an hour or two more.
 - Load waits come on top. A run raises the 1-minute load by its workers, which then decays with a
   one-minute time constant: after an 8-worker run the load needs one to two and a half minutes to fall
   below 1.0 even on an idle host, about 240 times in `p3`, and a 1-worker run of a minute or more
