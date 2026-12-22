@@ -130,8 +130,12 @@ python3 -I -B gate_m8.py --selftest
 - **Runner and arms.** One W = 2 Release runner (`-DLIMDD_PAULI_WORDS=2`, the corpus goes up to
   100 qubits). Pauli is `-d limdd`; glimdd is `-d glimdd --group=0,2,x --glimdd-algebra=k0`, the
   algebra named so that a later change of the default cannot change what the gate measured.
-- **Configurations** (those of `benchmark/exactdd/run_exactdd.sh`): C is `-e float -s low
-  --merging=abs -t 1e-14 -c`, D is `-e qisq2 -s low --merging=abs -c`, each at 1 and 8 workers.
+- **Configurations.** C is `-e float -s low --merging=hybrid --rel-tol 1e-12 --zero-tol 0 -t 1e-14
+  -c`, the LIMDD's default merging rule spelled out; D is `-e qisq2 -s low --merging=abs -c`, that of
+  `benchmark/exactdd/run_exactdd.sh`. Each runs at 1 and 8 workers. C first used run_exactdd.sh's
+  absolute rule (`--merging=abs -t 1e-14`). Under low normalisation that rule left cancellation
+  residues unzeroed, and 12 of the Pauli LIMDD's 61 float finishes ended in wrong states (norm 0 to
+  0.987). This happened at 1 and at 8 workers alike, and no sound setting reproduced it.
   Both arms get the same explicit tables: `--node-tab-size 23 --lim-tab-size 25 --wgt-tab-size 23`
   (26 under C, rule R1b) `--cache-size 20 -r 11`. glimdd sizes its table of label bodies as its LIM
   table.

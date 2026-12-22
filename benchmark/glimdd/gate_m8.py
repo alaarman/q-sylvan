@@ -34,8 +34,9 @@ before it from DIR):
         of the corpus, D at 1 worker, (0,8,X) on k0 against Pauli, 3 solo timed runs each; with R3,
         without the circuits whose Pauli run did not finish under D at 1 worker in P1.
 
-Configurations (run_exactdd.sh): C = -e float -s low --merging=abs -t 1e-14 -c, D = -e qisq2 -s low
---merging=abs -c. Arms: pauli = -d limdd; glimdd = -d glimdd --group=0,2,x --glimdd-algebra=k0;
+Configurations: C = -e float -s low --merging=hybrid --rel-tol 1e-12 --zero-tol 0 -t 1e-14 -c (the
+LIMDD's default rule, spelled out; run_exactdd.sh's absolute rule loses the norm of Pauli float runs
+under low normalisation), D = -e qisq2 -s low --merging=abs -c (run_exactdd.sh's). Arms: pauli = -d limdd; glimdd = -d glimdd --group=0,2,x --glimdd-algebra=k0;
 (0,8,X) = --group=0,8,x. Equal explicit tables in both arms: --node-tab-size 23 --lim-tab-size 25
 --wgt-tab-size 23 (26 under C with R1b) --cache-size 20, -r 11. D runs sample 32 points each. A C
 run reads the points of its own arm's P1 D run at 1 worker (--amp-at) whenever that run finished,
@@ -89,7 +90,8 @@ import m7_lib  # noqa: E402
 
 CONFIGS = {
     "D": ["-e", "qisq2", "-s", "low", "--merging=abs", "-c"],
-    "C": ["-e", "float", "-s", "low", "--merging=abs", "-t", "1e-14", "-c"],
+    "C": ["-e", "float", "-s", "low", "--merging=hybrid", "--rel-tol", "1e-12", "--zero-tol", "0", "-t", "1e-14",
+          "-c"],
 }
 ARMS = {
     "pauli": ["-d", "limdd"],
