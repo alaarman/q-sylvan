@@ -191,11 +191,12 @@ ctl_from_mask(uint64_t m)
  * sees one entry per node and Pauli on Q, at most 4^|Q|, where it saw one per
  * edge.
  *
- * The scalar comes out on exact weights only. On floats taking it out and
- * putting it back changes the order of the multiplications, so the rounding,
- * so which weights merge: the eager LIMDD of a 25-gate circuit then differed
- * from the deferred one rebuilt (test_limdd_ops, complex weights), where the
- * Paulis alone moved changed nothing.
+ * The scalar comes out on exact weights, and on floats under the hybrid rule,
+ * which merges relative to a weight's size. Under the absolute rule taking it
+ * out and putting it back changes the order of the multiplications, so the
+ * rounding, so which weights merge: the eager LIMDD of a 25-gate circuit then
+ * differed from the deferred one rebuilt (test_limdd_ops, complex weights),
+ * where the Paulis alone moved changed nothing.
  */
 static inline LIMDD
 lim_split_gate(LIMDD e, uint64_t controls, uint32_t target, LIMDD_LIM *outer)
@@ -211,7 +212,7 @@ lim_split_gate(LIMDD e, uint64_t controls, uint32_t target, LIMDD_LIM *outer)
         limdd_pauli_set(&rest, q, LIMDD_PAULI_I);
     }
     const EVBDD_WGT w = limdd_lim_weight(l);
-    const bool out_scalar = (sylvan_get_edge_weight_type() == WGT_QISQ2);
+    const bool out_scalar = (sylvan_get_edge_weight_type() == WGT_QISQ2) || sylvan_edge_weights_merge_is_relative();
     if (limdd_pauli_is_identity(rest) && (w == EVBDD_ONE || !out_scalar)) {
         *outer = LIMDD_LIM_IDENTITY;
         return e;

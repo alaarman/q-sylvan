@@ -333,8 +333,9 @@ typedef struct limdd_group {
      * Factor l as outer inner, with outer commuting with every gate on
      * qubits[0..nq-1] (of a diagonal one if `diagonal`): the components on
      * other qubits, every diagonal component for a diagonal gate, and the
-     * scalar on exact weights. Returns outer and writes *inner, so that
-     * U l |v> = outer U inner |v>, and the gate's cache sees inner only.
+     * scalar on exact weights and on floats under the hybrid rule. Returns
+     * outer and writes *inner, so that U l |v> = outer U inner |v>, and the
+     * gate's cache sees inner only.
      */
     LIMDD_LIM (*split_gate)(LIMDD_LIM l, const uint32_t *qubits, uint32_t nq, bool diagonal,
                             LIMDD_LIM *inner);

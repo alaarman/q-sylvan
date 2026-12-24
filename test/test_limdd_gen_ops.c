@@ -1110,9 +1110,11 @@ op1_split_row(const lgs_session_t *S, lgo5_rng_t *rng, LIMDD_LIM l, uint64_t P, 
         OPS_CHECK(missing == 0, "op1: SG (other, P %#" PRIx64 "): outer's digits are not l's on the sets that miss P", P);
     }
     const EVBDD_WGT lw = glimdd_lim_weight(l);
-    OPS_CHECK(ops_wgt_same(exact, glimdd_lim_weight(inner), exact ? EVBDD_ONE : lw), "op1: SG (%s, P %#" PRIx64 "): inner's scalar is not lambda / lambda_e",
+    /* The scalar comes out on exact weights and on floats under the hybrid rule, the rule of every session of this test. */
+    test_assert(exact || sylvan_edge_weights_merge_is_relative());
+    OPS_CHECK(glimdd_lim_weight(inner) == EVBDD_ONE, "op1: SG (%s, P %#" PRIx64 "): inner's scalar is not lambda / lambda_e",
               kind, P);
-    OPS_CHECK(ops_wgt_same(exact, glimdd_lim_weight(outer), exact ? lw : EVBDD_ONE), "op1: SG (%s, P %#" PRIx64 "): outer's scalar is not lambda_e", kind,
+    OPS_CHECK(glimdd_lim_weight(outer) == lw, "op1: SG (%s, P %#" PRIx64 "): outer's scalar is not lambda_e", kind,
               P);
 
     /* (iii) splitting inner again takes nothing out: the same handle, as SG then returns its argument itself. */

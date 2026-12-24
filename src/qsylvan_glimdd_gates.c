@@ -198,11 +198,12 @@ set_meets(uint64_t skey, const glimdd_xmask_t *P)
 
 /*
  * SG (design 2.2; the note's lem:hoist), for l = lambda D(d) X^x and the gate's qubits P:
- *   SG0  no digit, no X-part, and no scalar to take out (floats, or lambda = 1): outer = I, inner = l,
+ *   SG0  no digit, no X-part, and no scalar to take out (the absolute rule, or lambda = 1): outer = I, inner = l,
  *        with no cell read. The zero map too, which no recursion passes, splits so.
  *   SG1  outer = lambda_e D(d_H) X^(x \ P): every digit for a diagonal gate, and for any other the
- *        digits on sets that miss P; lambda_e = lambda on exact weights and 1 on floats, where taking the
- *        scalar out and back would change the rounding and so which weights merge.
+ *        digits on sets that miss P; lambda_e = lambda on exact weights and on floats under the hybrid
+ *        rule, and 1 on floats under the absolute rule, where taking the scalar out and back would change
+ *        the rounding and so which weights merge.
  *   SG2  inner = outer^-1 l, one ldiv. Not what l has on P alone: where x \ P meets a set of a digit
  *        that meets P, conjugation by that flip makes digits of lower arity (lem:conj), which only the
  *        quotient keeps (the note's exa:components). The quotient is lem:hoist's formula (ii): for a
@@ -214,8 +215,9 @@ set_meets(uint64_t skey, const glimdd_xmask_t *P)
 LIMDD_LIM
 glimdd_split_gate(LIMDD_LIM l, const uint32_t *qubits, uint32_t nq, bool diagonal, LIMDD_LIM *inner)
 {
+    const bool scalar = glimdd_session.exact || sylvan_edge_weights_merge_is_relative();
     if (l == LIMDD_LIM_ZERO ||
-        (glimdd_lim_body(l) == 0 && (!glimdd_session.exact || glimdd_lim_weight(l) == EVBDD_ONE))) {
+        (glimdd_lim_body(l) == 0 && (!scalar || glimdd_lim_weight(l) == EVBDD_ONE))) {
         *inner = l;
         return LIMDD_LIM_IDENTITY;
     }
@@ -242,7 +244,8 @@ glimdd_split_gate(LIMDD_LIM l, const uint32_t *qubits, uint32_t nq, bool diagona
     }
     glimdd_xmask_t r;
     for (uint32_t w = 0; w < LIMDD_PAULI_WORDS; w++) r.w[w] = D.x.w[w] & ~P.w[w];
-    const EVBDD_WGT lambda_e = glimdd_session.exact ? glimdd_lim_weight(l) : EVBDD_ONE;
+    /* SG2's quotient divides lambda by itself, which wgt_div answers with 1 by index, so it rounds nothing. */
+    const EVBDD_WGT lambda_e = scalar ? glimdd_lim_weight(l) : EVBDD_ONE;
     const LIMDD_LIM outer = glimdd_lim_make(&r, kept, key, dig, lambda_e);
     glimdd_scratch_close(f);
 
@@ -655,7 +658,7 @@ cg_done(LIMDD e, uint64_t code, uint32_t target, LIMDD res)
  * on the qubit target, applied to e, which is read at a level at or above target. u is a gate id's four entries or, for
  * the restriction of design 3.3, the matrix whose two rows both read 1 - b, then b; it need not be unitary, nor invertible.
  *   CG1  SG for a gate that is not diagonal (lem:hoist): outer, made of the digits on sets without target, the X-part
- *        off target and on exact weights the scalar, commutes with u, so the task works on (inner, t), inner = outer^-1 l,
+ *        off target and the scalar where SG takes it out, commutes with u, so the task works on (inner, t), inner = outer^-1 l,
  *        and multiplies outer back; outer stays on the refs inside the edge (outer, t) across that call.
  *   CG2  var, the level of this step: the least of the target's level, the first qubit inner acts on, and target. For a
  *        gate that is not diagonal inner keeps the digits on sets that hold target, and such a set may hold qubits above
@@ -771,7 +774,7 @@ cc_done(LIMDD e, uint64_t code, uint64_t controls, uint32_t target, LIMDD res)
  * the first control; every control lies above target (a control below it is design 2.5's, glimdd_cgate). The case of
  * no control is glimdd_gate_task's, with its own cache id, and this task hands it over.
  *   CC1  SG on the controls and target, for a gate that is not diagonal (lem:hoist): outer, made of the digits on sets
- *        that hold none of those qubits, the X-part off them and on exact weights the scalar, commutes with the
+ *        that hold none of those qubits, the X-part off them and the scalar where SG takes it out, commutes with the
  *        controlled map, so the task works on (inner, t), inner = outer^-1 l, and multiplies outer back; outer stays on
  *        the refs inside the edge (outer, t) across that call.
  *   CC2  var, the level of this step: the least of the target's level, the first qubit inner acts on, and the first
