@@ -941,17 +941,28 @@ glimdd_kprime_data_test(uint32_t var, const glimdd_xdata_t *S0, const glimdd_xda
  * The part of NX6 that needs a phase digit: w = w_2q^p for the label U's weight or for the high label's scalar. A
  * weight that is no such power cannot occur where the two runs of R4X agree (prop:xone); if it does, the run stops
  * with a message in every build rather than store an element with a wrong scalar.
+ *
+ * On floats the two runs agree to the band of glimdd_wgt_cmp, after merges of their own, so the scalar itself may lie
+ * past the band of glimdd_wgt_phase_digit, by less than a band. Twice the band is taken there.
  */
 static uint32_t
 xstab_phase_digit(EVBDD_WGT w, uint32_t var, const char *what)
 {
+    const uint32_t P = 2 * glimdd_session.q;
     uint32_t p = 0;
-    if (!glimdd_wgt_phase_digit(w, 2 * glimdd_session.q, &p)) {
-        fprintf(stderr, "sylvan: glimdd: NodeStab at level %u: %s is no power of w_2q, though the two runs of R4X agree\n",
-                var, what);
-        exit(1);
+    if (glimdd_wgt_phase_digit(w, P, &p)) return p;
+    if (!glimdd_session.exact) {
+        const complex_t c = weight_as_complex(w);
+        const double tau = 6.283185307179586476925286766559, band = 2.0 * limdd_lim_float_tol();
+        const double t = atan2((double)c.i, (double)c.r) * (double)P / tau, j = floor(t + 0.5);
+        if (fabs(hypot((double)c.r, (double)c.i) - 1.0) <= band && fabs(t - j) <= band * fmax(1.0, (double)P / tau)) {
+            const int64_t r = (int64_t)j % (int64_t)P;
+            return (uint32_t)(r < 0 ? r + (int64_t)P : r);
+        }
     }
-    return p;
+    fprintf(stderr, "sylvan: glimdd: NodeStab at level %u: %s is no power of w_2q, though the two runs of R4X agree\n", var,
+            what);
+    exit(1);
 }
 
 /*

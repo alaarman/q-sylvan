@@ -204,6 +204,8 @@
  *        those, the rows shared, on the stores of the k = 0 fixture lists' nodes.
  *   xs10 the refusals of milestone M3's ST1 and ST3 lifted (design 7.1's XS10): in forked children, glimdd_node_stab and
  *        glimdd_stab_at with X come back, silent, with the stores of design fix/logs/probe_ca13.log.
+ *   xs11 on floats at (0,2,X), a high scalar between one and two bands from 1: NodeStab, which used to stop the run
+ *        there, gives the store of |+00>.
  * XS0 and XS1 make no node. XS2 and XS3 compare the library's stores with brute-force stores of states the
  * test picks (design 7.11 rule 6) and with the fixtures' records on lists built by hand with their words
  * (rule 1), where every node has the list's orientation; no comparison here reads a label, an edge or a
@@ -217,7 +219,8 @@
  * XS7 to XS9 build each list by hand in list order in one task of a fresh session with TBX's words, which equal the
  * records' (design 7.1's XS7 row), so every node has the list's orientation and its records' stores hold as stored;
  * XS7's literal rows are built by hand below the top call (rule 4), whose two edges have one target, so no R2 decision
- * is left; XS10 makes one node of one live edge. No part calls MakeEdge but XS9's swap row (U6), whose two children are
+ * is left; XS10 makes one node of one live edge. XS11 calls MakeEdge on two edges with one
+ * target too. No other part calls MakeEdge but XS9's swap row (U6), whose two children are
  * made by hand in a fresh session on 1 worker, the first made with the lower index (asserted, rule 1), so the swap it
  * reads is that order's; it compares counters only, and its SN0 row reads the lists' nodes as built.
  * A fixture record that names a target off its cell's list, or a node record that cannot be built, fails by name
@@ -225,12 +228,13 @@
  * its count of records read then falls short of the fixtures' and its count assert fails too (design 7's
  * convention (b)).
  *
- * GLIMDD_TEST_WORKERS (1 to 8) is the Lace workers of XS0 (c) and of the sessions of XS1 to XS9, whose work
+ * GLIMDD_TEST_WORKERS (1 to 8) is the Lace workers of XS0 (c) and of the sessions of XS1 to XS9 and XS11, whose work
  * runs on one worker; XS0 (a) and (b) name their own counts, and XS10's children run one worker. GLIMDD_TEST_PARTS runs the parts it names
  * (design 7's conventions).
  */
 
 #include <inttypes.h>
+#include <math.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -244,8 +248,10 @@
 #include <sylvan.h>
 #include <sylvan_platform.h>
 
+#include "qsylvan_glimdd_arith.h"
 #include "qsylvan_glimdd_canon.h"
 #include "qsylvan_glimdd_gf2.h"
+#include "qsylvan_glimdd_ops.h"
 #include "qsylvan_glimdd_r4x.h"
 #include "qsylvan_glimdd_stab.h"
 #include "qsylvan_glimdd_xstab.h"
@@ -6448,11 +6454,55 @@ xs10(void)
     return 0;
 }
 
+/* --- XS11: a high scalar just past the band -------------------------------------------------------- */
+
+/*
+ * The two runs of R4X agree on floats to more than one band of glimdd_wgt_cmp, so the high label's scalar may lie past
+ * the band of glimdd_wgt_phase_digit, where NodeStab used to stop the run. Four weights, interned in this order, give
+ * such a node at (0,2,X): MakeEdge keeps E1 as the high scalar, between one and two bands from 1. Its store is that of
+ * |+00>.
+ */
+static int
+xs11_session(const lgs_session_t *S)
+{
+    test_assert(glimdd_session.x && S->n == 3);
+    const bool z[3] = { false, false, false };
+    LIMDD lo, hi;
+    glimdd_cofactors(glimdd_basis_state(z), 0, &lo, &hi);
+
+    const EVBDD_WGT E2 = complex_lookup(0.99999999993644739, -2.1930824747325164e-17);
+    const EVBDD_WGT E3 = complex_lookup(1 + 6.36e-11, 5e-13);
+    const EVBDD_WGT E1 = complex_lookup(0.99999999993568989, -9.1467803745266832e-13);
+    const EVBDD_WGT E4 = complex_lookup(1 - 6.465e-11, 5e-13);
+    test_assert(E1 != E2 && E4 != E1 && E4 != E2 && E3 != E1);
+    const complex_t c = weight_as_complex(E1);
+    const double off = fabs(hypot((double)c.r, (double)c.i) - 1.0), band = limdd_lim_float_tol();
+    test_assert(off > band && off < 2.0 * band);
+
+    const LIMDD_TARG t = limdd_target(glimdd_makeedge(0, lo, glimdd_scale(lo, E4)));
+    test_assert(limdd_level(t) == 0);
+    test_assert(glimdd_lim_weight(limdd_label(limdd_node_high(t))) == E1);
+    const uint64_t h = glimdd_stab_at(0, t);
+    const uint64_t plus = glimdd_stab_at(0, limdd_target(glimdd_makeedge(0, lo, lo)));
+    test_assert(h == plus && h != GLIMDD_STAB_TRIVIAL);
+    printf("xs11: a high scalar %.3f bands from 1: NodeStab gives the store of |+00>\n", off / band);
+    return 0;
+}
+
+static int
+xs11(void)
+{
+    lgs_session_t S = lgs_session_of(3, 0, 2, COMP_HASHMAP, xs11_session);
+    S.x = true;
+    S.l2 = true;
+    return lgs_session_run(&S);
+}
+
 int
 main(void)
 {
     if (lgs_main_init("test_limdd_gen_xstab")) return 1;
-    printf("test_limdd_gen_xstab: parts XS0 to XS10 of design 7.1, steps U0 to U6\n");
+    printf("test_limdd_gen_xstab: parts XS0 to XS10 of design 7.1, steps U0 to U6, and XS11\n");
     if (lgs_part("xs0") && xs0()) return 1;
     if (lgs_part("xs1") && xs1()) return 1;
     if (lgs_part("xs2") && xs2()) return 1;
@@ -6464,5 +6514,6 @@ main(void)
     if (lgs_part("xs8") && xs8()) return 1;
     if (lgs_part("xs9") && xs9()) return 1;
     if (lgs_part("xs10") && xs10()) return 1;
+    if (lgs_part("xs11") && xs11()) return 1;
     return 0;
 }
